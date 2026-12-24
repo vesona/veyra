@@ -1097,33 +1097,41 @@ public sealed partial class SimCommands
 
         if (args.Count == 0) return Fail($"seq: missing operand{failMessage}");
 
-        if (args.Count == 1)
+        if (args.Count > 3) return Fail($"seq: extra operand ‘{args[3]}’{failMessage}");
+
+        var numbers = new List<long>();
+        foreach (var arg in args)
         {
-            if (!int.TryParse(args[0], out var last))
+            if (!long.TryParse(arg, NumberStyles.AllowLeadingWhite | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             {
-                return Fail($"seq: invalid number{failMessage}");
+                return Fail($"seq: invalid floating point argument: ‘{arg}’{failMessage}");
             }
-            return Seq(last);
+            numbers.Add(number);
         }
-        else if (args.Count == 2)
-        {
-            if (!int.TryParse(args[0], out var start) || !int.TryParse(args[1], out var last))
-            {
-                return Fail($"seq: invalid number{failMessage}");
-            }
-            return Seq(start, last);
-        }
-        return Fail($"seq: too many operands{failMessage}");
+
+        if (args.Count == 1) return Seq(numbers[0]);
+        if (args.Count == 2) return Seq(numbers[0], numbers[1]);
+        if (numbers[1] == 0) return Fail($"seq: invalid Zero increment value: ‘{args[1]}’{failMessage}");
+        return Seq(numbers[0], numbers[1], numbers[2]);
     }
-    private Result Seq(int last) => Seq(1, last);
-    private Result Seq(int start, int last) {
-        if ((long)last - start + 1 > 10000)
-            return Fail("seq: too many numbers" + "\nTry 'seq --help' for more information.");
+
+    private Result Seq(long last) => Seq(1, 1, last);
+    private Result Seq(long start, long last) => Seq(start, 1, last);
+    private Result Seq(long start, long step, long last)
+    {
+        // Int128, so that the distance between two huge numbers cannot wrap around.
+        var gap = (Int128)last - start;
+        // A step that points away from the last number prints nothing.
+        var count = gap != 0 && (gap > 0) != (step > 0) ? 0 : gap / step + 1;
+        if (count > 10000)
+            return Missing("seq", "too many numbers");
+
         var result = new StringBuilder();
-        while (start <= last)
+        var number = (Int128)start;
+        for (var i = 0; i < count; i++)
         {
-            result.Append(start).Append("\n");
-            start += 1;
+            result.Append(CultureInfo.InvariantCulture, $"{number}\n");
+            number += step;
         }
         return new Result(result.ToString());
     }

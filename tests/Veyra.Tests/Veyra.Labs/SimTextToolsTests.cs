@@ -131,12 +131,22 @@ public sealed class SimTextToolsTests
     [InlineData("seq 2 4", "2\n3\n4\n")]
     [InlineData("seq 5 5", "5\n")]
     [InlineData("seq -1 1", "-1\n0\n1\n")]
+    [InlineData("seq 1 2 3", "1\n3\n")]
+    [InlineData("seq 5 -1 1", "5\n4\n3\n2\n1\n")]
+    [InlineData("seq 10 -3 1", "10\n7\n4\n1\n")]
+    [InlineData("seq 5 2", "")]
+    [InlineData("seq 1 5 2", "1\n")]
+    [InlineData("seq 2147483646 2147483647", "2147483646\n2147483647\n")]
+    [InlineData("seq 9223372036854775806 9223372036854775807", "9223372036854775806\n9223372036854775807\n")]
     public void Seq_prints_a_sequence_of_numbers(string line, string output) => Shell().Run(line).Output.Should().Be(output);
 
     [Theory]
     [InlineData("seq", "seq: missing operand\nTry 'seq --help' for more information.\n")]
-    [InlineData("seq abc", "seq: invalid number\nTry 'seq --help' for more information.\n")]
-    [InlineData("seq 1 2 3", "seq: too many operands\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq abc", "seq: invalid floating point argument: ‘abc’\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq 1 x 3", "seq: invalid floating point argument: ‘x’\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq 1 2 3 4", "seq: extra operand ‘4’\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq 1 0 3", "seq: invalid Zero increment value: ‘0’\nTry 'seq --help' for more information.\n")]
     [InlineData("seq 10001", "seq: too many numbers\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq -9223372036854775808 9223372036854775807", "seq: too many numbers\nTry 'seq --help' for more information.\n")]
     public void Seq_fails_with_error(string line, string error) => Shell().Run(line).Error.Should().Be(error);
 }
