@@ -6,7 +6,7 @@ namespace Veyra.Labs.Simulated;
 
 public sealed partial class SimCommands
 {
-    private static readonly string[] TextNames = ["awk", "column", "cut", "find", "nl", "rev", "sort", "tac", "tr", "uniq", "wc"];
+    private static readonly string[] TextNames = ["awk", "column", "cut", "find", "nl", "rev", "sort", "tac", "tr", "uniq", "wc", "seq"];
 
     private Result? TextTools(string command, List<string> args, string stdin, string user) => command switch
     {
@@ -21,6 +21,7 @@ public sealed partial class SimCommands
         "tac" => Filter(args, stdin, user, n => $"tac: failed to open '{n}' for reading", l => l.AsEnumerable().Reverse()),
         "rev" => Filter(args, stdin, user, n => $"rev: cannot open {n}", l => l.Select(s => new string(s.Reverse().ToArray()))),
         "column" => Column(args, stdin, user),
+        "seq" => Seq(args),
         _ => null,
     };
 
@@ -1088,5 +1089,42 @@ public sealed partial class SimCommands
                 return string.Concat(cells.Select((v, c) => c == cells.Count - 1 ? v : v + new string('\t', (width - v.Length + 7) / 8)));
             })),
         };
+    }
+
+    private Result Seq(List<string> args)
+    {
+        const string failMessage = "\nTry 'seq --help' for more information.";
+
+        if (args.Count == 0) return Fail($"seq: missing operand{failMessage}");
+
+        if (args.Count == 1)
+        {
+            if (!int.TryParse(args[0], out var last))
+            {
+                return Fail($"seq: invalid number{failMessage}");
+            }
+            return Seq(last);
+        }
+        else if (args.Count == 2)
+        {
+            if (!int.TryParse(args[0], out var start) || !int.TryParse(args[1], out var last))
+            {
+                return Fail($"seq: invalid number{failMessage}");
+            }
+            return Seq(start, last);
+        }
+        return Fail($"seq: too many operands{failMessage}");
+    }
+    private Result Seq(int last) => Seq(1, last);
+    private Result Seq(int start, int last) {
+        if ((long)last - start + 1 > 10000)
+            return Fail("seq: too many numbers" + "\nTry 'seq --help' for more information.");
+        var result = new StringBuilder();
+        while (start <= last)
+        {
+            result.Append(start).Append("\n");
+            start += 1;
+        }
+        return new Result(result.ToString());
     }
 }

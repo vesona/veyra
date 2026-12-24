@@ -125,4 +125,18 @@ public sealed class SimTextToolsTests
     [InlineData("sort -t ab s", "sort: multi-character tab ‘ab’\n")]
     [InlineData("cat -x", "cat: invalid option -- 'x'\nTry 'cat --help' for more information.\n")]
     public void Text_tools_fail_with_their_own_words(string line, string error) => Shell().Run(line).Error.Should().Be(error);
+
+    [Theory]
+    [InlineData("seq 5", "1\n2\n3\n4\n5\n")]
+    [InlineData("seq 2 4", "2\n3\n4\n")]
+    [InlineData("seq 5 5", "5\n")]
+    [InlineData("seq -1 1", "-1\n0\n1\n")]
+    public void Seq_prints_a_sequence_of_numbers(string line, string output) => Shell().Run(line).Output.Should().Be(output);
+
+    [Theory]
+    [InlineData("seq", "seq: missing operand\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq abc", "seq: invalid number\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq 1 2 3", "seq: too many operands\nTry 'seq --help' for more information.\n")]
+    [InlineData("seq 10001", "seq: too many numbers\nTry 'seq --help' for more information.\n")]
+    public void Seq_fails_with_error(string line, string error) => Shell().Run(line).Error.Should().Be(error);
 }
