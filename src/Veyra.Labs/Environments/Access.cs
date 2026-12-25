@@ -67,15 +67,20 @@ public static partial class CheckCatalog
     {
         // "sudo -l COMMAND" runs nothing: it says whether the rules would let that user run it.
         static string May(string command) => $"sudo -l -U {LabUser.Name} {command} && echo yes";
+        // sudo prints the path of each command the rules allow, and nothing for one they do not.
+        static string Which(params string[] commands) =>
+            $"bash -c '{string.Join("; ", commands.Select(c => $"sudo -l -U {LabUser.Name} {c}"))}; true'";
+        static bool None(string output) => !output.Split('\n').Any(l => l.StartsWith('/'));
         static bool Yes(string output) => output.TrimEnd().Split('\n')[^1].Trim() == "yes";
-        static bool No(string output) => !Yes(output);
         return check.Type switch
         {
             "ops_can_restart" => new(May(OpsSudo.Restart), Yes),
-            "ops_no_root_shell" => new(May("/usr/bin/bash"), No),
-            "ops_no_other_service" => new(May("/usr/bin/systemctl stop cron"), No),
+            // Any of these is all of root.
+            "ops_no_root_shell" => new(Which("/usr/bin/bash", "/usr/bin/sh", "/usr/bin/su"), None),
+            // Neither another thing done to the scheduler, nor the same thing done to another service.
+            "ops_no_other_service" => new(Which("/usr/bin/systemctl stop cron", "/usr/bin/systemctl restart ssh"), None),
             "handbook_readable" => new($"sudo -u {LabUser.Name} bash -c '[ -r {Handbook.File} ]' && echo yes", Yes),
-            "handbook_private" => new($"sudo -u nobody bash -c '[ -r {Handbook.File} ]' && echo yes", No),
+            "handbook_private" => new($"sudo -u nobody bash -c '[ -r {Handbook.File} ]' && echo yes", o => !Yes(o)),
             _ => null,
         };
     }
