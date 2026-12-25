@@ -138,8 +138,12 @@ public sealed partial class RockyCatalog : ILabCatalog
             // Matches what the policy expects, so a relabel cannot undo the fix.
             "rocky_labels_permanent" => $"[ -e {Path()} ] && ! find {Path()} -print0 | xargs -0 -n1 matchpathcon -V | grep -qv verified",
             "rocky_not_world_writable" => $"[ -z \"$(find {Path()} -perm -0002 -not -type l)\" ]",
+            // Still working after a reboot: a connect switch saved on, or no switch of the web server's that only holds
+            // until then. A label on the port or a policy module is kept across reboots anyway.
             "rocky_boolean_permanent" =>
-                "semanage boolean -l | grep -Eq \"^httpd_can_network_(connect|relay) +\\(.*, +on\\)\"",
+                "curl -sf --max-time 8 http://127.0.0.1/inventory/health | grep -qx ok && { "
+                + "semanage boolean -l | grep -Eq \"^httpd_can_network_(connect|relay) +\\(.*, +on\\)\" || "
+                + "! semanage boolean -l | grep -Eq \"^(httpd|nis)_[a-z0-9_]+ +\\(on +, +off\\)\"; }",
             "rocky_upload_stays_narrow" => "getsebool httpd_unified | grep -q off$ && ! ls -Zd /var/www/html | grep -q httpd_sys_rw_content_t",
             "rocky_port_open" => PortOpen(Port()),
             "rocky_firewall_guards" =>
