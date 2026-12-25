@@ -56,7 +56,9 @@ public sealed partial class SimCommands
         var next = lines.Select(l => Handle().Match(l)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).Append(3).Max();
         for (var i = 0; i < lines.Length; i++)
             if (IsRule(lines[i]) && !Handle().IsMatch(lines[i])) lines[i] = $"{lines[i].TrimEnd()} # handle {++next}";
-        machine.LoadRules(string.Join('\n', lines));
+        // Listing rules that have their numbers already changes nothing, so nothing on the machine is written.
+        var numbered = string.Join('\n', lines);
+        if (numbered != machine.Ruleset) machine.LoadRules(numbered);
     }
 
     private Result ChangeRule(string verb, string family, string table, string chain, List<string> rest)
