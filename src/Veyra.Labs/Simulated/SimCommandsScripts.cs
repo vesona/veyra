@@ -42,6 +42,52 @@ public sealed partial class SimCommands
         return Compound([.. lines.SelectMany(Statements)], user, outcome, "sh: syntax error", script: true);
     }
 
+    /// <summary>"bash FILE ...": a script file is run by the interpreter, which knows far more than the prompt does.</summary>
+    private Result RunScriptFile(string shell, string file, List<string> arguments, string stdin, string user)
+    {
+        var (body, unread) = Read(Full(file), user);
+        if (unread is not null) return Fail($"{shell}: {file}: {unread}", 127);
+        if (Nesting > MostNested) return Fail("The simulated server stops scripts that call one another this deep.", 2);
+        // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
+        var home = HomeOf(user);
+        var opening = $"BASH_ARGV0={Quote(file)}; export HOME={Quote(home)} USER={Quote(user)}; set -- {string.Join(' ', arguments.Select(Quote))}; ";
+        var run = new SimScriptHost(machine, Child(), user, stdin, Spent).Run(opening + body);
+        return new Result(run.Output, run.Code, run.Error);
+
+        static string Quote(string text) => "'" + text.Replace("'", "'\\''") + "'";
+    }
+
+    /// <summary>
+    /// Runs a script that is not a file on the server, with the interpreter: how a scripting task is set up and checked.
+    /// </summary>
+    public Result RunSource(string script, string user = "root")
+    {
+        lock (machine.Gate)
+        {
+            SyncAccountFiles();
+            var run = new SimScriptHost(machine, Child(), user, "", [0]).Run(script);
+            return new Result(run.Output, run.Code, run.Error);
+        }
+    }
+
+    // "./check.sh": only a script, and only one that may be run.
+    private Result? Script(string command, List<string> arguments, string stdin, string user)
+    {
+        var path = Follow(Full(command));
+        if (!machine.Files.TryGetValue(path, out var file) || file.IsDirectory) return null;
+        // With no "#!" line bash runs the file itself. A first line naming something else is not ours to run.
+        var first = file.Content.Split('\n')[0];
+        if (first.StartsWith("#!", StringComparison.Ordinal) && !first.EndsWith("sh", StringComparison.Ordinal)) return null;
+        return machine.Allows(file, user, 1) ? RunScriptFile("bash", command, arguments, stdin, user) : Fail($"bash: {command}: Permission denied", 126);
+    }
+
+    /// <summary>One command a running script asks for, in the folder the script stands in.</summary>
+    internal Result ScriptCommand(List<string> words, string stdin, string user, string directory)
+    {
+        Cwd = directory;
+        return Guarded(words, stdin, user);
+    }
+
     private static bool IsCompound(string line) => Statements(line).Any(s => Keywords.Contains(FirstWord(s)));
 
     private static string FirstWord(string statement)

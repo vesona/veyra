@@ -1,6 +1,13 @@
 {
   "version": 2,
   "dependencies": {
-    "net11.0": {}
+    "net11.0": {
+      "Lokad.Bash": {
+        "type": "Direct",
+        "requested": "[0.2.0-veyra.1, 0.2.0-veyra.1]",
+        "resolved": "0.2.0-veyra.1",
+        "contentHash": "OEx9eHkobvEENNmnYQ6Vq5rIkTBss5/YE9CaFt6kd6wZB2B0hUO6kT5EnDZ5dMMx46pqOr0tdwANeBUtBt2OgA=="
+      }
+    }
   }
 }

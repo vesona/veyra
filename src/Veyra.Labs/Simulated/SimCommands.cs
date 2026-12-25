@@ -190,9 +190,8 @@ public sealed partial class SimCommands(SimMachine machine)
             case "test" or "[": return Test(rest, user, command);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
                 return Child().RunScript(inner, user);
-            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file]:
-                var (body, unread) = Read(Full(file), user);
-                return unread is null ? Child().RunScript(body ?? "", user) : Fail($"{command}: {file}: {unread}", 127);
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
+                return RunScriptFile(command, file, rest[1..], stdin, user);
             case "cmp": return Compare(operands, flags, user);
             case "touch": return Touch(operands, user, !flags.Any(f => f == "--no-create" || (!f.StartsWith("--") && f.Contains('c'))));
             case "rm": return Told(command, flags, operands, () => Remove(operands, user, flags.Any(f => f.Contains('f')), flags.Any(f => f.Contains('r') || f.Contains('R'))));
@@ -244,6 +243,7 @@ public sealed partial class SimCommands(SimMachine machine)
             case "readlink": return ReadLink(rest);
             case "rmdir": return RemoveFolder(rest, user);
             default:
+                if (command.Contains('/') && Script(command, rest, stdin, user) is { } ran) return ran;
                 return TextTools(command, rest, stdin, user) ?? SystemTools(command, rest, stdin, user) ?? NetworkTools(command, rest, stdin, user)
                     ?? (command is "python3" or "python" or "sh" or "bash"
                         ? Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126)

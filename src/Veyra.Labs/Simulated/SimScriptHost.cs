@@ -1,0 +1,428 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using System.Text;
+using Lokad.Bash;
+using Lokad.Bash.Commands;
+using Lokad.Bash.Evaluation;
+using Lokad.Bash.Files;
+using Lokad.Bash.Memory;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>What a script printed and how it ended.</summary>
+public sealed record SimScriptRun(string Output, string Error, int Code);
+
+/// <summary>
+/// Runs one script with the Lokad.Bash interpreter against the simulated server: its files and its commands, nothing of
+/// the real computer.
+/// </summary>
+/// <remarks>
+/// The interpreter calls back from several threads, while the thread that asked holds the machine's lock. So everything
+/// that touches the machine is queued and run by that one thread. Pipes are the only thing handled elsewhere.
+/// </remarks>
+internal sealed class SimScriptHost : IBashHost, IShellTiming
+{
+    private const int MostOutput = 200_000, MostCommands = 5000;
+    private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
+    private static readonly HashSet<string> ReadsInput =
+        ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp"];
+
+    private readonly SimMachine _machine;
+    private readonly SimCommands _commands;
+    private readonly string _user;
+    private readonly int[] _spent;
+    private readonly BlockingCollection<Action> _work = [];
+    private readonly ConcurrentDictionary<int, Handle> _handles = new();
+    private readonly StringBuilder _output = new(), _errors = new();
+    private readonly Lock _printed = new();
+    private int _next = 10;
+    private bool _flooded;
+    private readonly CancellationTokenSource _stop = new();
+
+    public SimScriptHost(SimMachine machine, SimCommands commands, string user, string input, int[] spent)
+    {
+        (_machine, _commands, _user, _spent) = (machine, commands, user, spent);
+        _handles[0] = new ReadHandle(Encoding.UTF8.GetBytes(input), MemoryBudget);
+    }
+
+    public IMemoryBudget MemoryBudget { get; } = new MemoryGovernor(64 * 1024 * 1024);
+    public IShellTiming Timing => this;
+    public ShellExecutionContext? Execution => null;
+
+    public IDisposable BeginEvaluation() => new MemoryStream();
+    public ShellTimingSnapshot Read() => default;
+
+    /// <summary>Runs the script here, on the calling thread, until it ends or is stopped.</summary>
+    public SimScriptRun Run(string source)
+    {
+        _stop.CancelAfter(TimeLimit);
+        var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), new DateTimeOffset(_machine.Now));
+        var running = Task.Run(() => BashScript.RunAsync(this, source, options, _stop.Token));
+        running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
+        foreach (var work in _work.GetConsumingEnumerable()) work();
+        try
+        {
+            var code = running.GetAwaiter().GetResult().ExitCode;
+            return new SimScriptRun(_output.ToString(), _errors.ToString(), code);
+        }
+#pragma warning disable CA1031 // Whatever a script does, the learner gets a message and the next prompt.
+        catch (Exception fault)
+#pragma warning restore CA1031
+        {
+            var why = _flooded ? "it printed too much"
+                : _spent[0] > MostCommands ? "it ran too many commands"
+                : _stop.IsCancellationRequested ? "it ran too long. Look for a loop that never ends"
+                : fault is MemoryBudgetExceededException ? "it used too much memory"
+                : "the simulated server cannot run something in it";
+            return new SimScriptRun(_output.ToString(), _errors + $"The script was stopped: {why}.\n", 1);
+        }
+        finally
+        {
+            _stop.Dispose();
+        }
+    }
+
+    // Queues work on the machine for the thread that holds its lock, and waits for the answer.
+    private Task<T> OnMachine<T>(Func<T> work)
+    {
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _work.Add(() =>
+            {
+                try { done.SetResult(work()); }
+#pragma warning disable CA1031 // The fault belongs to whoever asked, on its own thread.
+                catch (Exception fault) { done.SetException(fault); }
+#pragma warning restore CA1031
+            });
+        }
+        catch (InvalidOperationException)
+        {
+            done.SetCanceled();
+        }
+        return done.Task;
+    }
+
+    // ---- commands ------------------------------------------------------------------------------
+
+    public Task<IReadOnlyList<CommandLookupResult>> ResolveCommandsAsync(
+        IReadOnlyList<string> commandNames, ShellPath currentDirectory, IReadOnlyList<EnvironmentVariable> environment,
+        CancellationToken cancellationToken) => OnMachine<IReadOnlyList<CommandLookupResult>>(() => [.. commandNames.Select(Lookup)]);
+
+    private CommandLookupResult Lookup(string name) =>
+        name.Contains('/') ? new CommandLookupResult.Found(name)
+        : name is "bash" or "sh" || SimCommands.AllNames.Contains(name) ? new CommandLookupResult.Found("/usr/bin/" + name)
+        : new CommandLookupResult.Missing();
+
+    public async Task<CommandExecutionResult> RunCommandAsync(
+        CommandInvocation command, CommandLaunchFailureReporting failureReporting, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var name = command.CommandName;
+            if (name.StartsWith("/usr/bin/", StringComparison.Ordinal) || name.StartsWith("/bin/", StringComparison.Ordinal))
+                name = name[(name.LastIndexOf('/') + 1)..];
+            if (++_spent[0] > MostCommands)
+            {
+                await _stop.CancelAsync().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing)
+            {
+                await Say(command.StdErr, $"{name}: command not found on the simulated server\n", cancellationToken).ConfigureAwait(false);
+                return new CommandExecutionResult.Completed(127);
+            }
+
+            if (!command.TryGetTextArguments(out var arguments, out _))
+            {
+                await Say(command.StdErr, $"{name}: the simulated server reads text only\n", cancellationToken).ConfigureAwait(false);
+                return new CommandExecutionResult.Completed(2);
+            }
+            List<string> words = [name, .. arguments];
+            var directory = command.CurrentDirectory.Path;
+            var takesInput = await OnMachine(() => TakesInput(words, directory)).ConfigureAwait(false);
+            var input = takesInput ? await Drain(command.StdIn, cancellationToken).ConfigureAwait(false) : "";
+            var result = await OnMachine(() => _commands.ScriptCommand(words, input, _user, directory)).ConfigureAwait(false);
+            await Say(command.StdErr, result.Error, cancellationToken).ConfigureAwait(false);
+            await Say(command.StdOut, result.Output, cancellationToken).ConfigureAwait(false);
+            return new CommandExecutionResult.Completed(result.Code);
+        }
+        finally
+        {
+            foreach (var descriptor in command.DescriptorsToClose)
+                await CloseDescriptorAsync(descriptor).ConfigureAwait(false);
+        }
+    }
+
+    // A command that names a file leaves the input alone, so that "while read" keeps its list.
+    private bool TakesInput(List<string> words, string directory)
+    {
+        var at = 0;
+        while (at < words.Count && words[at] is "sudo" or "command" || at < words.Count && at > 0 && words[at].StartsWith('-')) at++;
+        if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
+        var name = words[at];
+        if (name is "tr" or "tee" or "xargs") return true;
+        var operands = words.Skip(at + 1).Where(a => a == "-" || !a.StartsWith('-'));
+        // The first operand of these is a pattern or a program.
+        if (name is "grep" or "awk" or "sed") operands = operands.Skip(1);
+        return operands.All(a => a == "-" || !_machine.Files.ContainsKey(_commands.Follow(a.StartsWith('/') ? a : directory.TrimEnd('/') + "/" + a)));
+    }
+
+    private async Task<string> Drain(FileDescriptor descriptor, CancellationToken cancel)
+    {
+        var bytes = new ArrayBufferWriter<byte>();
+        while (bytes.WrittenCount <= MostOutput)
+        {
+            using var read = await ReadAsync(descriptor, DescriptorReadRequest.UpTo(32 * 1024), cancel).ConfigureAwait(false);
+            if (read.Content.Length > 0)
+            {
+                bytes.Write(read.Content.Span);
+                read.Consume(read.Content.Length);
+            }
+            if (read.Result.ReachedEoF || read.Result.IsError) break;
+        }
+        return Encoding.UTF8.GetString(bytes.WrittenSpan);
+    }
+
+    private async Task Say(FileDescriptor descriptor, string text, CancellationToken cancel)
+    {
+        if (text.Length > 0) await WriteAsync(descriptor, Encoding.UTF8.GetBytes(text), cancel).ConfigureAwait(false);
+    }
+
+    // ---- reading and writing ---------------------------------------------------------------------
+
+    private abstract class Handle;
+
+    private sealed class ReadHandle : Handle
+    {
+        private readonly byte[] _content;
+        private int _at;
+
+        public ReadHandle(byte[] content, IMemoryBudget memory)
+        {
+            _content = content;
+            Owner = new DescriptorReadBufferOwner(count => _at += count, memory);
+        }
+
+        private DescriptorReadBufferOwner Owner { get; }
+
+        public DescriptorReadBuffer Next(int most)
+        {
+            var count = Math.Min(most, _content.Length - _at);
+            return count == 0 ? DescriptorReadBuffer.EndOfFile
+                : Owner.Borrow(_content.AsMemory(_at, count), ByteReadResult.Success(count, _at + count == _content.Length), canRetain: true);
+        }
+    }
+
+    private sealed class WriteHandle(string path) : Handle
+    {
+        public string Path { get; } = path;
+        public Decoder Decoder { get; } = Encoding.UTF8.GetDecoder();
+    }
+
+    private sealed class PipeHandle : Handle
+    {
+        private readonly Pipe _pipe;
+        private readonly DescriptorReadBufferOwner _owner;
+        private ReadOnlySequence<byte> _pending;
+
+        public PipeHandle(Pipe pipe, bool writes, IMemoryBudget memory)
+        {
+            (_pipe, Writes) = (pipe, writes);
+            _owner = new DescriptorReadBufferOwner(count => _pipe.Reader.AdvanceTo(_pending.GetPosition(count)), memory);
+        }
+
+        public bool Writes { get; }
+
+        public async ValueTask<DescriptorWriteResult> Write(ReadOnlyMemory<byte> content, CancellationToken cancel)
+        {
+            var result = await _pipe.Writer.WriteAsync(content, cancel).ConfigureAwait(false);
+            return result.IsCompleted ? DescriptorWriteResult.Closed : DescriptorWriteResult.Open;
+        }
+
+        public async ValueTask<DescriptorReadBuffer> Next(DescriptorReadRequest request, CancellationToken cancel)
+        {
+            var read = await _pipe.Reader.ReadAtLeastAsync(request.MinimumBytes, cancel).ConfigureAwait(false);
+            var buffer = read.Buffer;
+            if (buffer.IsEmpty)
+            {
+                _pipe.Reader.AdvanceTo(buffer.End);
+                return DescriptorReadBuffer.EndOfFile;
+            }
+            var content = buffer.Slice(0, Math.Min(buffer.Length, request.MaximumBytes)).ToArray();
+            _pending = buffer;
+            return _owner.Borrow(content, ByteReadResult.Success(content.Length, read.IsCompleted && content.Length == buffer.Length), canRetain: true);
+        }
+
+        public ValueTask Close() => Writes ? _pipe.Writer.CompleteAsync() : _pipe.Reader.CompleteAsync();
+    }
+
+    private FileDescriptor Add(Handle handle)
+    {
+        var id = Interlocked.Increment(ref _next);
+        _handles[id] = handle;
+        return id;
+    }
+
+    public async ValueTask<DescriptorWriteResult> WriteAsync(
+        FileDescriptor fileDescriptor, ReadOnlyMemory<byte> content, CancellationToken cancellationToken)
+    {
+        if (fileDescriptor.IsDevNull) return DescriptorWriteResult.Open;
+        if (_handles.TryGetValue(fileDescriptor.Id, out var handle))
+        {
+            if (handle is PipeHandle { Writes: true } pipe) return await pipe.Write(content, cancellationToken).ConfigureAwait(false);
+            if (handle is not WriteHandle file) return DescriptorWriteResult.WriteFailure;
+            var chars = new char[Encoding.UTF8.GetMaxCharCount(content.Length)];
+            var count = file.Decoder.GetChars(content.Span, chars, flush: false);
+            var text = new string(chars, 0, count);
+            var why = await OnMachine(() => _commands.Write(file.Path, text, _user, append: true)).ConfigureAwait(false);
+            return why is null ? DescriptorWriteResult.Open : DescriptorWriteResult.Failure(new OperationError(why + "\n"));
+        }
+        if (fileDescriptor.Id is not (1 or 2)) return DescriptorWriteResult.WriteFailure;
+        lock (_printed)
+        {
+            var to = fileDescriptor.Id == 1 ? _output : _errors;
+            to.Append(Encoding.UTF8.GetString(content.Span));
+            if (_output.Length + _errors.Length <= MostOutput) return DescriptorWriteResult.Open;
+            to.Length = Math.Max(0, to.Length - content.Length);
+            _flooded = true;
+        }
+        await _stop.CancelAsync().ConfigureAwait(false);
+        return DescriptorWriteResult.WriteFailure;
+    }
+
+    public async ValueTask<DescriptorReadBuffer> ReadAsync(
+        FileDescriptor descriptor, DescriptorReadRequest request, CancellationToken cancellationToken)
+    {
+        if (descriptor.IsDevNull) return DescriptorReadBuffer.EndOfFile;
+        return _handles.GetValueOrDefault(descriptor.Id) switch
+        {
+            ReadHandle file => file.Next(request.MaximumBytes),
+            PipeHandle { Writes: false } pipe => await pipe.Next(request, cancellationToken).ConfigureAwait(false),
+            _ => DescriptorReadBuffer.Failure(ByteReadResult.ReadFailure),
+        };
+    }
+
+    public async Task<OperationError?> CloseDescriptorAsync(FileDescriptor descriptor)
+    {
+        if (descriptor.Id > 2 && _handles.TryRemove(descriptor.Id, out var handle) && handle is PipeHandle pipe)
+            await pipe.Close().ConfigureAwait(false);
+        return null;
+    }
+
+    public Task<PipeCreationResult> CreatePipeAsync(CancellationToken lifetimeToken, CancellationToken cancellationToken)
+    {
+        // Nothing blocks a writer: the output limit is what stops one that never ends.
+        var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 0, resumeWriterThreshold: 0, useSynchronizationContext: false));
+        var read = Add(new PipeHandle(pipe, false, MemoryBudget));
+        var write = Add(new PipeHandle(pipe, true, MemoryBudget));
+        return Task.FromResult(PipeCreationResult.Created(new PipeDescriptors(read, write)));
+    }
+
+    public Task<ReadablePipeCreationResult> CreateReadablePipeAsync(CancellationToken lifetimeToken, CancellationToken cancellationToken) =>
+        Task.FromResult(ReadablePipeCreationResult.Failed(new OperationError("The built-in shell does not support <( ).\n")));
+
+    public ValueTask<FileOpenResult?> TryOpenReadablePipeAsync(FilePathLookup path, CancellationToken cancellationToken) => default;
+
+    public Task<IReadOnlyList<bool>> GetTerminalStatusesAsync(IReadOnlyList<FileDescriptor> descriptors, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<bool>>(new bool[descriptors.Count]);
+
+    // ---- files -----------------------------------------------------------------------------------
+
+    private sealed class Snapshot(byte[] content) : FileSnapshot(content.Length, true)
+    {
+        public byte[] Content { get; } = content;
+        public override bool TryGetKnownMd5(Span<byte> destination) => false;
+    }
+
+    public Task<FileOpenResult> OpenReadAsync(FileSnapshot file, FileReadOpenMode mode, CancellationToken cancellationToken)
+    {
+        var content = ((Snapshot)file).Content;
+        return Task.FromResult(FileOpenResult.Opened(Add(new ReadHandle(content, MemoryBudget)), content.Length));
+    }
+
+    public Task<FileOpenResult> OpenWritableFileAsync(
+        FilePathLookup path, WritableFileOpenMode mode, FileCreationMode creationMode, FileWriteRetention retention,
+        CancellationToken cancellationToken) => OnMachine(() =>
+    {
+        var (resolved, _) = path.ResolveWithoutSymbolicLinks();
+        if (resolved.Path == "/dev/null") return FileOpenResult.Opened(FileDescriptor.ForWritableDevNull(mode), 0);
+        var exists = _machine.Files.ContainsKey(_commands.Follow(resolved.Path));
+        if (exists && creationMode == FileCreationMode.CreateNew) return Refused("File exists", OperationErrorKind.AlreadyExists);
+        // Writing nothing makes the file, or empties it, and says why it may not be written.
+        var keep = mode != WritableFileOpenMode.WriteTruncate;
+        return _commands.Write(resolved.Path, "", _user, append: keep) is { } why
+            ? Refused(why, Kind(why)) : FileOpenResult.Opened(Add(new WriteHandle(resolved.Path)), null);
+    });
+
+    private static FileOpenResult Refused(string why, OperationErrorKind kind) => FileOpenResult.Failed(Error(why, kind));
+
+    private static OperationError Error(string why, OperationErrorKind kind) => new(why + "\n") { Kind = kind };
+
+    private static OperationErrorKind Kind(string why) => why switch
+    {
+        "No such file or directory" => OperationErrorKind.NotFound,
+        "Not a directory" => OperationErrorKind.NotDirectory,
+        "Is a directory" => OperationErrorKind.IsDirectory,
+        "Permission denied" => OperationErrorKind.PermissionDenied,
+        _ => OperationErrorKind.Unknown,
+    };
+
+    public Task<IReadOnlyList<FilePathResolutionResult>> ResolvePathsAsync(
+        IReadOnlyList<FilePathLookup> paths, FilePathInfoRequest request, FileSnapshotRequest snapshots, CancellationToken cancellationToken) =>
+        OnMachine<IReadOnlyList<FilePathResolutionResult>>(() => [.. paths.Select(p => Describe(p, snapshots == FileSnapshotRequest.Capture))]);
+
+    private FilePathResolutionResult Describe(FilePathLookup lookup, bool capture)
+    {
+        var (resolved, _) = lookup.ResolveWithoutSymbolicLinks();
+        var path = _commands.Follow(resolved.Path);
+        if (path == "/dev/null")
+            return FilePathResolutionResult.Success(new FilePathInfo(FilePathKind.CharacterDevice, Metadata(0, _machine.Now, 4 | 2))) with
+            {
+                File = capture ? FileSnapshotResult.Success(new Snapshot([])) : null
+            };
+        if (!_machine.Files.TryGetValue(path, out var file))
+            return FilePathResolutionResult.Success(FilePathInfo.FromKind(FilePathKind.Missing)) with
+            {
+                File = capture ? FileSnapshotResult.Failure(Error("No such file or directory", OperationErrorKind.NotFound)) : null
+            };
+        var bits = new[] { 4, 2, 1 }.Where(bit => _machine.Allows(file, _user, bit)).Sum();
+        var kind = file.IsDirectory ? FilePathKind.Directory : FilePathKind.File;
+        var result = FilePathResolutionResult.Success(new FilePathInfo(kind,
+            Metadata(file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content), file.Modified, bits)));
+        if (!capture) return result;
+        var (content, why) = _commands.Read(path, _user);
+        return result with
+        {
+            File = file.IsDirectory ? FileSnapshotResult.NotFile(FilePathKind.Directory)
+                : why is null ? FileSnapshotResult.Success(new Snapshot(Encoding.UTF8.GetBytes(content!)))
+                : FileSnapshotResult.Failure(Error(why, Kind(why)))
+        };
+    }
+
+    private static FileMetadata Metadata(long size, DateTime modified, int bits)
+    {
+        var access = default(FileAccessRights);
+        if ((bits & 4) != 0) access |= FileAccessRights.Read;
+        if ((bits & 2) != 0) access |= FileAccessRights.Write;
+        if ((bits & 1) != 0) access |= FileAccessRights.Execute;
+        return new FileMetadata(size, new DateTimeOffset(modified), access, null, null, null, null, null);
+    }
+
+    public Task<IReadOnlyList<DirectoryListingResult>> ListDirectoriesAsync(
+        IReadOnlyList<FilePathLookup> paths, DirectoryMetadataRequest metadata, DirectorySnapshotRequest snapshots,
+        DirectoryAccessPattern accessPattern, CancellationToken cancellationToken) =>
+        OnMachine<IReadOnlyList<DirectoryListingResult>>(() => [.. paths.Select(List)]);
+
+    private DirectoryListingResult List(FilePathLookup lookup)
+    {
+        var path = _commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path);
+        if (!_machine.Files.TryGetValue(path, out var folder))
+            return DirectoryListingResult.Failure(Error("No such file or directory", OperationErrorKind.NotFound));
+        if (!folder.IsDirectory) return DirectoryListingResult.Failure(Error("Not a directory", OperationErrorKind.NotDirectory));
+        if (!_machine.Allows(folder, _user, 4)) return DirectoryListingResult.Failure(Error("Permission denied", OperationErrorKind.PermissionDenied));
+        return DirectoryListingResult.Success([.. _commands.Listable(path, _user)
+            .Select(c => new DirectoryEntry(c.Name, c.IsDirectory ? FilePathKind.Directory : FilePathKind.File))]);
+    }
+}

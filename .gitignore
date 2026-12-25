@@ -61,3 +61,7 @@ Thumbs.db
 ehthumbs.db
 desktop.ini
 .DS_Store
+
+# The patched interpreter is kept in the repository (eng/packages/README.md).
+!eng/packages/*.nupkg
+!eng/packages/

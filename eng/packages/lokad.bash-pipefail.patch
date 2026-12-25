@@ -1,0 +1,26 @@
+diff --git a/src/Lokad.Bash/Evaluation/Evaluation.cs b/src/Lokad.Bash/Evaluation/Evaluation.cs
+index 1c295885..bd4beb86 100644
+--- a/src/Lokad.Bash/Evaluation/Evaluation.cs
++++ b/src/Lokad.Bash/Evaluation/Evaluation.cs
+@@ -1322,7 +1322,7 @@ public sealed partial class Evaluation : IFileTester
+                 if (callerStage?.Result is { Flow: FlowControlKind.Return or FlowControlKind.Exit } departing)
+                     return departing;
+                 scope.Variables.SetPipelineStatuses(results, scope.Context, _cancellationToken);
+-                var exitCode = ComputePipelineExitCode(results);
++                var exitCode = _state.HasOption(ShellOption.Pipefail) ? ComputePipelineExitCode(results) : results[^1];
+                 var pipelineNegated = pipelineCommand.Negated ^ negated;
+                 var status = EvaluationRules.ApplyNegation(exitCode, pipelineNegated);
+                 var result = callerStage?.Result is { Flow: FlowControlKind.Break or FlowControlKind.Continue } loopTransfer
+diff --git a/src/Lokad.Bash/Evaluation/ShellOptions.cs b/src/Lokad.Bash/Evaluation/ShellOptions.cs
+index 05e69994..bc70392e 100644
+--- a/src/Lokad.Bash/Evaluation/ShellOptions.cs
++++ b/src/Lokad.Bash/Evaluation/ShellOptions.cs
+@@ -47,7 +47,7 @@ internal enum ShellOption
+ 
+ internal static class ShellOptions
+ {
+-    internal const ShellOption Fixed = ShellOption.Pipefail;
++    internal const ShellOption Fixed = ShellOption.None;
+     internal const ShellOption DefaultBashFlags = ShellOption.GlobSkipDots | ShellOption.PatsubReplacement
+         | ShellOption.PromptVariables | ShellOption.SourcePath | ShellOption.ExtendedQuotes;
+     internal const ShellOption Default = Fixed | ShellOption.BraceExpand | DefaultBashFlags;

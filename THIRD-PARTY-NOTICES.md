@@ -34,6 +34,7 @@ The .NET runtime compiled into a build is MIT, (c) .NET Foundation and Contribut
 
 | Package | Version | License | Copyright |
 |---|---|---|---|
+| Lokad.Bash (built here with one change, eng/packages) | 0.2.0-veyra.1 | MIT | © Lokad |
 | Microsoft.Data.Sqlite | 10.0.16 | MIT | © Microsoft Corporation. All rights reserved. |
 | Microsoft.Data.Sqlite.Core | 10.0.16 | MIT | © Microsoft Corporation. All rights reserved. |
 | Microsoft.Extensions.DependencyInjection | 10.0.16 | MIT | © Microsoft Corporation. All rights reserved. |

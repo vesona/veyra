@@ -121,12 +121,24 @@ public sealed partial class SimCommands
 
     private Result UserAdd(List<string> args, string user)
     {
-        // The options that only shape a real account are accepted and have nothing to do here.
+        // "-m" and "-G" do what they say. The options that only shape a real account are accepted and have nothing to do here.
+        var makeHome = false;
+        var groups = Array.Empty<string>();
+        for (var i = 0; i < args.Count - 1; i++)
+        {
+            if (args[i] == "--create-home") makeHome = true;
+            if (args[i].Length < 2 || args[i][0] != '-' || args[i][1] == '-') continue;
+            makeHome |= args[i].Contains('m');
+            if (args[i][^1] == 'G') groups = args[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        }
         var name = args.Count == 0 ? "" : args[^1];
         if (!AccountName().IsMatch(name)) return Fail("usage: useradd [--system] [--no-create-home] [--shell SHELL] NAME");
         if (user != "root") return Fail("useradd: Permission denied.");
         if (machine.UserExists(name)) return Fail($"useradd: user '{name}' already exists", 9);
-        machine.Groups[name] = [];
+        if (groups.FirstOrDefault(g => !machine.GroupExists(g)) is { } missing) return Fail($"useradd: group '{missing}' does not exist", 6);
+        machine.Groups[name] = [.. groups];
+        if (makeHome && !machine.Files.ContainsKey($"/home/{name}"))
+            machine.Files[$"/home/{name}"] = new SimFile { IsDirectory = true, Owner = name, Group = name, Mode = SimMachine.Octal("750"), Modified = machine.Now };
         return new Result("");
     }
 

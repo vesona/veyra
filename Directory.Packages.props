@@ -44,6 +44,12 @@
     <PackageVersion Include="Serilog.Extensions.Logging" Version="10.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Practice scripts (Veyra.Labs)">
+    <!-- MIT. Bash interpreter with no dependencies; the host supplies files and commands. Our own build of 0.2.0 with
+         pipefail made an ordinary option (eng/packages/README.md). ADR-0026 -->
+    <PackageVersion Include="Lokad.Bash" Version="[0.2.0-veyra.1]" />
+  </ItemGroup>
+
   <ItemGroup Label="Content and export formats">
     <!-- MIT. No AOT declaration upstream; only the parser/representation model is used (no reflection serializer).
          AOT status UNVERIFIED until the Phase 0 spike. ADR-0011 -->

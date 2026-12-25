@@ -6,7 +6,7 @@ namespace Veyra.Labs.Simulated;
 
 /// <summary>
 /// awk as people use it on a server: patterns and actions, fields, variables, arrays, sums, print and printf,
-/// "if" and "for (key in array)". No functions of your own, no getline and no redirection.
+/// "if" and the two kinds of "for". No functions of your own, no getline and no redirection.
 /// </summary>
 public sealed partial class SimCommands
 {
@@ -266,8 +266,19 @@ public sealed partial class SimCommands
                 {
                     _at++;
                     Expect("(");
+                    // "for (key in array)", or "for (i = 1; i < NF; i++)".
+                    if (_at + 1 >= _tokens.Count || _tokens[_at + 1] is not ("name", "in"))
+                    {
+                        var first = Expression();
+                        Expect(";");
+                        var until = Expression();
+                        Expect(";");
+                        var step = Expression();
+                        Expect(")");
+                        SkipLines();
+                        return new AwkNode("loop", "", first, until, step, Statement());
+                    }
                     var key = Name();
-                    if (Peek is not ("name", "in")) throw new AwkException(AwkUnsupported);
                     _at++;
                     var array = Name();
                     Expect(")");
@@ -483,6 +494,10 @@ public sealed partial class SimCommands
                         _variables[node.Text] = AwkValue.Of(key);
                         Do(node.Parts[1]);
                     }
+                    break;
+                case "loop":
+                    // Count() in Value stops a loop that never ends.
+                    for (Value(node.Parts[0]); Test(node.Parts[1]) && !_next; Value(node.Parts[2])) Do(node.Parts[3]);
                     break;
                 case "next": _next = true; break;
                 default: Value(node); break;
