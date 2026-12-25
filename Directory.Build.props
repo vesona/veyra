@@ -49,6 +49,8 @@
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
+    <!-- Where the patched interpreter is kept (eng/packages/README.md). Every project that restores needs it. -->
+    <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)eng/packages</RestoreAdditionalProjectSources>
   </PropertyGroup>
 
   <PropertyGroup Label="Project roles (docs/adr/0003-solution-structure.md)">

@@ -28,18 +28,26 @@ public sealed class WindowsFirewallCheckTests
 
     private static void Passes(string type, bool passes, params string[] rules)
     {
-        var check = new ConditionSpec { Type = type };
-        if (type == "win_port_open") check.Args["port"] = "8081";
+        ConditionSpec check = new() { Type = type };
+        if (type == "win_port_open")
+        {
+            check.Args["port"] = "8081";
+        }
+
         string script = StandIns + $"$rules = @({string.Join(", ", rules)})\n" + WindowsCatalog.Instance.Probe(check).Command;
 
         ProcessStartInfo start = new("pwsh") { RedirectStandardOutput = true };
         foreach (string argument in new[] { "-NoProfile", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) })
+        {
             start.ArgumentList.Add(argument);
+        }
         Process process;
         try { process = Process.Start(start)!; }
         catch (Win32Exception) { return; }
         using (process)
+        {
             process.StandardOutput.ReadToEnd().Trim().Should().Be(passes ? "True" : "False");
+        }
     }
 
     [Theory]

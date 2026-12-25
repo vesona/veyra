@@ -8,10 +8,6 @@
     <VeyraTracksPublicApi>false</VeyraTracksPublicApi>
     <VeyraIsDeterministic>false</VeyraIsDeterministic>
   </PropertyGroup>
-  <PropertyGroup>
-    <!-- Where the patched interpreter is kept, also when Veyra Labs restores this project from its own folder. -->
-    <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)../../eng/packages</RestoreAdditionalProjectSources>
-  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Lokad.Bash" />
   </ItemGroup>

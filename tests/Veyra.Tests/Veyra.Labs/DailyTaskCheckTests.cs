@@ -32,11 +32,15 @@ public sealed class DailyTaskCheckTests
 
         ProcessStartInfo start = new("pwsh") { RedirectStandardOutput = true };
         foreach (string argument in new[] { "-NoProfile", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(task + probe)) })
+        {
             start.ArgumentList.Add(argument);
+        }
         Process process;
         try { process = Process.Start(start)!; }
         catch (Win32Exception) { return; }
         using (process)
+        {
             process.StandardOutput.ReadToEnd().Trim().Should().Be(passes ? "True" : "False");
+        }
     }
 }

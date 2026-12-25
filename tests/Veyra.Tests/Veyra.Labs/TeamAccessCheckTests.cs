@@ -22,7 +22,7 @@ public sealed class TeamAccessCheckTests
     [InlineData("team_report_editable")]
     public void AFolderTheTeamCanUse_Passes(string type)
     {
-        var (shell, check) = Folder(type);
+        (SimCommands shell, CheckProbe check) = Folder(type);
 
         check.Passes(shell.Run(check.Command).Output).Should().BeTrue();
     }
@@ -34,7 +34,7 @@ public sealed class TeamAccessCheckTests
     [InlineData("team_report_editable")]
     public void OnePersonLeftOut_Fails(string type)
     {
-        var (shell, check) = Folder(type);
+        (SimCommands shell, CheckProbe check) = Folder(type);
         shell.Run("sudo gpasswd -d priya reports").Code.Should().Be(0);
 
         check.Passes(shell.Run(check.Command).Output).Should().BeFalse();
