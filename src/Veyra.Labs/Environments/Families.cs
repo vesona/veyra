@@ -260,7 +260,9 @@ public static partial class CheckCatalog
             "user_can_write" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.Folder} ]' && echo yes", Yes),
             "report_editable" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.File} ]' && echo yes", Yes),
             "folder_private" => new($"stat -c %a {TeamShare.Folder}", o => Mode(o) is { Length: >= 3 } m && m[^1] == '0'),
-            "folder_setgid" => new($"stat -c %a {TeamShare.Folder}", o => Mode(o) is { Length: 4 } m && m[0] is '2' or '3' or '6' or '7'),
+            // Set-group-ID hands new files to the folder's group, so that group has to be the team, with full access.
+            "folder_setgid" => new($"stat -c '%a %G' {TeamShare.Folder}", o => o.Trim().Split(' ') is [{ Length: 4 } m, TeamShare.Group]
+                && m[0] is '2' or '3' or '6' or '7' && m[2] == '7'),
             "timer_active" => new($"systemctl is-active {BackupJob.Name}.timer", o => o.Trim() == "active"),
             "timer_enabled" => new($"systemctl is-enabled {BackupJob.Name}.timer", o => o.Trim() == "enabled"),
             "backup_runs" => new($"systemctl start {BackupJob.Name}.service && echo yes", Yes),
