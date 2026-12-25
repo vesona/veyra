@@ -30,7 +30,7 @@ public static partial class NetworkFaults
             var refuses = line.EndsWith("drop", StringComparison.Ordinal) && !line.Contains("policy", StringComparison.Ordinal)
                           || line.Contains("reject", StringComparison.Ordinal);
             if (!accepts && !refuses) continue;
-            if (accepts && Loopback().IsMatch(line)) return false;
+            if (accepts && AllFromHere().IsMatch(Verdictless(line))) return false;
             if (DestinationPort().Match(line) is { Success: true } match && Covers(match.Groups[1].Value, port)) return refuses;
         }
         return lines.Any(l => l.Contains("policy drop", StringComparison.Ordinal));
@@ -46,8 +46,6 @@ public static partial class NetworkFaults
         && int.TryParse(ends[^1], out var high) && port >= low && port <= high);
 
     [GeneratedRegex(@"\b(?:tcp|th) dport (\{[^}]*\}|\d+(?:-\d+)?)")] private static partial Regex DestinationPort();
-
-    [GeneratedRegex(@"\A(iif|iifname) ""?lo""? accept\z")] private static partial Regex Loopback();
 
     /// <summary>
     /// Whether these rules, a file or what "nft list ruleset" prints, let only SSH in from the network. An input chain
@@ -163,6 +161,8 @@ public static partial class NetworkFaults
     [GeneratedRegex(@"\btable (?<family>ip|ip6|inet) (?<name>\S+) \{(?<body>(?:[^{}]|\{(?:[^{}])*\})*)\}")] private static partial Regex TableBlock();
     [GeneratedRegex(@"\bchain (?<name>\S+) \{(?<body>[^{}]*)\}")] private static partial Regex ChainBlock();
     [GeneratedRegex(@"\Act state \{? ?(established|related)( ?, ?(established|related))? ?\}?( accept)?\z")] private static partial Regex Replies();
+    // Everything from the server to itself, whether said by the interface or by the address. IPv4, as 127.0.0.1 is asked.
+    [GeneratedRegex(@"\A(?:(?:meta )?(iif|iifname) ""?lo""?|ip (saddr|daddr) 127\.0\.0\.(1|0/8)) accept\z")] private static partial Regex AllFromHere();
     [GeneratedRegex(@"\b(?:meta )?(iif|iifname) ""?lo""?(\s|\z)")] private static partial Regex FromLoopback();
     [GeneratedRegex(@"\A(?:meta l4proto (?:icmp|ipv6-icmp|icmpv6|\{ ?icmp, ?ipv6-icmp ?\})|ip protocol icmp|ip6 nexthdr (?:icmpv6|ipv6-icmp)|icmp type .+|icmpv6 type .+)( accept)?\z")] private static partial Regex Icmp();
 
