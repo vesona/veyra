@@ -152,7 +152,9 @@ public static partial class CheckCatalog
             case "timer_unit_enabled": return new($"systemctl is-enabled {Unit()}.timer", o => o.Trim() == "enabled");
             case "timer_unit_daily": return new($"systemctl cat {Unit()}.timer", RunsDaily);
             case "unit_not_root":
-                return new($"systemctl show -p User --value {Unit()}", o => o.Trim() is { Length: > 0 } user && user is not ("root" or "0"));
+                // DynamicUser=yes makes up an account for the service, and then User= may be left out.
+                return new($"systemctl show -p User --value {Unit()}; systemctl show -p DynamicUser --value {Unit()}", o => o.Split('\n') is [var named, var made, ..]
+                    && named.Trim() is var user && (user.Length > 0 ? user is not ("root" or "0") : made.Trim() is "yes" or "true" or "1" or "on"));
             // An old copy is overwritten, not removed, so it keeps the owner the job gave it. Later commands say sudo
             // themselves, because a whole VM runs only the first one as root.
             case "site_copy_runs":
