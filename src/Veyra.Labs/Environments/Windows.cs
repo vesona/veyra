@@ -157,7 +157,10 @@ public sealed partial class WindowsCatalog : ILabCatalog
         $hits = @($rules | Where-Object {
             $p = $_ | Get-NetFirewallPortFilter; $a = $_ | Get-NetFirewallApplicationFilter
             $p.Protocol -in 'TCP', 'Any' -and ((@($p.LocalPort) -contains '{{port}}' -and $a.Program -in 'Any', '{{ProgramPath}}') -or ("$($p.LocalPort)" -eq 'Any' -and $a.Program -eq '{{ProgramPath}}')) })
-        @($hits | Where-Object Action -eq 'Allow').Count -gt 0 -and @($hits | Where-Object Action -eq 'Block').Count -eq 0
+        # A rule that lets in other ports as well does not leave the rest of the protection as it was.
+        $allowed = @($hits | Where-Object { $_.Action -eq 'Allow' } | Where-Object {
+            $local = @(($_ | Get-NetFirewallPortFilter).LocalPort); "$local" -eq 'Any' -or ($local.Count -eq 1 -and "$local" -eq '{{port}}') })
+        $allowed.Count -gt 0 -and @($hits | Where-Object Action -eq 'Block').Count -eq 0
         """;
 
     private static string PortOf(Dictionary<string, string> args, string name) =>

@@ -20,8 +20,12 @@ internal static class WindowsRemoting
             ["win_remoting_reachable"] = """
                 $profiles = @(Get-NetConnectionProfile | ForEach-Object { "$($_.NetworkCategory)" -replace 'DomainAuthenticated', 'Domain' })
                 if (-not $profiles) { $profiles = @('Public') }
-                [bool](Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True -Action Allow | Where-Object {
+                $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True | Where-Object {
                     $r = $_; ("$($r.Profile)" -eq 'Any' -or @($profiles | Where-Object { "$($r.Profile)" -match $_ }).Count) -and (@(($r | Get-NetFirewallPortFilter).LocalPort) -contains '5985') })
+                # A block rule wins over an allow rule. One for certain addresses or programs may leave the admin machine alone.
+                $blocked = @($rules | Where-Object { $_.Action -eq 'Block' } | Where-Object {
+                    "$(($_ | Get-NetFirewallAddressFilter).RemoteAddress)" -eq 'Any' -and ($_ | Get-NetFirewallApplicationFilter).Program -in 'Any', 'System' })
+                @($rules | Where-Object { $_.Action -eq 'Allow' }).Count -gt 0 -and $blocked.Count -eq 0
                 """,
             // Reading these needs the service running; a stopped service fails the check.
             ["win_remoting_safe"] = """
