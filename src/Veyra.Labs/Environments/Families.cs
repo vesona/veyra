@@ -278,9 +278,11 @@ public static partial class CheckCatalog
             "account_not_expired" => new($"chage -l {Person()}", o => Expiry(o) is { } when && (when == "never" || !Passed(when))),
             "left_share_group" => new($"id -nG {Person()}", o => o.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } groups
                 && !groups.Contains(TeamShare.Group)),
-            "user_unlocked" => new($"passwd -S {LabAccount()}", o => o.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var status, ..] && status != "L"),
-            "user_not_expired" => new($"chage -l {LabAccount()}", o => o.Split('\n').Any(l => l.StartsWith("Account expires", StringComparison.Ordinal) && l.Contains("never", StringComparison.Ordinal))),
-            "user_shell_bash" => new($"getent passwd {LabAccount()}", o => o.Trim().Split(':') is { Length: >= 7 } parts && parts[6] == LabUser.BashShell),
+            // "P", or "PS" on older releases. "NP" has no password at all, so the old one does not work either.
+            "user_unlocked" => new($"passwd -S {LabAccount()}", o => o.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, "P" or "PS", ..]),
+            // No end date, or one that is still ahead.
+            "user_not_expired" => new($"chage -l {LabAccount()}", o => Expiry(o) is { } when && (when == "never" || !Passed(when))),
+            "user_shell_bash" => new($"getent passwd {LabAccount()}", o => o.Trim().Split(':') is { Length: >= 7 } parts && parts[6] is LabUser.BashShell or "/usr/bin/bash"),
             "lab_user_in_group" => new($"id -nG {LabAccount()}", o => o.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(LabGrp(), StringComparer.Ordinal)),
             _ => ProjectProbe(check),
         };
