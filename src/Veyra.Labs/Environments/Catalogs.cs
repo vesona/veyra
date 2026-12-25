@@ -230,7 +230,8 @@ public static partial class CheckCatalog
             case "rival_not_at_boot":
                 return RivalGone(check, "is-enabled", o => o != "enabled");
             case "name_resolves_locally":
-                return new($"getent hosts {LabService.DbHost}", o => o.TrimStart().StartsWith("127.", StringComparison.Ordinal));
+                // The IPv4 answer, which the service can use. A ::1 line beside it is no harm, and "getent hosts" would show only that.
+                return new($"getent ahostsv4 {LabService.DbHost}", o => o.TrimStart().StartsWith("127.", StringComparison.Ordinal));
             default:
                 return AccessProbe(check) ?? FamilyProbe(check);
         }

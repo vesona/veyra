@@ -526,6 +526,9 @@ public sealed partial class SimCommands(SimMachine machine)
         if (operands is [var other, ..] && other is not ("group" or "passwd" or "hosts" or "services" or "shadow" or "gshadow" or "ahosts" or "ahostsv4"
             or "ahostsv6" or "aliases" or "ethers" or "initgroups" or "netgroup" or "networks" or "protocols" or "rpc"))
             return Fail($"Unknown database: {other}\nTry `getent --help' or `getent --usage' for more information.");
+        if (operands is ["ahostsv4", var host])
+            return machine.Resolve(host, ipv4Only: true) is { } v4
+                ? new Result($"{v4,-15} STREAM {host}\n{v4,-15} DGRAM  \n{v4,-15} RAW    \n") : new Result("", 2);
         if (operands is not [var database, .. var keys] || database is not ("group" or "passwd" or "hosts"))
             return Fail("usage: getent group [NAME...], getent passwd [USER...], or getent hosts [NAME...]");
         if (database == "hosts" && keys.Count == 0)

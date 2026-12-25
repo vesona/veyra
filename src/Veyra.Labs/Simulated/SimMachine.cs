@@ -258,7 +258,7 @@ public sealed partial class SimMachine
         hosts.Content = string.Join('\n', lines) + "\n";
     }
 
-    public string? Resolve(string name)
+    public string? Resolve(string name, bool ipv4Only = false)
     {
         if (System.Net.IPAddress.TryParse(name, out _)) return name;
         // Without "files" on the hosts line, /etc/hosts is never read.
@@ -268,7 +268,7 @@ public sealed partial class SimMachine
         foreach (var line in Files.GetValueOrDefault("/etc/hosts")?.Content.Split('\n') ?? [])
         {
             var parts = line.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length > 1 && parts.Skip(1).Contains(name)) return parts[0];
+            if (parts.Length > 1 && parts.Skip(1).Contains(name) && !(ipv4Only && parts[0].Contains(':'))) return parts[0];
         }
         return null;
     }
@@ -340,7 +340,7 @@ public sealed partial class SimMachine
             Log("python3[1412]", $"database on {other} unreachable: timed out");
             return (503, "database unreachable\n");
         }
-        if (Resolve(_dbHost)?.StartsWith("127.") == true) return (200, "ok\n");
+        if (Resolve(_dbHost, ipv4Only: true)?.StartsWith("127.") == true) return (200, "ok\n");
         Log("python3[1412]", $"database {_dbHost} unreachable: timed out");
         return (503, "database unreachable\n");
     }
