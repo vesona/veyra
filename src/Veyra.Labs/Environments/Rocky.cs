@@ -153,10 +153,11 @@ public sealed partial class RockyCatalog : ILabCatalog
             "rocky_package_installed" => $"rpm -q {RepoPackage} >/dev/null",
             "rocky_signatures_checked" => "! grep -REiq \"^[[:space:]]*gpgcheck[[:space:]]*=[[:space:]]*(0|false|no)\" /etc/yum.repos.d /etc/dnf/dnf.conf",
             "rocky_volume_size" => VolumeSize(Arg(check.Args.GetValueOrDefault("atLeast", ""), check.Type)),
-            "rocky_volume_mounted" => $"[ \"$(findmnt -no SOURCE {VolumePath})\" = /dev/mapper/{VolumeGroup}-{Volume} ]",
-            // An fstab line or an enabled mount unit, either of which mounts it at boot.
-            "rocky_volume_at_boot" => $"{{ {{ findmnt --fstab --noheadings {VolumePath} >/dev/null && ! findmnt --fstab -no OPTIONS {VolumePath} | grep -q noauto; }} "
-                + "|| [ \"$(systemctl is-enabled srv-reports.mount 2>/dev/null)\" = enabled ]; } && findmnt --verify >/dev/null 2>&1",
+            // Looking inside mounts it first where that waits until the folder is used. The mount on top is listed last.
+            "rocky_volume_mounted" => $"ls {VolumePath}/ >/dev/null && [ \"$(findmnt -no SOURCE {VolumePath} | tail -n1)\" = /dev/mapper/{VolumeGroup}-{Volume} ]",
+            // An fstab line, or an enabled mount or automount unit. "noauto" is fine when something mounts it on first use.
+            "rocky_volume_at_boot" => $"{{ {{ findmnt --fstab --noheadings {VolumePath} >/dev/null && ! findmnt --fstab -no OPTIONS {VolumePath} | grep noauto | grep -qv x-systemd.automount; }} "
+                + "|| systemctl is-enabled --quiet srv-reports.mount 2>/dev/null || systemctl is-enabled --quiet srv-reports.automount 2>/dev/null; } && findmnt --verify >/dev/null 2>&1",
             "rocky_reports_intact" => $"echo \"{ReportsHash}  {VolumePath}/quarterly.txt\" | sha256sum -c --status"
                 + (check.Args.GetValueOrDefault("archive") == "true" ? $" && [ -e {VolumePath}/archive.bin ]" : ""),
             _ => throw new InvalidDataException($"'{check.Type}' is not an approved check."),
