@@ -249,6 +249,8 @@ public static partial class CheckCatalog
         static string Sha(string text) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
         static bool Yes(string output) => output.Trim() == "yes";
         static string Mode(string output) => output.Trim();
+        static string Each(string test) =>
+            $"bash -c '{string.Join(" && ", TeamShare.People.Select(p => $"sudo -u {p} bash -c \"{test}\""))} && echo yes'";
 
         string LabAccount() => check.Args.GetValueOrDefault("user", LabUser.Name) is var u && u == LabUser.Name
             ? u : throw new InvalidDataException($"{check.Type} needs a valid user name.");
@@ -259,6 +261,9 @@ public static partial class CheckCatalog
             "user_can_read" => new($"sudo -u {Person()} bash -c '[ -r {TeamShare.File} ]' && echo yes", Yes),
             "user_can_write" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.Folder} ]' && echo yes", Yes),
             "report_editable" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.File} ]' && echo yes", Yes),
+            // Everyone in the team, so that access given to one account alone does not count.
+            "team_can_write" => new(Each($"[ -w {TeamShare.Folder} ]"), Yes),
+            "team_report_editable" => new(Each($"[ -w {TeamShare.File} ]"), Yes),
             "folder_private" => new($"stat -c %a {TeamShare.Folder}", o => Mode(o) is { Length: >= 3 } m && m[^1] == '0'),
             // Set-group-ID hands new files to the folder's group, so that group has to be the team, with full access.
             "folder_setgid" => new($"stat -c '%a %G' {TeamShare.Folder}", o => o.Trim().Split(' ') is [{ Length: 4 } m, TeamShare.Group]
