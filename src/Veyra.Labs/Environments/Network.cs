@@ -166,9 +166,15 @@ public static partial class NetworkFaults
     [GeneratedRegex(@"\b(?:meta )?(iif|iifname) ""?lo""?(\s|\z)")] private static partial Regex FromLoopback();
     [GeneratedRegex(@"\A(?:meta l4proto (?:icmp|ipv6-icmp|icmpv6|\{ ?icmp, ?ipv6-icmp ?\})|ip protocol icmp|ip6 nexthdr (?:icmpv6|ipv6-icmp)|icmp type .+|icmpv6 type .+)( accept)?\z")] private static partial Regex Icmp();
 
-    /// <summary>The fix opened one door: the protection that was there before is still there.</summary>
-    public static bool StillGuards(string ruleset) =>
-        Rules(ruleset).Any(l => l.Contains("tcp dport 23 drop", StringComparison.Ordinal) || l.Contains("policy drop", StringComparison.Ordinal));
+    /// <summary>
+    /// The fix opened one door: the protection that was there before is still there. An input chain still turns
+    /// telnet away, by its own rule or by its policy, however that is written.
+    /// </summary>
+    public static bool StillGuards(string ruleset)
+    {
+        var chains = Chains(ServiceNames(ruleset));
+        return chains.Any(c => c.Hook == "input" && Refuses(c, 23, chains));
+    }
 }
 
 public static partial class OperationCatalog
