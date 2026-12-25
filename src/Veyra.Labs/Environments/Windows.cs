@@ -102,8 +102,7 @@ public sealed partial class WindowsCatalog : ILabCatalog
             "win_user_in_group" => InGroup($"'{Group}'"),
             "win_user_not_admin" => "-not (" + InGroup("(Get-LocalGroup -SID 'S-1-5-32-544').Name") + ")",
             "win_task_enabled" => $"(Get-ScheduledTask -TaskName '{TaskName}').State -ne 'Disabled'",
-            "win_task_daily" =>
-                $"[bool]((Get-ScheduledTask -TaskName '{TaskName}').Triggers | Where-Object {{ $_.Enabled -and $_.CimClass.CimClassName -eq 'MSFT_TaskDailyTrigger' }})",
+            "win_task_daily" => RunsEveryDay,
             "win_task_account" => $"(Get-ScheduledTask -TaskName '{TaskName}').Principal.UserId -in 'LOCAL SERVICE', 'NT AUTHORITY\\LOCAL SERVICE', 'S-1-5-19'",
             "win_report_written" => ReportWritten,
             _ => WindowsParts.Checks.TryGetValue(check.Type, out var other) ? other
@@ -112,6 +111,19 @@ public sealed partial class WindowsCatalog : ILabCatalog
         // Anything that fails to run (a missing service, user or file) counts as not passing.
         return new($"$ErrorActionPreference = 'Stop'; try {{ [bool]$({expression}) }} catch {{ $false }}", o => o.Trim() == "True");
     }
+
+    /// <summary>
+    /// A trigger that fires at least once every day, with no end: daily, weekly on all seven days, or repeating.
+    /// </summary>
+    private const string RunsEveryDay =
+        $$"""
+        (Get-ScheduledTask -TaskName '{{TaskName}}').Triggers | Where-Object {
+            $kind = $_.CimClass.CimClassName
+            $_.Enabled -and -not $_.EndBoundary -and (
+                ($kind -eq 'MSFT_TaskDailyTrigger' -and $_.DaysInterval -eq 1) -or
+                ($kind -eq 'MSFT_TaskWeeklyTrigger' -and $_.WeeksInterval -eq 1 -and $_.DaysOfWeek -eq 127) -or
+                ("$($_.Repetition.Interval)" -match '^(P1D|PT([1-9]|1[0-9]|2[0-4])H|PT[0-9]+M)$' -and -not $_.Repetition.Duration)) }
+        """;
 
     /// <summary>
     /// A report has been written since the problem was set up, and running the task writes it again. A report made by
