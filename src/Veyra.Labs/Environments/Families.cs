@@ -267,7 +267,7 @@ public static partial class CheckCatalog
             "backup_script_unchanged" => new($"sha256sum {BackupJob.Script}", o => o.TrimStart().StartsWith(Sha(BackupJob.ScriptText(Data())), StringComparison.Ordinal)),
             // Any time of night will do, as long as it is every day.
             // Through systemctl, so a drop-in made with "systemctl edit" counts as much as editing the unit.
-            "timer_nightly" => new($"systemctl cat {BackupJob.Name}.timer", o => Regex.IsMatch(o, @"^OnCalendar=(daily|\*-\*-\* \d{1,2}:\d\d(:\d\d)?)[ \t\r]*$", RegexOptions.Multiline)),
+            "timer_nightly" => new($"systemctl cat {BackupJob.Name}.timer", RunsDaily),
             "backup_current" => new($"cmp -s {BackupJob.Source(Data())} {BackupJob.Destination}/{Data()}.csv && echo yes", Yes),
             // Runs the job first, so a copy made by hand does not count for a job that still saves the wrong thing.
             "backup_job_current" => new($"bash -c 'systemctl start {BackupJob.Name}.service && cmp -s {BackupJob.Source(Data())} {BackupJob.Destination}/{Data()}.csv' && echo yes", Yes),

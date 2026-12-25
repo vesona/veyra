@@ -150,9 +150,7 @@ public static partial class CheckCatalog
             case "unit_enabled": return new($"systemctl is-enabled {Unit()}", o => o.Trim() == "enabled");
             case "timer_unit_active": return new($"systemctl is-active {Unit()}.timer", o => o.Trim() == "active");
             case "timer_unit_enabled": return new($"systemctl is-enabled {Unit()}.timer", o => o.Trim() == "enabled");
-            case "timer_unit_daily":
-                return new($"systemctl cat {Unit()}.timer",
-                    o => Regex.IsMatch(o, @"^OnCalendar=(daily|\*-\*-\* \d{1,2}:\d\d(:\d\d)?)[ \t\r]*$", RegexOptions.Multiline));
+            case "timer_unit_daily": return new($"systemctl cat {Unit()}.timer", RunsDaily);
             case "unit_not_root":
                 return new($"systemctl show -p User --value {Unit()}", o => o.Trim() is { Length: > 0 } user && user is not ("root" or "0"));
             // An old copy is overwritten, not removed, so it keeps the owner the job gave it. Later commands say sudo
@@ -210,16 +208,39 @@ public static partial class CheckCatalog
     [GeneratedRegex(@"\b200\b")] private static partial Regex Ok();
 
     /// <summary>
+    /// Whether a timer runs once every day, at whatever time and however that is written. An extra run on some dates,
+    /// such as a monthly one, does not take the nightly run away.
+    /// </summary>
+    public static bool RunsDaily(string unit)
+    {
+        var settings = TimerCalendar.Settings(unit);
+        var again = settings.Where(s => s.Key is "OnUnitActiveSec" or "OnUnitInactiveSec").Select(s => Seconds(s.Value)).ToArray();
+        if (again.Any(s => s is < 86400)) return false;
+        var schedules = TimerCalendar.Schedules(settings);
+        if (schedules.Count > 0) return Enumerable.Range(0, 7).All(day => TimerCalendar.On(schedules, day).Count == 1);
+        // Counted from its own last run, once something has started it the first time.
+        return settings.Any(s => s.Key is "OnBootSec" or "OnStartupSec" or "OnActiveSec") && again.Any(s => s == 86400);
+    }
+
+    /// <summary>
     /// Whether a timer fires at least every five minutes: by the calendar, or counted from its own last run once something
     /// started it the first time. A timer with only OnUnitActiveSec= never fires, because the service never ran.
     /// </summary>
     public static bool FiresOften(string unit)
     {
-        var settings = unit.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith('#') && l.Contains('='))
-            .Select(l => (Key: l[..l.IndexOf('=')].Trim(), Value: l[(l.IndexOf('=') + 1)..].Trim())).ToArray();
-        if (settings.Any(s => s.Key == "OnCalendar" && OftenOnCalendar().IsMatch(s.Value))) return true;
-        var started = settings.Any(s => s.Key is "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnCalendar" && s.Value.Length > 0);
+        var settings = TimerCalendar.Settings(unit);
+        var schedules = TimerCalendar.Schedules(settings);
+        if (Enumerable.Range(0, 7).All(day => NoGapOver(300, TimerCalendar.On(schedules, day)))) return true;
+        var started = settings.Any(s => s.Key is "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnCalendar");
         return started && settings.Any(s => s.Key is "OnUnitActiveSec" or "OnUnitInactiveSec" && Seconds(s.Value) is > 0 and <= 300);
+    }
+
+    // Around midnight too.
+    private static bool NoGapOver(int seconds, HashSet<int> times)
+    {
+        if (times.Count == 0) return false;
+        var sorted = times.Order().ToArray();
+        return sorted.Zip(sorted.Skip(1), (from, to) => to - from).Append(sorted[0] + 86400 - sorted[^1]).All(gap => gap <= seconds);
     }
 
     /// <summary>A systemd time span such as 90, 5min or "2m 30s", in seconds.</summary>
@@ -234,14 +255,13 @@ public static partial class CheckCatalog
                 "" or "s" or "sec" or "second" or "seconds" => 1,
                 "m" or "min" or "minute" or "minutes" => 60,
                 "h" or "hr" or "hour" or "hours" => 3600,
+                "d" or "day" or "days" => 86400,
                 "ms" or "msec" => 0.001,
                 _ => double.NaN,
             };
         return double.IsNaN(total) ? null : total;
     }
 
-    // minutely, *:*, *:*:00 and *:0/N with N up to 5, with or without the *-*-* date in front.
-    [GeneratedRegex(@"\A(minutely|(\*-\*-\* )?\*:(\*|0{1,2}/[1-5])(:0{1,2}|:\*)?)\z")] private static partial Regex OftenOnCalendar();
     [GeneratedRegex(@"\s*([0-9]+(?:\.[0-9]+)?)\s*([a-z]*)")] private static partial Regex SpanPart();
 
     /// <summary>

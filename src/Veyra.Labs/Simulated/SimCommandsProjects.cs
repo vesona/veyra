@@ -359,7 +359,8 @@ public sealed partial class SimCommands
 
     private string? TimerFault(string name, SimUnit timer)
     {
-        if (SimMachine.Setting(timer, "OnCalendar") is null && SimMachine.Setting(timer, "OnBootSec") is null)
+        string[] whens = ["OnCalendar", "OnBootSec", "OnStartupSec", "OnActiveSec", "OnUnitActiveSec", "OnUnitInactiveSec"];
+        if (whens.All(key => SimMachine.Setting(timer, key) is null))
             return $"{name}: Timer unit lacks value setting. Refusing.";
         var service = SimMachine.Setting(timer, "Unit") ?? name[..^".timer".Length] + ".service";
         return machine.Units.ContainsKey(service) ? null : $"{name}: Refusing to start, unit {service} to trigger not loaded.";
