@@ -6,7 +6,7 @@ namespace Veyra.Labs.Environments;
 /// <summary>Fixed names and files that projects start from and are checked against.</summary>
 public static class ProjectNames
 {
-    public static readonly string[] Units = ["status-page", "nightly-backup", "health-check"];
+    public static readonly string[] Units = ["status-page", "nightly-backup", "health-check", "team-report"];
     public const string PageSource = "/srv/incoming/index.html";
     public static string TeamFolder(string team) => $"/srv/teams/{team}";
     public static string PageHeading(string team) => $"{team} status: all systems normal";
@@ -23,6 +23,30 @@ public static class ProjectNames
     /// <summary>Where the health check of the status page writes the status codes it got.</summary>
     public const string HealthLog = "/var/log/health/status-page.log";
     public static string Copy(string data) => $"/var/backups/{data}/{data}.csv";
+    public static string EarlierCopy(string data) => $"/var/backups/{data}/{data}.previous.csv";
+    public static string TeamNotesSource(string team) => $"/srv/incoming/{team}-notes.txt";
+    public static string TeamSummarySource(string team) => $"/srv/incoming/{team}-summary.txt";
+    public static string TeamNotes(string team) => TeamFolder(team) + "/notes.txt";
+    public static string Published(string team) => $"/srv/published/{team}/summary.txt";
+    public static string Notes(string team) => $"{team} team notes: ask before restarting anything.\n";
+    public static string Summary(string team) => $"{team} team: this week's work, for everyone to read.\n";
+}
+
+/// <summary>What a person who left still has on the server: a job that runs as them, a sudo rule and their own files.</summary>
+public static class Leaver
+{
+    public const string Name = "priya";
+    public const string Job = "team-report";
+    public const string Script = "/usr/local/bin/team-report.sh";
+    public const string Output = TeamShare.Folder + "/daily.txt";
+    public const string Handover = TeamShare.Folder + "/handover.txt";
+    public const string SudoRulePath = "/etc/sudoers.d/priya";
+    public const string SudoRule = "# So that priya can restart things while on call.\npriya ALL=(root) NOPASSWD: /usr/bin/systemctl\n";
+    public const string OutputText = "Daily summary: all queues are empty.\n";
+    public const string HandoverText = "Handover: the daily summary job is mine. Someone has to take it on.\n";
+    public const string ScriptText = "#!/bin/sh\necho \"Daily summary: all queues are empty.\" > " + Output + "\n";
+    public const string ServiceText = "[Unit]\nDescription=Daily team summary\n\n[Service]\nType=oneshot\nUser=" + Name + "\nExecStart=" + Script + "\n";
+    public const string TimerText = "[Unit]\nDescription=Write the team summary every morning\n\n[Timer]\nOnCalendar=*-*-* 07:00:00\n\n[Install]\nWantedBy=timers.target\n";
 }
 
 public static partial class OperationCatalog
@@ -32,12 +56,17 @@ public static partial class OperationCatalog
     public const string InstallData = "install_data_export";
     /// <summary>The team's page already served by a service, listening where "bind" says.</summary>
     public const string InstallSite = "install_status_site";
+    /// <summary>A team's notes and summary, waiting to be put where they belong.</summary>
+    public const string InstallTeamFiles = "install_team_files";
+    /// <summary>Needs the shared folder to be installed first.</summary>
+    public const string InstallLeaver = "install_leaver_leftovers";
 
     private static bool ValidateProject(StepSpec step)
     {
         switch (step.Op)
         {
-            case InstallTeam: break;
+            case InstallTeam: case InstallLeaver: break;
+            case InstallTeamFiles: Arg(step, "team", TeamPattern()); break;
             case InstallPage: Arg(step, "team", TeamPattern()); break;
             case InstallSite:
                 Arg(step, "team", TeamPattern());
@@ -54,6 +83,20 @@ public static partial class OperationCatalog
     {
         InstallTeam => string.Join('\n', new[] { "set -e" }
             .Concat(TeamShare.People.Select(p => $"id {p} >/dev/null 2>&1 || useradd --user-group --no-create-home --shell /usr/sbin/nologin {p}"))),
+        InstallTeamFiles => string.Join('\n', "set -e", "install -d -m 755 /srv/incoming",
+            Put(ProjectNames.TeamNotesSource(step.Args["team"]), ProjectNames.Notes(step.Args["team"])),
+            Put(ProjectNames.TeamSummarySource(step.Args["team"]), ProjectNames.Summary(step.Args["team"])),
+            $"chmod 644 {ProjectNames.TeamNotesSource(step.Args["team"])} {ProjectNames.TeamSummarySource(step.Args["team"])}"),
+        InstallLeaver => string.Join('\n', "set -e",
+            Put(Leaver.Script, Leaver.ScriptText), $"chmod 755 {Leaver.Script}",
+            Put($"/etc/systemd/system/{Leaver.Job}.service", Leaver.ServiceText),
+            Put($"/etc/systemd/system/{Leaver.Job}.timer", Leaver.TimerText),
+            Put(Leaver.SudoRulePath, Leaver.SudoRule), $"chmod 440 {Leaver.SudoRulePath}",
+            Put(Leaver.Handover, Leaver.HandoverText),
+            $"chown {Leaver.Name}:{TeamShare.Group} {Leaver.Handover}", $"chmod 600 {Leaver.Handover}",
+            "systemctl daemon-reload",
+            $"systemctl start {Leaver.Job}.service",
+            $"systemctl enable --now {Leaver.Job}.timer"),
         InstallPage => string.Join('\n', "set -e", "install -d -m 755 /srv/incoming",
             Put(ProjectNames.PageSource, ProjectNames.Page(step.Args["team"])), $"chmod 644 {ProjectNames.PageSource}"),
         InstallSite => string.Join('\n', "set -e",
@@ -76,6 +119,12 @@ public static partial class OperationCatalog
 
 public static partial class CheckCatalog
 {
+    // A marked copy stands for the night before. The last run leaves real files in both places again.
+    private static CheckProbe KeepsPrevious(string unit, string live, string copy, string previous) =>
+        new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && echo {EarlierCopy} | sudo tee {copy} >/dev/null "
+            + $"&& sudo systemctl start {unit} && sudo cmp -s {live} {copy} && sudo grep -qx {EarlierCopy} {previous} "
+            + $"&& sudo systemctl start {unit} && echo yes", LastYes);
+
     private static CheckProbe ProjectProbe(ConditionSpec check)
     {
         string Arg(string name, params string[] allowed) => check.Args.GetValueOrDefault(name, "") is var value && allowed.Contains(value)
@@ -88,6 +137,9 @@ public static partial class CheckCatalog
             ? port : throw new InvalidDataException($"{check.Type} needs a valid port.");
         static string[] Words(string output) => output.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
         static bool Yes(string output) => output.Trim() == "yes";
+        // Both members of a new team, and someone who is not one of them.
+        static string Members(string test) => $"sudo -u maria bash -c \"{test}\" && sudo -u sam bash -c \"{test}\"";
+        static string Outsider(string test) => $"sudo -u {Leaver.Name} bash -c \"{test}\" && echo open";
         // "group mode" as stat prints them, such as "design 2770".
         CheckProbe Folder(Func<string, bool> mode)
         {
@@ -113,6 +165,58 @@ public static partial class CheckCatalog
             case "team_folder_setgid": return Folder(bits => bits.Length == 4 && bits[0] is '2' or '3' or '6' or '7');
             case "user_can_add":
                 return new($"sudo -u {Person()} bash -c '[ -w {ProjectNames.TeamFolder(Team())} ]' && echo yes", Yes);
+            // The team's notes moved in: still there, and theirs to change.
+            case "team_notes":
+            {
+                var team = Team();
+                var notes = ProjectNames.TeamNotes(team);
+                return new($"bash -c 'grep -qx \"{ProjectNames.Notes(team).TrimEnd('\n')}\" {notes} && {Members($"[ -w {notes} ]")} && echo yes'", Yes);
+            }
+            case "team_notes_private":
+            {
+                var team = Team();
+                return new($"bash -c '{Outsider($"[ -r {ProjectNames.TeamNotesSource(team)} ]")}; {Outsider($"[ -r {ProjectNames.TeamNotes(team)} ]")}; echo checked'",
+                    o => Words(o) is var said && said.Contains("checked") && !said.Contains("open"));
+            }
+            // The team writes it, everyone else only reads it and cannot put anything beside it.
+            case "team_published":
+            {
+                var file = ProjectNames.Published(Team());
+                var folder = file[..file.LastIndexOf('/')];
+                return new($"bash -c '{Members($"[ -w {file} ]")} && sudo -u {Leaver.Name} bash -c \"[ -r {file} ]\" && echo yes; "
+                    + $"{Outsider($"[ -w {file} ]")}; {Outsider($"[ -w {folder} ]")}'",
+                    o => Words(o) is var said && said.Contains("yes") && !said.Contains("open"));
+            }
+            case "leftover_sudo_gone":
+                return new($"bash -c 'sudo -l -U {Leaver.Name} /usr/bin/systemctl stop cron; sudo -l -U {Leaver.Name} /usr/bin/bash; true'",
+                    o => !o.Split('\n').Any(l => l.StartsWith('/')));
+            // The old output is overwritten, not removed, so it keeps the owner it had.
+            case "leftover_job_runs":
+                return new($"systemctl reset-failed {Leaver.Job}.service; echo stale | sudo tee {Leaver.Output} >/dev/null; "
+                    + $"sudo systemctl start {Leaver.Job}.service && sudo grep -q \"Daily summary\" {Leaver.Output} && echo yes", LastYes);
+            case "leftover_job_account":
+                return new($"systemctl show -p User --value {Leaver.Job}.service; systemctl show -p DynamicUser --value {Leaver.Job}.service", o =>
+                    o.Split('\n') is [var named, var made, ..] && named.Trim() is var user
+                    && (user.Length > 0 ? user is not ("root" or "0") && !TeamShare.People.Contains(user) : made.Trim() is "yes" or "true" or "1" or "on"));
+            case "leftover_notes_editable":
+                return new($"bash -c 'sudo -u maria bash -c \"[ -w {Leaver.Handover} ]\" && sudo -u sam bash -c \"[ -w {Leaver.Handover} ]\" && echo yes'", Yes);
+            case "export_copy_previous":
+            {
+                var data = Data();
+                return KeepsPrevious(Unit(), BackupJob.Source(data), ProjectNames.Copy(data), ProjectNames.EarlierCopy(data));
+            }
+            // With the export emptied the job has to fail and leave the good copy. The export is put back afterwards.
+            case "export_copy_kept_when_empty":
+            {
+                var (data, unit) = (Data(), Unit());
+                var (source, copy, held) = (BackupJob.Source(data), ProjectNames.Copy(data), "/tmp/veyra-export.held");
+                return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && sudo cp {source} {held} && sudo truncate -s 0 {source}; "
+                    + $"sudo systemctl start {unit} || echo refused; sudo cmp -s {held} {copy} && echo kept; "
+                    + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; sudo systemctl reset-failed {unit}",
+                    o => Words(o) is var said && said.Contains("refused") && said.Contains("kept"));
+            }
+            case "export_copy_private":
+                return new($"stat -c %a /var/backups/{Data()}", o => o.Trim() is { Length: >= 3 } m && m[^1] == '0');
             case "page_published":
             {
                 var heading = ProjectNames.PageHeading(Team());
@@ -162,12 +266,7 @@ public static partial class CheckCatalog
                     + $"sudo systemctl start {Unit()} && sudo cmp -s {ProjectNames.LivePage} {ProjectNames.PageCopy} && echo yes", LastYes);
             // A marked copy stands for the night before. The last run leaves real pages in both places again.
             case "site_copy_previous":
-            {
-                var unit = Unit();
-                return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && echo {EarlierCopy} | sudo tee {ProjectNames.PageCopy} >/dev/null "
-                    + $"&& sudo systemctl start {unit} && sudo cmp -s {ProjectNames.LivePage} {ProjectNames.PageCopy} && sudo grep -qx {EarlierCopy} {ProjectNames.PagePrevious} "
-                    + $"&& sudo systemctl start {unit} && echo yes", LastYes);
-            }
+                return KeepsPrevious(Unit(), ProjectNames.LivePage, ProjectNames.PageCopy, ProjectNames.PagePrevious);
             // The process is really killed. Whatever the outcome, the service is started again for the checks after it.
             // The wait before a restart is read too, so that a simulated server, which has no clock, judges it the same.
             case "site_recovers":

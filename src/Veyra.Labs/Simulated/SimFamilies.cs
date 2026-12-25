@@ -41,6 +41,20 @@ public sealed partial class SimMachine
             case OperationCatalog.InstallTeam:
                 foreach (var person in TeamShare.People) Groups.TryAdd(person, []);
                 break;
+            case OperationCatalog.InstallTeamFiles:
+                Put(ProjectNames.TeamNotesSource(a["team"]), ProjectNames.Notes(a["team"]));
+                Put(ProjectNames.TeamSummarySource(a["team"]), ProjectNames.Summary(a["team"]));
+                break;
+            case OperationCatalog.InstallLeaver:
+                Put(Leaver.Script, Leaver.ScriptText, mode: "755");
+                Put($"/etc/systemd/system/{Leaver.Job}.service", Leaver.ServiceText);
+                Put($"/etc/systemd/system/{Leaver.Job}.timer", Leaver.TimerText);
+                Put(Leaver.SudoRulePath, Leaver.SudoRule, mode: "440");
+                Put(Leaver.Output, Leaver.OutputText, Leaver.Name, TeamShare.Group, "644");
+                Put(Leaver.Handover, Leaver.HandoverText, Leaver.Name, TeamShare.Group, "600");
+                ReloadUnits();
+                Units[Leaver.Job + ".timer"] = Units[Leaver.Job + ".timer"] with { Enabled = true, Active = true };
+                break;
             case OperationCatalog.InstallPage:
                 Put(ProjectNames.PageSource, ProjectNames.Page(a["team"]));
                 break;
