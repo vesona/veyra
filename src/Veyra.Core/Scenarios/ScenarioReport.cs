@@ -32,7 +32,14 @@ public sealed record ScenarioFact(string Key, string Value);
 /// <param name="Outcome">The outcome name, or <c>skipped</c>.</param>
 /// <param name="Attack">ATT&amp;CK technique identifiers.</param>
 /// <param name="Outputs">Activity outputs referenced by answer keys and templates.</param>
-public sealed record StepReport(string Id, string Activity, string Label, string Start, string End, string Outcome, ImmutableArray<string> Attack, ImmutableArray<ScenarioFact> Outputs);
+public sealed record StepReport(string Id, string Activity, string Label, string Start, string End, string Outcome, ImmutableArray<string> Attack, ImmutableArray<ScenarioFact> Outputs)
+{
+    /// <summary>Gets the step this one starts after, or null.</summary>
+    public string? After { get; init; }
+
+    /// <summary>Gets the step whose session this one happens inside, or null.</summary>
+    public string? Within { get; init; }
+}
 
 /// <summary>Whether an expectation held.</summary>
 public enum ExpectationStatus

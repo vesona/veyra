@@ -350,3 +350,9 @@ static Veyra.Application.Detections.DetectionDaysLibrary.Generate(string! signal
 Veyra.Application.Linux.LinuxInvestigationLibrary
 static Veyra.Application.Linux.LinuxInvestigationLibrary.Generate(string! scenarioId, ulong seed) -> Veyra.Application.Investigations.Investigation!
 static Veyra.Application.Linux.LinuxInvestigationLibrary.ScenarioIds.get -> System.Collections.Immutable.ImmutableArray<string!>
+Veyra.Application.Investigations.InvestigationStep.After.get -> string?
+Veyra.Application.Investigations.InvestigationStep.After.init -> void
+Veyra.Application.Investigations.InvestigationStep.Within.get -> string?
+Veyra.Application.Investigations.InvestigationStep.Within.init -> void
+Veyra.Application.Investigations.InvestigationRecord.Step.get -> string?
+Veyra.Application.Investigations.InvestigationRecord.Step.init -> void

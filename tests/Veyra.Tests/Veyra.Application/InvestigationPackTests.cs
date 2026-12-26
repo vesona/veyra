@@ -153,6 +153,19 @@ public sealed class InvestigationPackTests
         }
     }
 
+    [Fact]
+    public void Generate_SaysWhichStepMadeARecordAndWhatTheStepNeeds()
+    {
+        var pack = InvestigationPack.Load(Path.Combine(FindRepoRoot(), "examples", "scenarios"));
+
+        Investigation made = pack.Generate(new InvestigationRequest("service-left-behind", Seed: 7, Days: 3, Employees: 8), TestContext.Current.CancellationToken);
+
+        var steps = made.Steps.ToDictionary(s => s.Id);
+        made.Records.Where(r => made.MaliciousRecordIds.Contains(r.Id)).Should().OnlyContain(r => r.Step != null && steps.ContainsKey(r.Step));
+        made.Records.Should().Contain(r => r.Step == null);
+        made.Steps.Should().Contain(s => s.Within != null && s.After != null);
+    }
+
     [Theory]
     [InlineData("account-left-behind", true)]
     [InlineData("account-for-a-reason", false)]

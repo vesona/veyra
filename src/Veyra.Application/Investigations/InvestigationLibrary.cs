@@ -82,7 +82,14 @@ public sealed record InvestigationRecord(
     string Source,
     string Host,
     int EventId,
-    ImmutableArray<InvestigationField> Fields);
+    ImmutableArray<InvestigationField> Fields)
+{
+    /// <summary>
+    /// Gets the scenario step that caused the record, or null for background activity. Ground truth: a step's name says
+    /// what happened, so it must never reach a learner.
+    /// </summary>
+    public string? Step { get; init; }
+}
 
 /// <summary>A timeline step from a generated investigation scenario.</summary>
 /// <param name="Id">Step identifier.</param>
@@ -97,7 +104,14 @@ public sealed record InvestigationStep(
     string Start,
     string End,
     string Outcome,
-    ImmutableArray<string> Attack);
+    ImmutableArray<string> Attack)
+{
+    /// <summary>Gets the step this one starts after, or null.</summary>
+    public string? After { get; init; }
+
+    /// <summary>Gets the step whose session this one happens inside, or null.</summary>
+    public string? Within { get; init; }
+}
 
 /// <summary>A generated investigation bundle without record-level provenance.</summary>
 /// <param name="Briefing">Learner briefing text.</param>
@@ -231,7 +245,7 @@ public static class InvestigationLibrary
         {
             MaliciousRecordIds = [.. collector.MaliciousRecordIds],
             SuspiciousRecordIds = [.. collector.SuspiciousRecordIds],
-            Steps = [.. report.Steps.Select(s => new InvestigationStep(s.Id, s.Label, s.Start, s.End, s.Outcome, s.Attack))],
+            Steps = [.. report.Steps.Select(s => new InvestigationStep(s.Id, s.Label, s.Start, s.End, s.Outcome, s.Attack) { After = s.After, Within = s.Within })],
         };
     }
 
@@ -326,6 +340,11 @@ public static class InvestigationLibrary
                         Records.Add(new InvestigationRecord(id, time, source, host, 0, []));
                         break;
                     }
+            }
+
+            if (provenance.StepId is { } step)
+            {
+                Records[^1] = Records[^1] with { Step = step };
             }
         }
 

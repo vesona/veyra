@@ -172,7 +172,11 @@ internal sealed class ScenarioEvaluator : ISimulationOutput
                 step.End.ToString(),
                 step.Outcome,
                 step.Definition.Attack,
-                [.. step.Outputs.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => new ScenarioFact(o.Key, o.Value))]));
+                [.. step.Outputs.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => new ScenarioFact(o.Key, o.Value))])
+            {
+                After = step.Definition.At.AfterStep ?? step.Definition.RequiresStep,
+                Within = step.Definition.Within,
+            });
         }
 
         List<ScenarioFact> facts = [];
