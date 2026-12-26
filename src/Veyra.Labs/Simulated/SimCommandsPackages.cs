@@ -8,7 +8,7 @@ public sealed partial class SimCommands
 {
     private const string TarHead = "VLTAR1\n", ZipHead = "VLTGZ1\n";
 
-    private Result Tar(List<string> args, string user)
+    private Result Tar(List<string> args, string stdin, string user)
     {
         const string Try = "\nTry 'tar --help' or 'tar --usage' for more information.";
         char mode = '\0';
@@ -39,8 +39,9 @@ public sealed partial class SimCommands
             else names.Add(a);
         }
         if (mode == '\0') return Fail("tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options" + Try, 2);
-        if (archive is null or "-") return Fail("tar: the simulated server only reads and writes an archive file, named with -f", 2);
-        return mode == 'c' ? Pack(archive, into, names, verbose, zip, user) : Unpack(mode, archive, into, names, verbose, zip, user);
+        // With no file named, or "-", the archive goes through a pipe.
+        archive ??= "-";
+        return mode == 'c' ? Pack(archive, into, names, verbose, zip, user) : Unpack(mode, archive, stdin, into, names, verbose, zip, user);
     }
 
     private Result Pack(string archive, string? into, List<string> names, bool verbose, bool zip, string user)
@@ -57,7 +58,8 @@ public sealed partial class SimCommands
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var failed = false;
-        var target = Full(archive);
+        var piped = archive == "-";
+        var target = piped ? null : Full(archive);
         foreach (var name in names)
         {
             var path = name.StartsWith('/') ? Full(name) : Full(from.TrimEnd('/') + "/" + name);
@@ -89,13 +91,14 @@ public sealed partial class SimCommands
                 }
                 var kind = file.IsDirectory ? 'd' : file.Link is not null ? 'l' : 'f';
                 packed.Append(CultureInfo.InvariantCulture, $"{kind} {file.Mode} {file.Owner} {file.Group} {file.Modified.Ticks} {content.Length} {shown}\n{content}\n");
-                if (verbose) output.Append(shown).Append('\n');
+                // The list goes to the error output when the archive itself is what is printed.
+                if (verbose) (piped ? errors : output).Append(shown).Append('\n');
             }
         }
-        if (Write(target, packed.ToString(), user) is { } no)
+        if (!piped && Write(target!, packed.ToString(), user) is { } no)
             return Fail($"tar: {archive}: Cannot open: {no}\ntar: Error is not recoverable: exiting now", 2);
         if (failed) errors.Append("tar: Exiting with failure status due to previous errors\n");
-        return new Result(output.ToString(), failed ? 2 : 0, errors.ToString());
+        return new Result(piped ? packed.ToString() : output.ToString(), failed ? 2 : 0, errors.ToString());
     }
 
     private sealed record Member(char Kind, int Mode, string Owner, string Group, DateTime Modified, string Name, string Content);
@@ -119,10 +122,10 @@ public sealed partial class SimCommands
         return members;
     }
 
-    private Result Unpack(char mode, string archive, string? into, List<string> names, bool verbose, bool zip, string user)
+    private Result Unpack(char mode, string archive, string stdin, string? into, List<string> names, bool verbose, bool zip, string user)
     {
         const string Stop = "\ntar: Error is not recoverable: exiting now";
-        var (packed, why) = Read(Full(archive), user);
+        var (packed, why) = archive == "-" ? (stdin, null) : Read(Full(archive), user);
         if (why is not null) return Fail($"tar: {archive}: Cannot open: {why}{Stop}", 2);
         var zipped = packed!.StartsWith(ZipHead, StringComparison.Ordinal);
         if (zip && !zipped) return Fail($"\ngzip: stdin: not in gzip format\ntar: Child returned status 1{Stop}", 2);

@@ -8,7 +8,7 @@ public sealed partial class SimCommands
     private static readonly (string Title, (string Name, string Does)[] Commands)[] HelpGroups =
     [
         ("Files", [("ls", "list a folder"), ("cat", "show a file"), ("less", "read a file"), ("more", "read a file"), ("head", "first lines"), ("tail", "last lines"),
-            ("nano", "edit a file"), ("cp", "copy"), ("install", "copy and set the owner and mode"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
+            ("nano", "edit a file"), ("cp", "copy"), ("install", "copy and set the owner and mode"), ("rsync", "copy only what changed"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
             ("touch", "make a file, or update its time"), ("ln", "make a link"), ("find", "look for files"), ("stat", "details of a file"), ("file", "what kind of file"),
             ("readlink", "where a link points"), ("basename", "name without the folders"), ("dirname", "the folders of a path"), ("tee", "save and show input"),
             ("truncate", "shrink a file"), ("du", "space used by files"), ("df", "free space on disks")]),

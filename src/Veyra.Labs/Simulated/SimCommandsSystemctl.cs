@@ -40,8 +40,9 @@ public sealed partial class SimCommands
             case "list-unit-files": return ListUnitFiles();
             case "daemon-reexec":
                 return user == "root" ? new Result("") : Fail("Failed to reexecute daemon: Access denied");
-            case "mask" or "unmask" or "edit":
-                return Fail($"systemctl: the simulated server cannot {verb} units" + (verb == "edit" ? ". Edit the unit file with sudo nano, then run sudo systemctl daemon-reload." : ". Stop and disable the unit instead."));
+            case "mask" or "unmask": return Mask(verb, [.. operands.Skip(1)], flags, args, user);
+            case "edit":
+                return Fail("systemctl: the simulated server cannot edit units. Edit the unit file with sudo nano, then run sudo systemctl daemon-reload.");
             case "status" when operands.Count == 1: return SystemStatus();
             case "list-timers": return ListTimers(flags);
             case "revert": return Revert([.. operands.Skip(1)], user);
@@ -77,6 +78,7 @@ public sealed partial class SimCommands
     private Result OneUnit(List<string> operands, List<string> flags, List<string> args, string user)
     {
         var verb = operands[0];
+        if (operands.Count > 1 && Masked(verb, WithSuffix(operands[1])) is { } masked) return masked;
         if (verb == "is-failed")
         {
             var state = OneUnit(["is-active", operands[1]], flags, args, user);
@@ -94,6 +96,53 @@ public sealed partial class SimCommands
         if (OwnUnit(operands, flags, args, user) is { } own) return own with { Error = ChangedOnDisk(operands) + own.Error };
         if (BackupUnit(operands, flags, args, user) is { } backup) return backup;
         return LabUnit(operands, flags, args, user);
+    }
+
+    private bool IsMasked(string name) =>
+        machine.Files.TryGetValue(SimMachine.UnitFolder + name, out var file) && file.Link == "/dev/null";
+
+    /// <summary>What a masked unit answers, or null when the unit is not masked or the verb does not care.</summary>
+    private Result? Masked(string verb, string name)
+    {
+        if (!IsMasked(name)) return null;
+        return verb switch
+        {
+            "start" or "restart" or "try-restart" or "reload" => Fail($"Failed to {verb} {name}: Unit {name} is masked."),
+            "enable" => Fail($"Failed to enable unit: Unit file {SimMachine.UnitFolder}{name} is masked."),
+            "is-enabled" => new Result("masked\n", 1),
+            "status" => new Result($"○ {name}\n     Loaded: masked (Reason: Unit {name} is masked.)\n     Active: "
+                + (machine.Units.GetValueOrDefault(name) is { Active: true } ? "active (running)\n" : "inactive (dead)\n"), 3),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// "mask" links the unit's name to /dev/null, so that nothing can start it. As systemd does, it refuses when a unit
+    /// file of that name already stands in /etc/systemd/system.
+    /// </summary>
+    private Result Mask(string verb, List<string> units, List<string> flags, List<string> args, string user)
+    {
+        if (units.Count == 0) return Fail("Too few arguments.");
+        if (user != "root") return Fail($"Failed to {verb} unit files: Interactive authentication required.");
+        var said = new StringBuilder();
+        foreach (var name in units.Select(WithSuffix))
+        {
+            var path = SimMachine.UnitFolder + name;
+            if (verb == "unmask")
+            {
+                if (IsMasked(name) && machine.Files.Remove(path)) said.Append($"Removed \"{path}\".\n");
+                continue;
+            }
+            if (IsMasked(name)) continue;
+            if (name is "ssh.service" or "sshd.service") return Fail($"Failed to mask unit: the simulated server keeps SSH running, so that you are not locked out.");
+            if (machine.Files.ContainsKey(path)) return Fail($"Failed to mask unit: File '{path}' already exists.");
+            if (flags.Contains("--now") && machine.Units.ContainsKey(name) && OneUnit(["stop", name], flags, args, user) is { Code: not 0 } running) return running;
+            machine.Put(path, "", "root", "root", "777");
+            machine.Files[path].Link = "/dev/null";
+            said.Append($"Created symlink {path} → /dev/null.\n");
+        }
+        if (verb == "unmask") machine.ReloadUnits();
+        return new Result("", 0, said.ToString());
     }
 
     /// <summary>The SSH server, which runs on every machine and is what the learner is connected through.</summary>

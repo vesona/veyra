@@ -113,7 +113,7 @@ public sealed class SimSystemctlTests
     [InlineData("systemctl --bogus", "unrecognized option '--bogus'")]
     [InlineData("systemctl restart", "Too few arguments.")]
     [InlineData("sudo systemctl stop ssh", "locked out")]
-    [InlineData("sudo systemctl mask metrics-collector", "cannot mask")]
+    [InlineData("sudo systemctl mask metrics-collector", "already exists")]
     public void Refusals_SayWhy(string line, string expected)
     {
         SimCommands.Result result = Busy().Run(line);

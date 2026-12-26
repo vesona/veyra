@@ -13,7 +13,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "su", "tar", "export", "sleep", "unset", "xargs",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -172,7 +172,7 @@ public sealed partial class SimCommands(SimMachine machine)
                 return new Result("", rest.Count > 0 && int.TryParse(rest[0], out var status) ? status & 0xFF : _status);
             case "diff": return Diff(rest, stdin, user);
             case "xargs": return Xargs(rest, stdin, user);
-            case "tar": return Tar(rest, user);
+            case "tar": return Tar(rest, stdin, user);
             case "su": return Su(rest, user);
             case "apt" or "apt-get": return Apt(command, rest, user);
             case "unset": return Unset(rest);
@@ -204,6 +204,7 @@ public sealed partial class SimCommands(SimMachine machine)
                 var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
                 return Told(command, flags, operands, () => Copy(operands, user, how));
             case "install": return Install(rest, user);
+            case "rsync": return Rsync(rest, user);
             case "groupadd": return GroupAdd(rest, user);
             case "useradd": return UserAdd(rest, user);
             case "hostname": return Hostname(rest);

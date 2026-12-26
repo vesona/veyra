@@ -30,7 +30,14 @@ public sealed partial class SimMachine
         var written = Files.Where(f => !f.Value.IsDirectory && f.Key.StartsWith(UnitFolder, StringComparison.Ordinal)
                 && IsOwnUnitName(f.Key[UnitFolder.Length..]))
             .ToDictionary(f => f.Key[UnitFolder.Length..], f => f.Value.Content);
-        foreach (var name in Units.Keys.Where(n => !written.ContainsKey(n)).ToArray()) Units.Remove(name);
+        // A masked name points to /dev/null. A unit already running under it keeps running, and no longer starts at boot.
+        foreach (var name in written.Keys.Where(n => Files[UnitFolder + n].Link == "/dev/null").ToArray())
+        {
+            written.Remove(name);
+            if (Units.TryGetValue(name, out var held)) Units[name] = held with { Enabled = false };
+        }
+        foreach (var name in Units.Keys.Where(n => !written.ContainsKey(n) && !(Files.TryGetValue(UnitFolder + n, out var file) && file.Link == "/dev/null")).ToArray())
+            Units.Remove(name);
         foreach (var (name, file) in written)
         {
             // Drop-ins come after the unit, so a later setting wins.

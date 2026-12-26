@@ -169,6 +169,10 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     {
         var at = 0;
         while (at < words.Count && words[at] is "sudo" or "command" || at < words.Count && at > 0 && words[at].StartsWith('-')) at++;
+        // tar reads the input only when the archive comes through a pipe.
+        if (at < words.Count && words[at] == "tar")
+            return !words.Skip(at + 1).Where((a, i) => i == 0 || a.StartsWith('-')).Any(a => a.Contains('f', StringComparison.Ordinal))
+                || words.Skip(at + 1).Any(a => a == "-" || a.EndsWith("f-", StringComparison.Ordinal));
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
         if (name is "tr" or "tee" or "xargs") return true;
