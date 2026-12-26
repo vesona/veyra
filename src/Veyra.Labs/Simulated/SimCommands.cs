@@ -502,7 +502,14 @@ public sealed partial class SimCommands(SimMachine machine)
         if (!machine.Files.TryGetValue(path, out var file) || !Reachable(path, user))
             return Fail($"stat: cannot statx '{args[0]}': {(file is null ? "No such file or directory" : "Permission denied")}");
         var octal = Convert.ToString(file.Mode, 8);
-        if (format is null) return new Result($"  File: {path}\nAccess: ({octal.PadLeft(4, '0')}/{Symbolic(file)})  Uid: {file.Owner}  Gid: {file.Group}\n");
+        if (format is null)
+        {
+            var size = file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content);
+            var kind = file.IsDirectory ? "directory" : size == 0 ? "regular empty file" : "regular file";
+            return new Result($"  File: {path}\n  Size: {size,-10}\tBlocks: {(size + 4095) / 4096 * 8,-10} IO Block: 4096   {kind}\n"
+                + $"Access: ({octal.PadLeft(4, '0')}/{Symbolic(file)})  Uid: ({Id(file.Owner),5}/{file.Owner,8})   Gid: ({Id(file.Group),5}/{file.Group,8})\n"
+                + $"Modify: {file.Modified.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fffffff}00 +0000\n");
+        }
         return new Result(format.Replace("%a", octal).Replace("%A", Symbolic(file)).Replace("%U", file.Owner).Replace("%G", file.Group).Replace("%n", path) + "\n");
     }
 
@@ -568,9 +575,14 @@ public sealed partial class SimCommands(SimMachine machine)
         var address = machine.Resolve(name);
         if (address is null) return Fail($"ping: {name}: Name or service not known", 2);
         var header = $"PING {name} ({address}) 56(84) bytes of data.\n";
-        return address.StartsWith("127.")
-            ? new Result(header + $"64 bytes from {address}: icmp_seq=1 ttl=64 time=0.031 ms\n\n--- {name} ping statistics ---\n1 packets transmitted, 1 received, 0% packet loss\n")
-            : new Result(header + $"\n--- {name} ping statistics ---\n1 packets transmitted, 0 received, 100% packet loss\n", 1);
+        // As iputils prints it. A simulated ping cannot run until Ctrl+C, so without -c it sends four.
+        var count = Math.Clamp(operands.Select(o => int.TryParse(o, out var n) ? n : 0).FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
+        var from = name == address ? address : $"{name} ({address})";
+        var answered = address.StartsWith("127.");
+        var replies = string.Concat(Enumerable.Range(1, answered ? count : 0).Select(n => $"64 bytes from {from}: icmp_seq={n} ttl=64 time=0.0{30 + n * 7 % 13} ms\n"));
+        var summary = $"\n--- {name} ping statistics ---\n{count} packets transmitted, {(answered ? count : 0)} received, {(answered ? 0 : 100)}% packet loss, time {(count - 1) * 1024}ms\n"
+            + (answered ? "rtt min/avg/max/mdev = 0.030/0.036/0.042/0.004 ms\n" : "");
+        return new Result(header + replies + summary, answered ? 0 : 1);
     }
 
     private Result Curl(List<string> args)
