@@ -11,6 +11,12 @@ public sealed class SimulatedLab : ILab
     /// <summary>Called after anything the learner does that may have changed the machine.</summary>
     public Action? Changed { get; set; }
 
+    /// <summary>
+    /// Told each command line and each file saved in the editor, with the work still to do, which it must run once. It lets
+    /// the app compare the machine before and after. Set it before a terminal opens.
+    /// </summary>
+    public Action<string, Action>? Observe { get; set; }
+
     public Task<string[]> RunChecksAsync(IReadOnlyList<string> commands, CancellationToken cancel) =>
         Task.FromResult(commands.Select(c => Check(Copy(), c)).ToArray());
 
@@ -30,7 +36,7 @@ public sealed class SimulatedLab : ILab
     }
 
     public Task<ITerminalSession> OpenTerminalAsync(int columns, int rows, Action<string> output, Action closed, CancellationToken cancel) =>
-        Task.FromResult<ITerminalSession>(new SimTerminal(Machine, columns, rows, output, closed, Changed));
+        Task.FromResult<ITerminalSession>(new SimTerminal(Machine, columns, rows, output, closed, Changed, Observe));
 }
 
 /// <summary>Line editing, history, tab completion and a small nano for the simulated shell.</summary>
@@ -41,6 +47,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private readonly Action<string> _output;
     private readonly Action _closed;
     private readonly Action? _changed;
+    private readonly Action<string, Action>? _observe;
     private readonly StringBuilder _line = new();
     private readonly List<string> _history = [];
     private readonly Lock _gate = new();
@@ -52,9 +59,10 @@ public sealed partial class SimTerminal : ITerminalSession
     private bool _done;
     private char _previous;
 
-    public SimTerminal(SimMachine machine, int columns, int rows, Action<string> output, Action closed, Action? changed = null)
+    public SimTerminal(SimMachine machine, int columns, int rows, Action<string> output, Action closed, Action? changed = null,
+        Action<string, Action>? observe = null)
     {
-        _changed = changed;
+        (_changed, _observe) = (changed, observe);
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
@@ -203,12 +211,19 @@ public sealed partial class SimTerminal : ITerminalSession
                 _output(string.Concat(_history.Select((h, n) => $"{n + 1,5}  {h}\r\n")) + Prompt());
                 return;
         }
-        var result = _commands.Run(line);
+        SimCommands.Result result = new("");
+        Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
         _output((result.Output + result.Error).Replace("\n", "\r\n") + Prompt());
     }
 
     public void Dispose() => _done = true;
+
+    private void Watch(string line, Action work)
+    {
+        if (_observe is null || line.Length == 0) work();
+        else _observe(line, work);
+    }
 
     /// <summary>A minimal full-screen editor: arrows move, ^O saves, ^X leaves.</summary>
     private sealed class Editor
@@ -283,7 +298,8 @@ public sealed partial class SimTerminal : ITerminalSession
 
         private bool Save()
         {
-            var error = _terminal._commands.Write(_path, string.Join('\n', _lines) + "\n", _user);
+            string? error = null;
+            _terminal.Watch($"nano {_path}", () => error = _terminal._commands.Write(_path, string.Join('\n', _lines) + "\n", _user));
             _status = error is null ? $"[ Wrote {_lines.Count} lines ]" : $"[ Error writing {_path}: {error} ]";
             if (error is null) _dirty = false;
             _terminal._changed?.Invoke();
