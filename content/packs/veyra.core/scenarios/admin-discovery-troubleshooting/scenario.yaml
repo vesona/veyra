@@ -22,8 +22,9 @@ spec:
       A detection rule fired on discovery commands run on the remote desktop server. Review the logs and decide whether
       this needs an incident response.
     background: >-
-      The IT administrator connected from their own workstation during the working day to find out why a user could not
-      reach a share. They ran the usual network and account lookups and logged off when they were done.
+      Nothing here was an attack. During the working day, the IT administrator connected from their own computer
+      to find out why a user could not reach a share. They ran the usual network and account lookups and signed
+      out.
   attack:
     version: "18"
   compatibility:

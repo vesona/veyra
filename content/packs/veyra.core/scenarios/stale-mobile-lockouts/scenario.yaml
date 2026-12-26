@@ -23,8 +23,8 @@ spec:
       An employee reports that their account keeps getting locked out and that the help desk had to unlock it more than once.
       Review the logs and explain what is happening.
     background: >-
-      The employee changed their password recently, but their phone still tries to sign in to the domain with the old one. The
-      repeated failures lock the account again and again until the saved password on the phone is updated.
+      Nothing here was an attack. The employee had changed their password, but their phone was still trying the
+      old one. It locked the account again and again until the phone was updated.
   attack:
     version: "18"
   compatibility:

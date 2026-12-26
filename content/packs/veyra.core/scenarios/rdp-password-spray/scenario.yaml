@@ -23,11 +23,10 @@ spec:
       The office manager reports that the remote desktop server felt slow one morning and asks whether anything
       unusual happened. Review the logs and explain what happened.
     background: >-
-      An IT contractor forwarded the remote desktop port to the office server months ago for remote support.
-      An opportunistic actor sprays a few common password patterns across likely usernames at a pace that stays
-      under the lockout threshold. A seasonal password on one account succeeds. The actor returns from a second
-      address, connects, runs discovery commands, and disconnects. A phone with an outdated password may lock another
-      employee out in some runs; its records differ in source address, logon type and timing.
+      An IT contractor forwarded the office server's remote desktop port to the internet months earlier. Someone
+      outside then tried a few common passwords against many user names, slowly enough that no account locked. One
+      seasonal password worked. They came back from a second address, signed in, looked around and left. If
+      another employee's account kept locking, that was their phone trying an old password, not the intruder.
   attack:
     version: "18"
   compatibility:
