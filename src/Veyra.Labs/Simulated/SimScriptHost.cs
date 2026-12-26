@@ -25,7 +25,6 @@ public sealed record SimScriptRun(string Output, string Error, int Code);
 internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 {
     private const int MostOutput = 200_000, MostCommands = 5000;
-    private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
             "column", "nl", "rev", "tac"];
@@ -42,6 +41,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     private int _next = 10;
     private bool _flooded;
     private readonly CancellationTokenSource _stop = new();
+    private readonly SimScriptClock _clock = SimScriptClock.Real();
 
     public SimScriptHost(SimMachine machine, SimCommands commands, string user, string input, int[] spent)
     {
@@ -59,7 +59,12 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     /// <summary>Runs the script here, on the calling thread, until it ends or is stopped.</summary>
     public SimScriptRun Run(string source)
     {
-        _stop.CancelAfter(TimeLimit);
+        using Timer watch = new(_ =>
+        {
+            if (!_clock.Expired()) return;
+            try { _stop.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }, null, 250, 250);
         var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), new DateTimeOffset(_machine.Now));
         var running = Task.Run(() => BashScript.RunAsync(this, source, options, _stop.Token));
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
@@ -147,12 +152,19 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             var filled = await FillNamed(words, cancellationToken).ConfigureAwait(false);
             var takesInput = await OnMachine(() => TakesInput(words, directory)).ConfigureAwait(false);
             var input = takesInput ? await Drain(command.StdIn, cancellationToken).ConfigureAwait(false) : "";
-            var result = await OnMachine(() =>
+            // Waiting for a turn on the machine, and the command itself, are not the script going round.
+            _clock.Began();
+            SimCommands.Result result;
+            try
             {
-                var ran = _commands.ScriptCommand(words, input, _user, directory);
-                foreach (var path in filled) _machine.Files.Remove(path);
-                return ran;
-            }).ConfigureAwait(false);
+                result = await OnMachine(() =>
+                {
+                    var ran = _commands.ScriptCommand(words, input, _user, directory);
+                    foreach (var path in filled) _machine.Files.Remove(path);
+                    return ran;
+                }).ConfigureAwait(false);
+            }
+            finally { _clock.Ended(); }
             await Say(command.StdErr, result.Error, cancellationToken).ConfigureAwait(false);
             await Say(command.StdOut, result.Output, cancellationToken).ConfigureAwait(false);
             return new CommandExecutionResult.Completed(result.Code);
