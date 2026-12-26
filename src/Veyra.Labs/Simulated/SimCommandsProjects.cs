@@ -48,6 +48,68 @@ public sealed partial class SimCommands
         return new Result("");
     }
 
+    /// <summary>"install": folders with -d, or files copied and given their owner, group and mode at once.</summary>
+    private Result Install(List<string> args, string user)
+    {
+        string? owner = null, group = null;
+        var mode = "755";
+        bool folders = false, parents = false;
+        var operands = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (a.Length < 2 || a[0] != '-') { operands.Add(a); continue; }
+            // Short options may be written together, the last of them taking a value: -dm 750.
+            for (var j = 1; j < a.Length; j++)
+            {
+                if (a[j] == 'd') folders = true;
+                else if (a[j] == 'D') parents = true;
+                else if (a[j] is 'm' or 'o' or 'g')
+                {
+                    var value = j + 1 < a.Length ? a[(j + 1)..] : i + 1 < args.Count ? args[++i] : null;
+                    if (value is null) return Missing("install", $"option requires an argument -- '{a[j]}'");
+                    if (a[j] == 'm') mode = value;
+                    else if (a[j] == 'o') owner = value;
+                    else group = value;
+                    break;
+                }
+                else if (a[j] != 'v') return Missing("install", $"invalid option -- '{a[j]}'");
+            }
+        }
+        if (operands.Count < (folders ? 1 : 2)) return Missing("install", "missing file operand");
+        if ((owner ?? group) is not null && user != "root") return Fail("install: cannot change ownership: Operation not permitted");
+        if (owner is not null && !machine.UserExists(owner)) return Fail($"install: invalid user ‘{owner}’");
+        if (group is not null && !machine.GroupExists(group)) return Fail($"install: invalid group ‘{group}’");
+
+        var made = new List<string>();
+        if (folders)
+            foreach (var name in operands)
+            {
+                if (MakeDirectory(["-p", name], user) is { Code: not 0 } no) return no;
+                made.Add(name);
+            }
+        else
+        {
+            var into = operands[^1];
+            var isFolder = machine.Files.TryGetValue(Follow(Full(into)), out var at) && at.IsDirectory;
+            if (operands.Count > 2 && !isFolder) return Fail($"install: target '{into}' is not a directory");
+            if (parents && !isFolder && MakeDirectory(["-p", Parent(Full(into))], user) is { Code: not 0 } no) return no;
+            foreach (var source in operands.Take(operands.Count - 1))
+            {
+                if (Copy([source, into], user, new CopyHow(false, false, new Replacing(Replace.Yes, false))) is { Code: not 0 } failed)
+                    return Fail(failed.Error.TrimEnd().Replace("cp:", "install:", StringComparison.Ordinal));
+                made.Add(isFolder ? into.TrimEnd('/') + "/" + LastPart(source) : into);
+            }
+        }
+        foreach (var name in made)
+        {
+            if (owner is not null && Execute(["chown", owner, name], "", user) is { Code: not 0 } unowned) return unowned;
+            if (group is not null && Execute(["chgrp", group, name], "", user) is { Code: not 0 } ungrouped) return ungrouped;
+            if (Execute(["chmod", mode, name], "", user) is { Code: not 0 } unset) return unset;
+        }
+        return new Result("");
+    }
+
     private sealed record CopyHow(bool Recursive, bool Preserve, Replacing Replacing);
 
     private Result Copy(List<string> operands, string user, CopyHow how)
@@ -66,14 +128,20 @@ public sealed partial class SimCommands
         {
             if (!how.Recursive) return Fail($"cp: -r not specified; omitting directory '{operands[0]}'");
             var into = Follow(Full(operands[1]));
-            if (machine.Files.TryGetValue(into, out var existing) && existing.IsDirectory) into = into.TrimEnd('/') + "/" + source.Split('/')[^1];
+            // "cp -r folder/. there" copies what the folder holds, not the folder.
+            var contents = operands[0] is "." || operands[0].EndsWith("/.", StringComparison.Ordinal);
+            if (!contents && machine.Files.TryGetValue(into, out var existing) && existing.IsDirectory) into = into.TrimEnd('/') + "/" + source.Split('/')[^1];
             if (into == source || into.StartsWith(source + "/", StringComparison.Ordinal))
                 return Fail($"cp: cannot copy a directory, '{operands[0]}', into itself, '{operands[1]}'");
             var fresh = !machine.Files.ContainsKey(into);
             if (MakeDirectory(["-p", into], user) is { Code: not 0 } made) return Fail($"cp: cannot create directory '{operands[1]}': {made.Error.Split(": ")[^1].Trim()}");
             var errors = new StringBuilder();
             foreach (var child in Children(source).ToList())
-                errors.Append(Copy([child, into + "/" + child.Split('/')[^1]], user, how).Error);
+            {
+                // A folder that is there already is filled, not given a second folder of the same name inside it.
+                var from = machine.Files[child] is { IsDirectory: true, Link: null } ? child + "/." : child;
+                errors.Append(Copy([from, into + "/" + child.Split('/')[^1]], user, how).Error);
+            }
             // Last, so a folder that may not be written to can still be filled.
             if (fresh || how.Preserve) Carry(folderSource, into, user, how.Preserve);
             return new Result("", errors.Length > 0 ? 1 : 0, errors.ToString());
@@ -114,7 +182,8 @@ public sealed partial class SimCommands
     {
         if (args.Count == 0 || !AccountName().IsMatch(args[^1])) return Fail("usage: groupadd NAME");
         if (user != "root") return Fail("groupadd: Permission denied.");
-        if (machine.GroupExists(args[^1])) return Fail($"groupadd: group '{args[^1]}' already exists", 9);
+        // "-f" asks for nothing to be said when the group is already there.
+        if (machine.GroupExists(args[^1])) return args.Contains("-f") || args.Contains("--force") ? new Result("") : Fail($"groupadd: group '{args[^1]}' already exists", 9);
         machine.NamedGroups.Add(args[^1]);
         return new Result("");
     }
@@ -127,9 +196,11 @@ public sealed partial class SimCommands
         for (var i = 0; i < args.Count - 1; i++)
         {
             if (args[i] == "--create-home") makeHome = true;
+            // A first group given with -g is one the account belongs to, like those given with -G.
+            if (args[i] is "--gid" or "--groups") groups = [.. groups, .. args[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries)];
             if (args[i].Length < 2 || args[i][0] != '-' || args[i][1] == '-') continue;
             makeHome |= args[i].Contains('m');
-            if (args[i][^1] == 'G') groups = args[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (args[i][^1] is 'G' or 'g') groups = [.. groups, .. args[i + 1].Split(',', StringSplitOptions.RemoveEmptyEntries)];
         }
         var name = args.Count == 0 ? "" : args[^1];
         if (!AccountName().IsMatch(name)) return Fail("usage: useradd [--system] [--no-create-home] [--shell SHELL] NAME");
@@ -398,8 +469,9 @@ public sealed partial class SimCommands
             return $"Failed at step EXEC spawning {path}: Permission denied";
         if (!interpreter && !script.Content.StartsWith("#!")) return $"Failed at step EXEC spawning {path}: Exec format error";
 
-        var ran = Child().RunScript(script.Content, user);
-        return ran.Code == 0 ? null : ran.Error.Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
+        // The same interpreter as "bash FILE", so a script that works when typed works as a service.
+        var ran = new SimScriptHost(machine, Child(), user, "", Spent).Run(script.Content);
+        return ran.Code == 0 ? null : ran.Error.Trim().Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
     }
 
     private string? RunAs(string line, string user)

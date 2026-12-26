@@ -130,7 +130,13 @@ public sealed partial class SimCommands
     /// <summary>Debian's friendlier adduser and deluser: a new account, or a person into or out of a group.</summary>
     private Result AddUser(List<string> args, string user)
     {
-        var names = args.Where(a => !a.StartsWith('-')).ToList();
+        var names = new List<string>();
+        var joining = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+            if (args[i] == "--ingroup" && i + 1 < args.Count) joining.Add(args[++i]);
+            // These take a value of their own, which names nobody.
+            else if (args[i] is "--gecos" or "--comment" or "--shell" or "--home" or "--uid" or "--gid") i++;
+            else if (!args[i].StartsWith('-')) names.Add(args[i]);
         if (user != "root") return Fail("adduser: Only root may add a user or group to the system.");
         if (names is [var person, var group])
         {
@@ -141,7 +147,10 @@ public sealed partial class SimCommands
             return added.Code != 0 ? added : new Result($"info: Adding user `{person}' to group `{group}' ...\n");
         }
         if (names is not [var name]) return Fail("usage here: adduser [--system] NAME, or adduser USER GROUP");
-        var made = UserAdd([name], user);
+        // A person gets a home folder, as Debian's adduser makes one.
+        List<string> options = args.Contains("--system") || args.Contains("--no-create-home") ? [] : ["-m"];
+        if (joining.Count > 0) options.AddRange(["-G", string.Join(',', joining)]);
+        var made = UserAdd([.. options, name], user);
         if (made.Code != 0) return made;
         // A person gets a shell to work in, a system account does not.
         if (!args.Contains("--system")) machine.UserShells[name] = "/bin/bash";

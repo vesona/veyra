@@ -17,6 +17,9 @@ public sealed partial class SimCommands
 
     private Result Systemctl(List<string> operands, List<string> flags, List<string> args, string user)
     {
+        // "--" only says that no more options follow.
+        flags = [.. flags.Where(f => f != "--")];
+        args = [.. args.Where(a => a != "--")];
         if (flags.FirstOrDefault(f => f.StartsWith("--", StringComparison.Ordinal) && !LongOptions.Contains(f.Split('=')[0])) is { } unknown)
             return Fail($"systemctl: unrecognized option '{unknown}'");
         var quiet = flags.Contains("-q") || flags.Contains("--quiet");
@@ -29,10 +32,11 @@ public sealed partial class SimCommands
                 operands.Remove(args[i + 1]);
             }
         var verb = operands.Count > 0 ? operands[0] : "list-units";
+        if (verb == "show" && ShowState(args) is { } properties) return properties;
 
         switch (verb)
         {
-            case "list-units": return ListUnits(failedOnly, flags, [.. operands.Skip(1)]);
+            case "list-units": return ListUnits(failedOnly, flags, [.. operands.Skip(1)], StatesAsked(args));
             case "list-unit-files": return ListUnitFiles();
             case "daemon-reexec":
                 return user == "root" ? new Result("") : Fail("Failed to reexecute daemon: Access denied");
@@ -137,11 +141,59 @@ public sealed partial class SimCommands
         + "        ACTIVE → The high-level unit activation state, i.e. generalization of SUB.\n"
         + "        SUB    → The low-level unit activation state, values depend on unit type.\n";
 
-    private Result ListUnits(bool failedOnly, List<string> flags, List<string> patterns)
+    /// <summary>The states named with --state, as in "--state=active,failed".</summary>
+    private static string[] StatesAsked(List<string> args)
+    {
+        var at = args.IndexOf("--state");
+        var given = args.FirstOrDefault(a => a.StartsWith("--state=", StringComparison.Ordinal))?["--state=".Length..]
+            ?? (at >= 0 && at + 1 < args.Count ? args[at + 1] : "");
+        return given.Split(',', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>
+    /// "systemctl show" for the properties that say what state a unit is in: -p NAME, --property=NAME, and --value. Null
+    /// when something else is asked for, which the unit's own part answers.
+    /// </summary>
+    private Result? ShowState(List<string> args)
+    {
+        var asked = new List<string>();
+        var units = new List<string>();
+        for (var i = args.IndexOf("show") + 1; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (a is "-p" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
+            else if (a.StartsWith("--property=", StringComparison.Ordinal)) asked.AddRange(a["--property=".Length..].Split(','));
+            else if (a.StartsWith("-p", StringComparison.Ordinal) && a.Length > 2) asked.AddRange(a[2..].Split(','));
+            else if (!a.StartsWith('-')) units.Add(a);
+        }
+        string[] known = ["Id", "Description", "LoadState", "ActiveState", "SubState", "UnitFileState"];
+        if (units is not [var given] || asked.Any(p => !known.Contains(p))) return null;
+        var name = WithSuffix(given == "sshd" ? "ssh" : given);
+        var unit = AllUnits().FirstOrDefault(u => u.Name == name);
+        var value = args.Contains("--value");
+        var lines = (asked.Count > 0 ? asked : [.. known]).Select(property =>
+        {
+            var held = property switch
+            {
+                "Id" => name,
+                "Description" => unit?.Description ?? name,
+                "LoadState" => unit is null ? "not-found" : "loaded",
+                "ActiveState" => unit?.Active ?? "inactive",
+                "SubState" => unit?.Sub ?? "dead",
+                _ => unit?.Enabled ?? "",
+            };
+            return value ? held : $"{property}={held}";
+        });
+        return new Result(Join(lines));
+    }
+
+    private Result ListUnits(bool failedOnly, List<string> flags, List<string> patterns, string[] states)
     {
         var all = flags.Contains("--all") || flags.Contains("-a");
         var wanted = patterns.Select(p => new Regex(@"\A" + Regex.Escape(p).Replace(@"\*", ".*").Replace(@"\?", ".") + @"(\.service)?\z")).ToList();
-        var units = AllUnits().Where(u => failedOnly ? u.Active == "failed" : all || u.Active != "inactive")
+        var units = AllUnits().Where(u => failedOnly ? u.Active == "failed"
+                : states.Length > 0 ? states.Contains(u.Active) || states.Contains(u.Sub)
+                : all || u.Active != "inactive")
             .Where(u => wanted.Count == 0 || wanted.Any(w => w.IsMatch(u.Name))).ToList();
         var width = units.Select(u => u.Name.Length).Append(4).Max();
         var text = new StringBuilder($"  {"UNIT".PadRight(width)} LOAD   ACTIVE SUB     DESCRIPTION\n");

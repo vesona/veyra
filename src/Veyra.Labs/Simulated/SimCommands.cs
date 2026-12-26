@@ -11,9 +11,9 @@ public sealed partial class SimCommands(SimMachine machine)
     [
         "cat", "cd", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
-        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "deluser", "chsh", "visudo", "usermod", "whoami",
+        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "su", "tar", "export", "sleep", "unset", "xargs",
+        "apt", "apt-get", "command", "diff", "install", "su", "tar", "export", "sleep", "unset", "xargs",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -185,6 +185,7 @@ public sealed partial class SimCommands(SimMachine machine)
             case "usermod" or "gpasswd": return Membership(command, rest, user);
             case "chsh": return Chsh(rest, user);
             case "adduser": return AddUser(rest, user);
+            case "addgroup": return rest.Count(a => !a.StartsWith('-')) == 2 ? AddUser(rest, user) : GroupAdd(rest, user);
             case "deluser": return DelUser(rest, user);
             case "visudo": return Visudo(rest, user);
             case "test" or "[": return Test(rest, user, command);
@@ -202,6 +203,7 @@ public sealed partial class SimCommands(SimMachine machine)
                 bool Has(string letters, params string[] names) => flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
                 var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
                 return Told(command, flags, operands, () => Copy(operands, user, how));
+            case "install": return Install(rest, user);
             case "groupadd": return GroupAdd(rest, user);
             case "useradd": return UserAdd(rest, user);
             case "hostname": return Hostname(rest);

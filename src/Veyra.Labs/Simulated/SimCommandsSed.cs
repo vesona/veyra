@@ -158,7 +158,8 @@ public sealed partial class SimCommands
         {
             try
             {
-                return new Regex(extended ? pattern : BasicToExtended(pattern), anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, TimeSpan.FromMilliseconds(100));
+                return PosixRegex(pattern, extended, out _, escapes: true) is { } source
+                    ? new Regex(source, anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, TimeSpan.FromMilliseconds(100)) : null;
             }
             catch (ArgumentException) { return null; }
         }
@@ -231,35 +232,5 @@ public sealed partial class SimCommands
         }
         if (open.Count > 0) return (steps, At("unmatched `{'"));
         return (steps, steps.Count == 0 ? At("no previous regular expression") : null);
-    }
-
-    /// <summary>A basic regular expression, where ( ) { } + ? | are plain letters until a backslash makes them special.</summary>
-    private static string BasicToExtended(string pattern)
-    {
-        var result = new StringBuilder();
-        for (var i = 0; i < pattern.Length; i++)
-        {
-            var c = pattern[i];
-            if (c == '\\' && i + 1 < pattern.Length)
-            {
-                var next = pattern[++i];
-                if (next is not ('(' or ')' or '{' or '}' or '+' or '?' or '|')) result.Append('\\');
-                result.Append(next);
-            }
-            else if (c == '[')
-            {
-                // What stands in a bracket is left as it is.
-                var end = pattern.IndexOf(']', Math.Min(i + 2, pattern.Length));
-                if (end < 0) { result.Append(c); continue; }
-                result.Append(pattern, i, end - i + 1);
-                i = end;
-            }
-            else
-            {
-                if (c is '(' or ')' or '{' or '}' or '+' or '?' or '|') result.Append('\\');
-                result.Append(c);
-            }
-        }
-        return result.ToString();
     }
 }

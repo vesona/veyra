@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO.Pipelines;
 using System.Text;
 using Lokad.Bash;
@@ -21,12 +22,13 @@ public sealed record SimScriptRun(string Output, string Error, int Code);
 /// The interpreter calls back from several threads, while the thread that asked holds the machine's lock. So everything
 /// that touches the machine is queued and run by that one thread. Pipes are the only thing handled elsewhere.
 /// </remarks>
-internal sealed class SimScriptHost : IBashHost, IShellTiming
+internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 {
     private const int MostOutput = 200_000, MostCommands = 5000;
     private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(5);
     private static readonly HashSet<string> ReadsInput =
-        ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp"];
+        ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
+            "column", "nl", "rev", "tac"];
 
     private readonly SimMachine _machine;
     private readonly SimCommands _commands;
@@ -34,6 +36,7 @@ internal sealed class SimScriptHost : IBashHost, IShellTiming
     private readonly int[] _spent;
     private readonly BlockingCollection<Action> _work = [];
     private readonly ConcurrentDictionary<int, Handle> _handles = new();
+    private readonly ConcurrentDictionary<string, FileDescriptor> _named = new(StringComparer.Ordinal);
     private readonly StringBuilder _output = new(), _errors = new();
     private readonly Lock _printed = new();
     private int _next = 10;
@@ -141,9 +144,15 @@ internal sealed class SimScriptHost : IBashHost, IShellTiming
             }
             List<string> words = [name, .. arguments];
             var directory = command.CurrentDirectory.Path;
+            var filled = await FillNamed(words, cancellationToken).ConfigureAwait(false);
             var takesInput = await OnMachine(() => TakesInput(words, directory)).ConfigureAwait(false);
             var input = takesInput ? await Drain(command.StdIn, cancellationToken).ConfigureAwait(false) : "";
-            var result = await OnMachine(() => _commands.ScriptCommand(words, input, _user, directory)).ConfigureAwait(false);
+            var result = await OnMachine(() =>
+            {
+                var ran = _commands.ScriptCommand(words, input, _user, directory);
+                foreach (var path in filled) _machine.Files.Remove(path);
+                return ran;
+            }).ConfigureAwait(false);
             await Say(command.StdErr, result.Error, cancellationToken).ConfigureAwait(false);
             await Say(command.StdOut, result.Output, cancellationToken).ConfigureAwait(false);
             return new CommandExecutionResult.Completed(result.Code);
@@ -226,14 +235,17 @@ internal sealed class SimScriptHost : IBashHost, IShellTiming
         private readonly Pipe _pipe;
         private readonly DescriptorReadBufferOwner _owner;
         private ReadOnlySequence<byte> _pending;
+        private readonly IMemoryBudget _memory;
 
         public PipeHandle(Pipe pipe, bool writes, IMemoryBudget memory)
         {
-            (_pipe, Writes) = (pipe, writes);
+            (_pipe, Writes, _memory) = (pipe, writes, memory);
             _owner = new DescriptorReadBufferOwner(count => _pipe.Reader.AdvanceTo(_pending.GetPosition(count)), memory);
         }
 
         public bool Writes { get; }
+
+        public PipeHandle Again() => new(_pipe, Writes, _memory);
 
         public async ValueTask<DescriptorWriteResult> Write(ReadOnlyMemory<byte> content, CancellationToken cancel)
         {
@@ -320,10 +332,37 @@ internal sealed class SimScriptHost : IBashHost, IShellTiming
         return Task.FromResult(PipeCreationResult.Created(new PipeDescriptors(read, write)));
     }
 
-    public Task<ReadablePipeCreationResult> CreateReadablePipeAsync(CancellationToken lifetimeToken, CancellationToken cancellationToken) =>
-        Task.FromResult(ReadablePipeCreationResult.Failed(new OperationError("The built-in shell does not support <( ).\n")));
+    // "<( )": a pipe with a path of its own, read by "done < <( )" or named to a command such as diff.
+    public async Task<ReadablePipeCreationResult> CreateReadablePipeAsync(CancellationToken lifetimeToken, CancellationToken cancellationToken)
+    {
+        var made = await CreatePipeAsync(lifetimeToken, cancellationToken).ConfigureAwait(false);
+        var path = "/dev/fd/" + made.Descriptors!.Value.Read.Id.ToString(CultureInfo.InvariantCulture);
+        _named[path] = made.Descriptors.Value.Read;
+        return ReadablePipeCreationResult.Created(made.Descriptors.Value, new ShellPath(path));
+    }
 
-    public ValueTask<FileOpenResult?> TryOpenReadablePipeAsync(FilePathLookup path, CancellationToken cancellationToken) => default;
+    public ValueTask<FileOpenResult?> TryOpenReadablePipeAsync(FilePathLookup path, CancellationToken cancellationToken)
+    {
+        if (!_named.TryGetValue(path.ResolveWithoutSymbolicLinks().Path.Path, out var read)
+            || !_handles.TryGetValue(read.Id, out var handle) || handle is not PipeHandle pipe)
+            return default;
+        // A handle of its own, so that closing it leaves the first one to whoever made the pipe.
+        return ValueTask.FromResult<FileOpenResult?>(FileOpenResult.Opened(Add(pipe.Again()), null));
+    }
+
+    // A simulated command reads files, so a pipe named to it is read to its end and stands there while it runs.
+    private async Task<List<string>> FillNamed(List<string> words, CancellationToken cancel)
+    {
+        var filled = new List<string>();
+        foreach (var word in words)
+            if (_named.TryGetValue(word, out var read) && _handles.ContainsKey(read.Id) && !filled.Contains(word))
+            {
+                var text = await Drain(read, cancel).ConfigureAwait(false);
+                await OnMachine(() => { _machine.Put(word, text, _user, _user, "600"); return true; }).ConfigureAwait(false);
+                filled.Add(word);
+            }
+        return filled;
+    }
 
     public Task<IReadOnlyList<bool>> GetTerminalStatusesAsync(IReadOnlyList<FileDescriptor> descriptors, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<bool>>(new bool[descriptors.Count]);

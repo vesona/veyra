@@ -70,7 +70,7 @@ public sealed class SimScriptingLimitTests
     [InlineData("if [[ a == a ]]; then echo yes; else echo no; fi")]
     [InlineData("for f in a.txt; do echo ${f%.txt}; done")]
     [InlineData("for i in 1; do echo $i; done | wc -l")]
-    [InlineData("echo a | awk '{gsub(\"a\",\"b\"); print}'")]
+    [InlineData("echo a | awk '{match($0,\"a\"); print}'")]
     [InlineData("echo a | awk '{$1=\"b\"; print}'")]
     [InlineData("echo a | awk 'BEGIN {ORS=\";\"} {print}'")]
     [InlineData("echo a | awk '{printf \"%x\", 10}'")]

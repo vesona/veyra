@@ -224,7 +224,9 @@ public sealed partial class SimCommands
         foreach (var pattern in patterns.SelectMany(p => p.Split('\n')))
         {
             var problem = "";
-            var source = options.Contains('F') ? Regex.Escape(pattern) : PosixRegex(pattern, extended: options.Contains('E'), out problem);
+            var source = options.Contains('F') ? Regex.Escape(pattern)
+                : options.Contains('P') ? PerlRegex(pattern)
+                : PosixRegex(pattern, extended: options.Contains('E'), out problem);
             if (source is null) return Fail($"grep: {problem}", 2);
             if (options.Contains('x')) source = $"^(?:{source})$";
             else if (options.Contains('w')) source = $@"(?<![\w])(?:{source})(?![\w])";
@@ -301,7 +303,7 @@ public sealed partial class SimCommands
     /// A POSIX basic or extended regular expression, as GNU grep, sed and awk read it, turned into a .NET one.
     /// Returns null, with the reason, when GNU would refuse it.
     /// </summary>
-    private static string? PosixRegex(string pattern, bool extended, out string problem)
+    private static string? PosixRegex(string pattern, bool extended, out string problem, bool escapes = false)
     {
         problem = "";
         var result = new StringBuilder();
@@ -314,13 +316,15 @@ public sealed partial class SimCommands
             {
                 var end = BracketEnd(pattern, i);
                 if (end < 0) { problem = "Unmatched [, [^, [:, [., or [="; return null; }
-                result.Append(Bracket(pattern[(i + 1)..end]));
+                result.Append(Bracket(pattern[(i + 1)..end], escapes));
                 i = end;
                 continue;
             }
             if (c == '\\' && i + 1 < pattern.Length)
             {
                 var next = pattern[++i];
+                // sed and awk read these as a tab and the ends of a line. grep does not.
+                if (escapes && next is 't' or 'n' or 'r') { result.Append('\\').Append(next); continue; }
                 if (!extended && next is '(' or ')' or '{' or '}' or '|' or '+' or '?')
                 {
                     if (next == '(') groups++;
@@ -346,6 +350,10 @@ public sealed partial class SimCommands
         return result.ToString();
     }
 
+    // .NET reads Perl's patterns, except "\K", which leaves what came before it out of the match: a look behind.
+    private static string PerlRegex(string pattern) =>
+        pattern.IndexOf(@"\K", StringComparison.Ordinal) is var at and >= 0 ? $"(?<={pattern[..at]}){pattern[(at + 2)..]}" : pattern;
+
     private static int BracketEnd(string pattern, int open)
     {
         var i = open + 1;
@@ -365,7 +373,7 @@ public sealed partial class SimCommands
     }
 
     /// <summary>The inside of a POSIX bracket expression as a .NET character class.</summary>
-    private static string Bracket(string inside)
+    private static string Bracket(string inside, bool escapes)
     {
         var text = new StringBuilder("[");
         var i = 0;
@@ -382,6 +390,11 @@ public sealed partial class SimCommands
                     "cntrl" => @"\x00-\x1f\x7f", _ => "",
                 });
                 i = close + 1;
+                continue;
+            }
+            if (escapes && inside[i] == '\\' && i + 1 < inside.Length && inside[i + 1] is 't' or 'n' or 'r')
+            {
+                text.Append('\\').Append(inside[++i]);
                 continue;
             }
             text.Append(inside[i] is '\\' or '[' or ']' ? "\\" + inside[i] : inside[i] == '^' ? @"\^" : inside[i].ToString());
@@ -468,7 +481,7 @@ public sealed partial class SimCommands
 
     private Result Sort(List<string> args, string stdin, string user)
     {
-        bool reverse = false, numeric = false, unique = false, fold = false, human = false, blanks = false;
+        bool reverse = false, numeric = false, unique = false, fold = false, human = false, blanks = false, stable = false;
         string? separator = null;
         var keys = new List<string>();
         var files = new List<string>();
@@ -498,6 +511,7 @@ public sealed partial class SimCommands
                 else if (a[j] == 'f') fold = true;
                 else if (a[j] == 'h') human = true;
                 else if (a[j] == 'b') blanks = true;
+                else if (a[j] == 's') stable = true;
                 else if (a[j] is 't' or 'k')
                 {
                     var value = j + 1 < a.Length ? a[(j + 1)..] : i + 1 < args.Count ? args[++i] : null;
@@ -583,7 +597,7 @@ public sealed partial class SimCommands
         var comparer = Comparer<string>.Create((x, y) =>
         {
             var c = ByKeys(x, y);
-            return c != 0 || unique ? c : reverse ? -string.CompareOrdinal(x, y) : string.CompareOrdinal(x, y);
+            return c != 0 || unique || stable ? c : reverse ? -string.CompareOrdinal(x, y) : string.CompareOrdinal(x, y);
         });
         var sorted = Lines(source.Output).Order(comparer).ToList();
         if (unique) sorted = sorted.Where((l, i) => i == 0 || ByKeys(sorted[i - 1], l) != 0).ToList();

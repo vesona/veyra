@@ -393,7 +393,7 @@ public sealed partial class SimCommands
                         Expect("]");
                         return new AwkNode("element", text, index);
                     }
-                    if (text is "length" or "toupper" or "tolower" or "substr" or "int" or "index")
+                    if (text is "length" or "toupper" or "tolower" or "substr" or "int" or "index" or "sub" or "gsub" or "split" or "sprintf")
                     {
                         var parts = new List<AwkNode>();
                         if (Is("("))
@@ -411,7 +411,7 @@ public sealed partial class SimCommands
                     }
                     // What is not here must say so, not read as an empty variable.
                     if (Is("(") || text is "ORS" or "RS" or "FNR" or "FILENAME" or "SUBSEP" or "RSTART" or "RLENGTH" or "ENVIRON" or "ARGV" or "ARGC"
-                        or "gsub" or "sub" or "split" or "sprintf" or "match" or "rand" or "srand" or "systime" or "strftime" or "exit" or "getline" or "in")
+                        or "match" or "rand" or "srand" or "systime" or "strftime" or "exit" or "getline" or "in")
                         throw new AwkException(AwkUnsupported);
                     return new AwkNode("var", text);
                 default: throw new AwkException("awk: line 1: syntax error");
@@ -460,10 +460,7 @@ public sealed partial class SimCommands
         {
             _record = line;
             var separator = Variable("FS", " ");
-            _fields = separator == " " ? [.. line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)]
-                : line.Length == 0 ? []
-                : separator.Length == 1 ? [.. line.Split(separator[0])]
-                : [.. Regex.Split(line, PosixRegex(separator, true, out _) ?? Regex.Escape(separator), RegexOptions.None, TimeSpan.FromMilliseconds(100))];
+            _fields = Fields(line, separator);
             _variables["NF"] = AwkValue.Of(_fields.Count);
         }
 
@@ -536,7 +533,7 @@ public sealed partial class SimCommands
         private bool Test(AwkNode node) => node.Kind == "regex" ? Matches(_record, node.Text) : Value(node).Truth;
 
         private static bool Matches(string text, string pattern) =>
-            Regex.IsMatch(text, PosixRegex(pattern, extended: true, out _) ?? throw new ArgumentException("pattern"), RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            Regex.IsMatch(text, PosixRegex(pattern, extended: true, out _, escapes: true) ?? throw new ArgumentException("pattern"), RegexOptions.None, TimeSpan.FromMilliseconds(100));
 
         private int Field(AwkNode node)
         {
@@ -609,8 +606,71 @@ public sealed partial class SimCommands
             });
         }
 
+        // sub, gsub and split take a pattern and a place to put things, which are not values to work out first.
+        private AwkValue Substitute(AwkNode node)
+        {
+            if (node.Parts.Length is < 2 or > 3) throw new AwkException("awk: line 1: syntax error");
+            var target = node.Parts.Length > 2 ? node.Parts[2] : new AwkNode("field", "", new AwkNode("number", "0"));
+            if (target.Kind is not ("var" or "element" or "field")) throw new AwkException(AwkUnsupported);
+            var pattern = Source(node.Parts[0]);
+            var with = Value(node.Parts[1]).AsText;
+            var made = 0;
+            var text = Value(target).AsText;
+            var changed = Regex.Replace(text, pattern, m =>
+            {
+                if (made > 0 && node.Text == "sub") return m.Value;
+                made++;
+                // "&" stands for what was found, unless it has a backslash before it.
+                var put = Regex.Replace(with, @"\\&|&", found => found.Value == "&" ? m.Value : "&");
+                if ((long)put.Length * made > MostOutput) throw new AwkException("awk: the simulated server stops a text this long");
+                return put;
+            }, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            if (made == 0) return AwkValue.Of(0);
+            if (target.Kind != "field") Store(target, AwkValue.Of(changed));
+            else SetField(Field(target), changed);
+            return AwkValue.Of(made);
+        }
+
+        private string Source(AwkNode pattern) =>
+            PosixRegex(pattern.Kind == "regex" ? pattern.Text : Value(pattern).AsText, extended: true, out _, escapes: true)
+            ?? throw new ArgumentException("pattern");
+
+        private void SetField(int at, string text)
+        {
+            if (at == 0)
+            {
+                Take(text);
+                return;
+            }
+            while (_fields.Count < at) _fields.Add("");
+            _fields[at - 1] = text;
+            _record = string.Join(Variable("OFS", " "), _fields);
+            _variables["NF"] = AwkValue.Of(_fields.Count);
+        }
+
+        private AwkValue SplitInto(AwkNode node)
+        {
+            if (node.Parts.Length is < 2 or > 3 || node.Parts[1].Kind != "var") throw new AwkException(AwkUnsupported);
+            var text = Value(node.Parts[0]).AsText;
+            var separator = node.Parts.Length < 3 ? Variable("FS", " ")
+                : node.Parts[2].Kind == "regex" ? node.Parts[2].Text : Value(node.Parts[2]).AsText;
+            var parts = Fields(text, separator);
+            var array = Array(node.Parts[1].Text);
+            array.Clear();
+            for (var i = 0; i < parts.Count; i++) array[(i + 1).ToString(CultureInfo.InvariantCulture)] = AwkValue.Of(parts[i]);
+            return AwkValue.Of(parts.Count);
+        }
+
+        private static List<string> Fields(string line, string separator) =>
+            separator == " " ? [.. line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)]
+            : line.Length == 0 ? []
+            : separator.Length == 1 ? [.. line.Split(separator[0])]
+            : [.. Regex.Split(line, PosixRegex(separator, true, out _, escapes: true) ?? Regex.Escape(separator), RegexOptions.None, TimeSpan.FromMilliseconds(100))];
+
         private AwkValue Call(AwkNode node)
         {
+            if (node.Text is "sub" or "gsub") return Substitute(node);
+            if (node.Text == "split") return SplitInto(node);
             var given = node.Parts.Select(p => Value(p)).ToList();
             var first = given.Count > 0 ? given[0].AsText : _record;
             switch (node.Text)
@@ -619,6 +679,7 @@ public sealed partial class SimCommands
                     return AwkValue.Of(node.Parts is [{ Kind: "var" } array] && _arrays.TryGetValue(array.Text, out var held) ? held.Count : first.Length);
                 case "toupper": return AwkValue.Quoted(first.ToUpperInvariant());
                 case "tolower": return AwkValue.Quoted(first.ToLowerInvariant());
+                case "sprintf": return AwkValue.Quoted(Format(first, [.. given.Skip(1)]));
                 case "int": return AwkValue.Of(Math.Truncate(given.Count > 0 ? given[0].AsNumber : 0));
                 case "index": return AwkValue.Of(given.Count > 1 ? first.IndexOf(given[1].AsText, StringComparison.Ordinal) + 1 : 0);
                 default:

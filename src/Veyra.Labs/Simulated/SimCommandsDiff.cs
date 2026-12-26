@@ -57,21 +57,47 @@ public sealed partial class SimCommands
     /// <summary>"xargs COMMAND": the command once, with the words of its input added.</summary>
     private Result Xargs(List<string> args, string stdin, string user)
     {
-        var words = stdin.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var one = args is ["-n", "1", ..] or ["-n1", ..];
-        if (one) args = args[(args[0] == "-n1" ? 1 : 2)..];
-        var none = args.Remove("-r") | args.Remove("--no-run-if-empty");
-        if (args.Count > 0 && args[0].StartsWith('-')) return Fail($"xargs: the simulated server only has -r and -n 1, not {args[0]}");
+        // The options stand before the command, in any order.
+        var none = false;
+        var each = 0;
+        char? delimiter = null;
+        string? place = null;
+        while (args.Count > 0 && args[0].Length > 1 && args[0][0] == '-')
+        {
+            var option = args[0];
+            args = args[1..];
+            // A value is written against its letter or follows it.
+            string? Value()
+            {
+                if (option.Length > 2) return option[2..];
+                if (args.Count == 0) return null;
+                var next = args[0];
+                args = args[1..];
+                return next;
+            }
+            if (option is "-r" or "--no-run-if-empty") none = true;
+            else if (option is "-0" or "--null") delimiter = '\0';
+            else if (option.StartsWith("-n", StringComparison.Ordinal) && int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0) each = n;
+            else if (option.StartsWith("-d", StringComparison.Ordinal) && Value() is { } d && d is { Length: 1 } or "\\n" or "\\t" or "\\0")
+                delimiter = d switch { "\\n" => '\n', "\\t" => '\t', "\\0" => '\0', _ => d[0] };
+            else if (option.StartsWith("-I", StringComparison.Ordinal) && Value() is { Length: > 0 } mark) place = mark;
+            else return Fail($"xargs: the simulated server only has -r, -0, -d, -n and -I, not {option}");
+        }
+        // With -I, each line is one thing, put wherever the mark stands.
+        if (place is not null) delimiter ??= '\n';
+        var words = delimiter is { } by ? stdin.Split(by, StringSplitOptions.RemoveEmptyEntries)
+            : stdin.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (args.Count == 0) args = ["echo"];
         if (words.Length > 1000) return Fail("xargs: the simulated server stops at 1000 words");
-        if (words.Length == 0 && none) return new Result("");
-        var batches = one && words.Length > 0 ? words.Select(w => new[] { w }) : [words];
+        if (words.Length == 0 && (none || place is not null)) return new Result("");
+        IEnumerable<string[]> batches = place is not null ? words.Select(w => new[] { w.TrimStart() })
+            : each > 0 && words.Length > 0 ? words.Chunk(each) : [words];
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
         foreach (var batch in batches)
         {
-            var result = Execute([.. args, .. batch], "", user);
+            var result = Execute(place is null ? [.. args, .. batch] : [.. args.Select(a => a.Replace(place, batch[0], StringComparison.Ordinal))], "", user);
             output.Append(result.Output);
             errors.Append(result.Error);
             // xargs answers 123 when a command it ran failed.

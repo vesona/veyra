@@ -8,7 +8,7 @@ public sealed partial class SimCommands
     private static readonly (string Title, (string Name, string Does)[] Commands)[] HelpGroups =
     [
         ("Files", [("ls", "list a folder"), ("cat", "show a file"), ("less", "read a file"), ("more", "read a file"), ("head", "first lines"), ("tail", "last lines"),
-            ("nano", "edit a file"), ("cp", "copy"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
+            ("nano", "edit a file"), ("cp", "copy"), ("install", "copy and set the owner and mode"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
             ("touch", "make a file, or update its time"), ("ln", "make a link"), ("find", "look for files"), ("stat", "details of a file"), ("file", "what kind of file"),
             ("readlink", "where a link points"), ("basename", "name without the folders"), ("dirname", "the folders of a path"), ("tee", "save and show input"),
             ("truncate", "shrink a file"), ("du", "space used by files"), ("df", "free space on disks")]),
@@ -16,7 +16,7 @@ public sealed partial class SimCommands
             ("uniq", "drop or count repeats"), ("wc", "count lines and words"), ("tr", "replace characters"), ("column", "line up columns"), ("nl", "number lines"),
             ("rev", "reverse each line"), ("tac", "last line first"), ("cmp", "compare two files"), ("diff", "show how two files differ"), ("tar", "pack and unpack files"), ("sha256sum", "fingerprint of a file")]),
         ("Users", [("whoami", "your user name"), ("id", "a user's numbers and groups"), ("groups", "a user's groups"), ("who", "who is signed in"), ("w", "who is doing what"),
-            ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("gpasswd", "change group members"),
+            ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
             ("passwd", "set or lock a password"), ("chage", "password and account expiry"), ("sudo", "run as root or another user"), ("visudo", "check or edit sudo rules"), ("su", "run as another user")]),
         ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group")]),
         ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("dmesg", "kernel messages")]),
