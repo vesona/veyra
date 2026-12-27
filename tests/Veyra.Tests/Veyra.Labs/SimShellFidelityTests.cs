@@ -46,6 +46,20 @@ public sealed class SimShellFidelityTests
     [InlineData("getent group nogroup", "nogroup:x:65534:\n")]
     public void A_line_prints_what_a_real_shell_prints(string line, string output) => Run(line).Output.Should().Be(output);
 
+    [Theory]
+    [InlineData("paste list.txt list.txt", "paste: the simulated server does not have this command\n")]
+    [InlineData("frobnicate", "frobnicate: command not found\n")]
+    public void A_real_command_that_is_missing_is_not_called_unknown(string line, string error)
+    {
+        SimCommands.Result result = Run(line);
+
+        result.Code.Should().Be(127);
+        result.Error.Trim().Should().Be(error.Trim());
+    }
+
+    [Fact]
+    public void Date_names_the_day_and_month() => Run("date '+%A %B'").Output.Should().MatchRegex(@"\A[A-Z][a-z]+day [A-Z][a-z]+\n\z");
+
     [Fact]
     public void Cmp_says_where_two_files_part() =>
         Run("printf 'alpha\\nbetter\\n' > other; cmp list.txt other").Output.Should().Be("list.txt other differ: byte 10, line 2\n");

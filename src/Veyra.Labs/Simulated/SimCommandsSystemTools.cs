@@ -558,6 +558,7 @@ public sealed partial class SimCommands
             'Y' => Stamp(now, "yyyy"), 'm' => Stamp(now, "MM"), 'd' => Stamp(now, "dd"), 'H' => Stamp(now, "HH"),
             'M' => Stamp(now, "mm"), 'S' => Stamp(now, "ss"), 'F' => Stamp(now, "yyyy-MM-dd"), 'T' => Stamp(now, "HH:mm:ss"),
             'a' => Stamp(now, "ddd"), 'b' => Stamp(now, "MMM"), 'e' => $"{now.Day,2}", 'Z' => zone, '%' => "%",
+            'A' => Stamp(now, "dddd"), 'B' => Stamp(now, "MMMM"),
             's' => instant.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
             _ => "%" + c,
         };

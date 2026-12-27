@@ -256,9 +256,18 @@ public sealed partial class SimCommands(SimMachine machine)
                 return TextTools(command, rest, stdin, user) ?? SystemTools(command, rest, stdin, user) ?? NetworkTools(command, rest, stdin, user)
                     ?? (command is "python3" or "python" or "sh" or "bash"
                         ? Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126)
-                        : Fail($"{command}: command not found", 127));
+                        : Fail(NotSimulated.Contains(command)
+                            // A real server has these, so "not found" alone would teach the wrong thing.
+                            ? $"{command}: the simulated server does not have this command"
+                            : $"{command}: command not found", 127));
         }
     }
+
+    private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
+    {
+        "at", "comm", "crontab", "dd", "fold", "gunzip", "gzip", "join", "nohup", "paste", "realpath", "shuf", "split", "sudoedit",
+        "timeout", "umask", "vi", "vim", "watch", "yes", "zip", "unzip",
+    };
 
     // ---- files -------------------------------------------------------------------------------
 
