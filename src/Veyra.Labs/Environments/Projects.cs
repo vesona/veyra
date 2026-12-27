@@ -188,8 +188,8 @@ public static partial class CheckCatalog
                     o => Words(o) is var said && said.Contains("yes") && !said.Contains("open"));
             }
             case "leftover_sudo_gone":
-                return new($"bash -c 'sudo -l -U {Leaver.Name} /usr/bin/systemctl stop cron; sudo -l -U {Leaver.Name} /usr/bin/bash; true'",
-                    o => !o.Split('\n').Any(l => l.StartsWith('/')));
+                // Any rule at all counts, not only the one that was left behind.
+                return new($"sudo -l -U {Leaver.Name}", o => o.Contains("is not allowed to run sudo", StringComparison.Ordinal));
             // The old output is overwritten, not removed, so it keeps the owner it had.
             case "leftover_job_runs":
                 return new($"systemctl reset-failed {Leaver.Job}.service; echo stale | sudo tee {Leaver.Output} >/dev/null; "
@@ -221,6 +221,18 @@ public static partial class CheckCatalog
             {
                 var heading = ProjectNames.PageHeading(Team());
                 return new($"curl -s --max-time 5 http://127.0.0.1:{PortArg()}/index.html", o => o.Contains(heading, StringComparison.Ordinal));
+            }
+            // Every listener on the port is on 127.0.0.1, so no other computer can reach it.
+            case "listens_locally":
+            {
+                var port = PortArg();
+                return new("ss -ltn", o =>
+                {
+                    var on = o.Split('\n').Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                        .Where(f => f is ["LISTEN", _, _, var local, ..] && local.EndsWith(":" + port, StringComparison.Ordinal))
+                        .Select(f => f[3]).ToArray();
+                    return on.Length > 0 && on.All(a => a.StartsWith("127.", StringComparison.Ordinal));
+                });
             }
             case "page_source_kept":
             {
