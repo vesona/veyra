@@ -812,23 +812,40 @@ public sealed partial class SimCommands
         return new Result(text + (newline ? "\n" : ""));
     }
 
-    private static string Unescape(string text)
+    /// <param name="printfB">printf %b reads \101 as well as \0101; echo -e only reads \0101.</param>
+    private static string Unescape(string text, bool printfB = false)
     {
         var result = new StringBuilder();
         for (var i = 0; i < text.Length; i++)
         {
-            if (text[i] != '\\' || i + 1 >= text.Length) { result.Append(text[i]); continue; }
-            var c = text[++i];
-            if (c == 'x' && i + 1 < text.Length && char.IsAsciiHexDigit(text[i + 1]))
-            {
-                var digits = i + 2 < text.Length && char.IsAsciiHexDigit(text[i + 2]) ? 2 : 1;
-                result.Append((char)Convert.ToInt32(text.Substring(i + 1, digits), 16));
-                i += digits;
-                continue;
-            }
-            result.Append(c switch { 'n' => "\n", 't' => "\t", 'r' => "\r", '\\' => "\\", 'a' => "\a", 'e' => "\x1b", '0' => "", _ => "\\" + c });
+            if (text[i] != '\\' || i + 1 >= text.Length) result.Append(text[i]);
+            else i = Escape(text, i, inFormat: false, printfB, result);
         }
         return result.ToString();
+    }
+
+    /// <summary>Writes what the escape at this backslash means, and says where the escape ends.</summary>
+    private static int Escape(string text, int backslash, bool inFormat, bool printfB, StringBuilder result)
+    {
+        var at = backslash + 1;
+        var c = text[at];
+        if (c == 'x' && at + 1 < text.Length && char.IsAsciiHexDigit(text[at + 1]))
+        {
+            var digits = at + 2 < text.Length && char.IsAsciiHexDigit(text[at + 2]) ? 2 : 1;
+            result.Append((char)Convert.ToInt32(text.Substring(at + 1, digits), 16));
+            return at + digits;
+        }
+        if (c == '0' && !inFormat || (inFormat || printfB) && c is >= '0' and <= '7')
+        {
+            // Up to three digits. In echo -e and %b a leading 0 does not count as one of them.
+            var from = c == '0' && !inFormat ? at + 1 : at;
+            var to = from;
+            while (to < text.Length && to < from + 3 && text[to] is >= '0' and <= '7') to++;
+            result.Append(to > from ? (char)(Convert.ToInt32(text[from..to], 8) & 0xFF) : '\0');
+            return to - 1;
+        }
+        result.Append(c switch { 'n' => "\n", 't' => "\t", 'r' => "\r", '\\' => "\\", 'a' => "\a", 'e' => "\x1b", _ => "\\" + c });
+        return at;
     }
 
     private static Result Printf(List<string> args)
@@ -847,8 +864,7 @@ public sealed partial class SimCommands
             {
                 if (format[i] == '\\' && i + 1 < format.Length)
                 {
-                    output.Append(Unescape(format.Substring(i, 2)));
-                    i++;
+                    i = Escape(format, i, inFormat: true, printfB: false, output);
                     continue;
                 }
                 if (format[i] != '%') { output.Append(format[i]); continue; }
@@ -890,7 +906,7 @@ public sealed partial class SimCommands
                 else if (conversion == 'c') text = value is { Length: > 0 } ? value[..1] : "";
                 else
                 {
-                    text = conversion == 'b' ? Unescape(value ?? "") : value ?? "";
+                    text = conversion == 'b' ? Unescape(value ?? "", printfB: true) : value ?? "";
                     if (spec.Groups[3].Success && int.TryParse("0" + spec.Groups[3].Value[1..], out var precision) && precision < text.Length) text = text[..precision];
                 }
                 if (int.TryParse(spec.Groups[2].Value, out var width))

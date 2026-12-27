@@ -30,6 +30,10 @@ public sealed class SimShellFidelityTests
     [InlineData("stat -c '%s %F %h %n' list.txt", "11 regular file 1 list.txt\n")]
     [InlineData("ln list.txt other; stat -c %h list.txt", "2\n")]
     [InlineData("printf 'alpha\\nbeta\\nmore\\n' > longer; cmp list.txt longer", "")]
+    // Letters written as numbers: printf takes \101, echo -e wants \0101.
+    [InlineData("printf '\\x41\\x2d\\101|'", "A-A|")]
+    [InlineData("echo -e '\\x41 \\101 \\0101'", "A \\101 A\n")]
+    [InlineData("printf '%b|' '\\101 \\0101 \\x41'", "A A A|")]
     // The special bits, as ls and stat show them.
     [InlineData("touch f; chmod 4755 f; stat -c %A f", "-rwsr-xr-x\n")]
     [InlineData("touch f; chmod 4644 f; stat -c %A f", "-rwSr--r--\n")]
