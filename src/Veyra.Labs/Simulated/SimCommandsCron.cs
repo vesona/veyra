@@ -125,7 +125,7 @@ public sealed partial class SimCommands
         var parts = UnescapedPercent().Split(command).Select(p => p.Replace("\\%", "%", StringComparison.Ordinal)).ToList();
         var daemon = $"CRON[{2000 + machine.Journal.Count}]";
         machine.LogAt(at, daemon, $"({user}) CMD ({command})");
-        var shell = new SimCommands(machine) { Interactive = false, Cwd = user == "root" ? "/root" : "/home/" + user };
+        var shell = new SimCommands(machine) { Interactive = false, Cwd = HomeOf(user) };
         var result = shell.Run(parts[0], user, parts.Count > 1 ? string.Join('\n', parts.Skip(1)) + "\n" : "");
         // With no mail program, as on a fresh server, what a job prints is thrown away.
         if (result.Output.Length + result.Error.Length > 0) machine.LogAt(at, daemon, "(CRON) info (No MTA installed, discarding output)");
