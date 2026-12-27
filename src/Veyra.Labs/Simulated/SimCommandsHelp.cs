@@ -31,6 +31,45 @@ public sealed partial class SimCommands
             ("clear", "clear the screen"), ("test", "check a condition"), ("export", "set a variable"), ("unset", "forget a variable"), ("command", "is a command there"), ("xargs", "give input to a command"), ("seq", "print a run of numbers"), ("true", "succeed"), ("false", "fail"), ("exit", "leave the shell"), ("help", "this list")]),
     ];
 
+    // The first usage line of each, as GNU coreutils 9.4 (Ubuntu 24.04) prints it.
+    private static readonly Dictionary<string, string> Usage = new(StringComparer.Ordinal)
+    {
+        ["ls"] = "[OPTION]... [FILE]...",
+        ["cat"] = "[OPTION]... [FILE]...",
+        ["cp"] = "[OPTION]... SOURCE... DIRECTORY",
+        ["mv"] = "[OPTION]... SOURCE... DIRECTORY",
+        ["rm"] = "[OPTION]... [FILE]...",
+        ["mkdir"] = "[OPTION]... DIRECTORY...",
+        ["rmdir"] = "[OPTION]... DIRECTORY...",
+        ["touch"] = "[OPTION]... FILE...",
+        ["chmod"] = "[OPTION]... MODE[,MODE]... FILE...",
+        ["chown"] = "[OPTION]... [OWNER][:[GROUP]] FILE...",
+        ["chgrp"] = "[OPTION]... GROUP FILE...",
+        ["ln"] = "[OPTION]... TARGET LINK_NAME",
+        ["head"] = "[OPTION]... [FILE]...",
+        ["tail"] = "[OPTION]... [FILE]...",
+        ["wc"] = "[OPTION]... [FILE]...",
+        ["sort"] = "[OPTION]... [FILE]...",
+        ["uniq"] = "[OPTION]... [INPUT [OUTPUT]]",
+        ["cut"] = "OPTION... [FILE]...",
+        ["tee"] = "[OPTION]... [FILE]...",
+        ["stat"] = "[OPTION]... FILE...",
+        ["du"] = "[OPTION]... [FILE]...",
+        ["df"] = "[OPTION]... [FILE]...",
+    };
+
+    /// <summary>A short "--help": the real first line, what the command does, and that a real server says more.</summary>
+    private static Result? ShortHelp(string command) => Usage.TryGetValue(command, out var usage)
+        ? new Result($"Usage: {command} {usage}\n{Does(command)}.\n\n"
+            + "This simulated server shows a short help. A real server lists every option here.\n")
+        : null;
+
+    private static string Does(string command)
+    {
+        var does = HelpGroups.SelectMany(g => g.Commands).First(c => c.Name == command).Does;
+        return char.ToUpperInvariant(does[0]) + does[1..];
+    }
+
     // A name added elsewhere and not put in a group yet is still listed.
     private static IEnumerable<(string Title, (string Name, string Does)[] Commands)> Groups()
     {

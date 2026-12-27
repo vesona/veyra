@@ -1,0 +1,69 @@
+using System.Text.RegularExpressions;
+
+namespace Veyra.Labs.Environments;
+
+/// <summary>
+/// Small files in the home folder of the person practising, for problems about files and folders. Paths are given from
+/// that home folder, so one problem works on the simulated server and on a real lab VM, whose homes differ.
+/// </summary>
+public static class PracticeHome
+{
+    /// <summary>Who the terminal of a real lab VM signs in as (see the lab setup script).</summary>
+    public const string VmUser = "veyralab";
+    public const string VmHome = "/home/" + VmUser;
+}
+
+public static partial class OperationCatalog
+{
+    public const string InstallHomeFile = "install_home_file";
+
+    private static bool ValidatePracticeFile(StepSpec step)
+    {
+        if (step.Op != InstallHomeFile) return false;
+        Arg(step, "path", HomePathPattern());
+        Arg(step, "text", FileTextPattern());
+        return true;
+    }
+
+    private static string HomeFileScript(StepSpec step)
+    {
+        var path = step.Args["path"];
+        var parts = path.Split('/');
+        var lines = new List<string> { "set -e" };
+        // Each folder in turn, so that all of them belong to the learner and not only the last.
+        for (var i = 1; i < parts.Length; i++)
+            lines.Add($"install -d -m 755 -o {PracticeHome.VmUser} -g {PracticeHome.VmUser} {PracticeHome.VmHome}/{string.Join('/', parts[..i])}");
+        var file = $"{PracticeHome.VmHome}/{path}";
+        lines.Add(Put(file, step.Args["text"]));
+        lines.Add($"chown {PracticeHome.VmUser}:{PracticeHome.VmUser} {file}");
+        lines.Add($"chmod 644 {file}");
+        return string.Join('\n', lines);
+    }
+
+    // Up to four names, none starting with a dot, so a path cannot leave the home folder.
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,40}(/[A-Za-z0-9][A-Za-z0-9._-]{0,40}){0,3}\z")] private static partial Regex HomePathPattern();
+    // Plain printable text and new lines. It reaches a VM as base64, so no shell ever reads it.
+    [GeneratedRegex(@"\A[ -~\n]{0,2000}\z")] private static partial Regex FileTextPattern();
+}
+
+public static partial class OperationCatalog
+{
+    internal static bool IsHomePath(string path) => HomePathPattern().IsMatch(path);
+}
+
+public static partial class CheckCatalog
+{
+    private static CheckProbe? PracticeFileProbe(ConditionSpec check)
+    {
+        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line")) return null;
+        var path = check.Args.GetValueOrDefault("path", "");
+        if (!OperationCatalog.IsHomePath(path)) throw new InvalidDataException($"{check.Type} needs a path inside the home folder.");
+        var full = $"{PracticeHome.VmHome}/{path}";
+        if (check.Type == "home_path_exists") return new($"test -e {full} && echo yes", o => o.Trim() == "yes");
+        if (check.Type == "home_path_gone") return new($"test -e {full} || echo yes", o => o.Trim() == "yes");
+        var line = check.Args.GetValueOrDefault("line", "").Trim();
+        if (line.Length == 0) throw new InvalidDataException("home_file_has_line needs a line.");
+        // Read whole and compared here, so the line never reaches a shell. Spaces around it do not matter.
+        return new($"cat {full}", o => o.Split('\n').Any(l => l.Trim() == line));
+    }
+}

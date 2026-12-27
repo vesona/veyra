@@ -113,7 +113,7 @@ public static partial class OperationCatalog
                 Arg(step, "mode", ProgramModePattern());
                 break;
             default:
-                if (ValidateFamily(step) || ValidateProject(step) || ValidateUnit(step) || ValidateNetwork(step) || ValidateStorage(step) || ValidateAccess(step) || ValidateSetting(step)) break;
+                if (ValidateFamily(step) || ValidateProject(step) || ValidateUnit(step) || ValidateNetwork(step) || ValidateStorage(step) || ValidateAccess(step) || ValidateSetting(step) || ValidatePracticeFile(step)) break;
                 throw new InvalidDataException($"Operation '{step.Op}' is not in the approved catalog.");
         }
     }
@@ -156,6 +156,7 @@ public static partial class OperationCatalog
             InstallRunaway => RunawayScript(),
             InstallReport => ReportScript(),
             UnitSetting => UnitSettingScript(a["setting"]),
+            InstallHomeFile => HomeFileScript(step),
             _ => AccessScript(step) ?? FamilyScript(step),
         };
     }
@@ -233,7 +234,7 @@ public static partial class CheckCatalog
                 // The IPv4 answer, which the service can use. A ::1 line beside it is no harm, and "getent hosts" would show only that.
                 return new($"getent ahostsv4 {LabService.DbHost}", o => o.TrimStart().StartsWith("127.", StringComparison.Ordinal));
             default:
-                return AccessProbe(check) ?? FamilyProbe(check);
+                return AccessProbe(check) ?? PracticeFileProbe(check) ?? FamilyProbe(check);
         }
     }
 

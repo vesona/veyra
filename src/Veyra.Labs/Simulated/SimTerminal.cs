@@ -1,5 +1,7 @@
 using System.Text;
 
+using Veyra.Labs.Environments;
+
 namespace Veyra.Labs.Simulated;
 
 public sealed class SimulatedLab : ILab
@@ -23,7 +25,9 @@ public sealed class SimulatedLab : ILab
     // A Rocky check is a script for a real VM, which the simulated shell cannot run, so the machine is read instead.
     private static string Check(SimMachine copy, string command) => copy.IsRocky
         ? copy.RockyHolds(command) ? "ok\n" : ""
-        : new SimCommands(copy) { Interactive = false }.Run(command, "root").Output;
+        // A check names the learner's home as it is on a real lab VM.
+        : new SimCommands(copy) { Interactive = false }
+            .Run(command.Replace(PracticeHome.VmHome + "/", $"/home/{SimMachine.Learner}/", StringComparison.Ordinal), "root").Output;
 
     // Checks look at a copy, so that running them leaves no trace for the learner to trip over.
     private SimMachine Copy()

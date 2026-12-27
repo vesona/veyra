@@ -129,6 +129,7 @@ public sealed partial class SimCommands(SimMachine machine)
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
+        if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
 
         switch (command)
         {

@@ -160,6 +160,19 @@ public sealed partial class SimMachine
         Files[path] = new SimFile { Content = content, Owner = owner, Group = group, Mode = Octal(mode), Modified = Now };
     }
 
+    /// <summary>A file of the learner's own. Folders made on the way to it are theirs too.</summary>
+    private void PutInHome(string path, string content)
+    {
+        var full = $"/home/{Learner}";
+        foreach (var part in path.Split('/')[..^1])
+        {
+            full += "/" + part;
+            if (!Files.ContainsKey(full))
+                Files[full] = new SimFile { IsDirectory = true, Owner = Learner, Group = Learner, Mode = Octal("755"), Modified = Now };
+        }
+        Put($"/home/{Learner}/{path}", content, Learner, Learner);
+    }
+
     public void Apply(StepSpec step)
     {
         if (step.Op == Environments.RockyCatalog.WrongZone)
@@ -172,6 +185,9 @@ public sealed partial class SimMachine
         var a = step.Args;
         switch (step.Op)
         {
+            case OperationCatalog.InstallHomeFile:
+                PutInHome(a["path"], a["text"]);
+                break;
             case OperationCatalog.InstallService:
                 Put(LabService.ProgramPath, LabService.Program);
                 Put(LabService.ConfigPath, LabService.Config(int.Parse(a["port"])), "root", LabService.User, "640");
