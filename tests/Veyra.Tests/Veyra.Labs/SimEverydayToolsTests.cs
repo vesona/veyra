@@ -1,4 +1,5 @@
 using System.Text;
+using System;
 using AwesomeAssertions;
 using Veyra.Labs.Simulated;
 using Xunit;
@@ -84,5 +85,60 @@ public sealed class SimEverydayToolsTests
         terminal.Write("\x0f\r\x18");
 
         machine.Files["/var/spool/cron/crontabs/student"].Content.Should().StartWith("@daily true\n");
+    }
+}
+
+[Trait("Category", "Labs")]
+[Trait("Speed", "Fast")]
+public sealed class SimCronTests
+{
+    private sealed class Clock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 3, 2, 10, 0, 30, TimeSpan.Zero); // a Monday
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Pass(TimeSpan time) => _now += time;
+    }
+
+    private static (SimCommands Shell, Clock Clock) Server()
+    {
+        Clock clock = new();
+        return (new SimCommands(new SimMachine(clock)), clock);
+    }
+
+    private static int Lines(SimCommands shell, string file) => int.Parse(shell.Run($"wc -l < {file}").Output.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+    [Theory]
+    [InlineData("* * * * *", 10, 10)]
+    [InlineData("*/5 * * * *", 20, 4)]
+    [InlineData("3 10 * * mon", 60, 1)]
+    [InlineData("3 10 * * tue", 60, 0)]
+    [InlineData("3 10 2 * tue", 60, 1)]
+    [InlineData("@hourly", 120, 2)]
+    public void A_job_runs_once_for_each_time_it_came_due(string when, int minutes, int runs)
+    {
+        (SimCommands shell, Clock clock) = Server();
+        shell.Run("touch ran");
+        shell.Run($"echo '{when} echo x >> ran' | crontab -").Code.Should().Be(0);
+
+        clock.Pass(TimeSpan.FromMinutes(minutes));
+
+        Lines(shell, "ran").Should().Be(runs);
+    }
+
+    [Fact]
+    public void Cron_starts_jobs_at_home_feeds_them_what_follows_percent_and_logs_them()
+    {
+        (SimCommands shell, Clock clock) = Server();
+        shell.Run("printf '* * * * * cat > got%%one%%two\\n* * * * * echo lost; date +\\\\%%H > hour\\n' > table; crontab table");
+
+        clock.Pass(TimeSpan.FromMinutes(1));
+
+        shell.Run("cat got").Output.Should().Be("one\ntwo\n");
+        shell.Run("cat hour").Output.Should().Be("10\n");
+        shell.Run("sudo journalctl").Output.Should().Contain("(student) CMD (echo lost; date").And.Contain("No MTA installed, discarding output");
     }
 }

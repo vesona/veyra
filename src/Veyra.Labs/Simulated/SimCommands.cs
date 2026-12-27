@@ -40,16 +40,22 @@ public sealed partial class SimCommands(SimMachine machine)
     private int _status;
 
     /// <summary>Runs a command line with quoting, variables, globs, ';', '&amp;&amp;', '||', pipes and redirection.</summary>
-    public Result Run(string line, string user = SimMachine.Learner)
+    public Result Run(string line, string user = SimMachine.Learner) => Run(line, user, "");
+
+    private Result Run(string line, string user, string input)
     {
         lock (machine.Gate)
         {
-            if (Nesting == 0) Spent[0] = 0;
+            if (Nesting == 0)
+            {
+                RunDueCron();
+                Spent[0] = 0;
+            }
             _exiting = false;
             try
             {
                 SyncAccountFiles();
-                return Interpret(line, user);
+                return Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
             catch (Exception fault)
@@ -69,7 +75,7 @@ public sealed partial class SimCommands(SimMachine machine)
         _ => $"{command}: the simulated server cannot run this",
     };
 
-    private Result Interpret(string line, string user)
+    private Result Interpret(string line, string user, string input = "")
     {
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
@@ -93,7 +99,8 @@ public sealed partial class SimCommands(SimMachine machine)
             {
                 // "! command" turns its answer round.
                 var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
-                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user);
+                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user, input);
+                input = "";
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
@@ -106,9 +113,8 @@ public sealed partial class SimCommands(SimMachine machine)
         return new Result(output.ToString(), code, errors.ToString());
     }
 
-    private Result Pipeline(List<Token> tokens, string user)
+    private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {
-        var stdin = "";
         var errors = "";
         var result = new Result("");
         var start = 0;

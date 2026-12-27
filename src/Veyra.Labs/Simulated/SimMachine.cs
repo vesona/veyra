@@ -77,6 +77,7 @@ public sealed partial class SimMachine
     public SimMachine(TimeProvider? clock = null)
     {
         Clock = clock ?? TimeProvider.System;
+        CronRanTo = Now;
         foreach (var dir in new[] { "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/opt", "/home", "/var", "/var/log", "/var/backups", "/srv", "/usr", "/usr/local", "/usr/local/bin", "/tmp", "/root" })
             Files[dir] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
         Files["/tmp"].Mode = Octal("777");
@@ -289,7 +290,12 @@ public sealed partial class SimMachine
         return null;
     }
 
-    public void Log(string source, string message) => Journal.Add($"{Now:MMM dd HH:mm:ss} {Name} {source}: {message}");
+    public void Log(string source, string message) => LogAt(Now, source, message);
+
+    internal void LogAt(DateTime at, string source, string message) => Journal.Add($"{at:MMM dd HH:mm:ss} {Name} {source}: {message}");
+
+    /// <summary>The last minute whose cron jobs have been run.</summary>
+    internal DateTime CronRanTo { get; set; }
 
     public void Stop()
     {
