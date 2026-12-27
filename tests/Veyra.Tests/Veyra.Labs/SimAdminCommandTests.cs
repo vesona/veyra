@@ -44,6 +44,18 @@ public sealed class SimAdminCommandTests
     }
 
     [Fact]
+    public void Todays_export_copied_over_the_old_one_does_not_make_the_job_current()
+    {
+        (SimMachine machine, SimCommands shell) = Backup();
+        machine.Apply(new StepSpec { Op = "set_script_source", Args = new() { ["data"] = "orders", ["source"] = "old" } });
+        CheckProbe probe = CheckCatalog.Probe(new ConditionSpec { Type = "backup_job_current", Args = new() { ["data"] = "orders" } });
+        string before = shell.Run("sudo cat /srv/data/orders.csv").Output;
+        shell.Run("sudo cp /srv/data/orders.csv /srv/data/orders-old.csv");
+        probe.Passes(shell.Run(probe.Command, "root").Output).Should().BeFalse();
+        shell.Run("sudo cat /srv/data/orders.csv").Output.Should().Be(before);
+    }
+
+    [Fact]
     public void One_firewall_rule_can_be_added_and_deleted_by_its_handle()
     {
         (SimMachine machine, SimCommands shell) = Backup();

@@ -230,6 +230,16 @@ public static partial class OperationCatalog
 
 public static partial class CheckCatalog
 {
+    private static string RunsOnNewData(string source, string copy)
+    {
+        const string held = "/tmp/veyra-source.held";
+        var job = $"{BackupJob.Name}.service";
+        return $"sudo cp {source} {held} && tail -n 1 {held} | sudo tee -a {source} >/dev/null && sudo systemctl start {job} && sudo cmp -s {source} {copy} && echo yes; "
+            + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; sudo systemctl start {job}";
+    }
+
+    private static bool PrintedYes(string output) => output.Split('\n').Any(line => line.Trim() == "yes");
+
     /// <summary>The "Account expires" date that chage -l prints, such as "Jan 01, 1970" or "never".</summary>
     private static string? Expiry(string chage) => chage.Split('\n')
         .FirstOrDefault(l => l.StartsWith("Account expires", StringComparison.Ordinal))?.Split(':', 2)[^1].Trim();
@@ -277,7 +287,9 @@ public static partial class CheckCatalog
             "timer_nightly" => new($"systemctl cat {BackupJob.Name}.timer", RunsDaily),
             "backup_current" => new($"cmp -s {BackupJob.Source(Data())} {BackupJob.Destination}/{Data()}.csv && echo yes", Yes),
             // Runs the job first, so a copy made by hand does not count for a job that still saves the wrong thing.
-            "backup_job_current" => new($"bash -c 'systemctl start {BackupJob.Name}.service && cmp -s {BackupJob.Source(Data())} {BackupJob.Destination}/{Data()}.csv' && echo yes", Yes),
+            // The export gets one more line for that run, as it will tonight, so a file copied over the job's old input
+            // does not count either. The export is put back afterwards, and the job run again on it.
+            "backup_job_current" => new(RunsOnNewData(BackupJob.Source(Data()), $"{BackupJob.Destination}/{Data()}.csv"), PrintedYes),
             "backup_user" => new($"systemctl show -p User --value {BackupJob.Name}.service", o => o.Trim() == BackupJob.User),
             "backup_not_writable_by_all" => new($"stat -c %a {BackupJob.Destination}", o => Mode(o) is { Length: >= 3 } m && m[^1] is '0' or '1' or '4' or '5'),
             // Expired, not only locked: a locked password still lets an SSH key in.
