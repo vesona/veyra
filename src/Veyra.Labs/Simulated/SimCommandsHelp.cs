@@ -28,7 +28,7 @@ public sealed partial class SimCommands
         ("System", [("hostname", "show the server's name"), ("uname", "kernel and system"), ("date", "date and time"), ("lsblk", "disks"), ("mount", "what is mounted"),
             ("env", "environment variables"), ("printenv", "environment variables"), ("sleep", "wait a moment"), ("which", "where a program is"), ("type", "what a name runs"), ("man", "manual page"), ("apt", "packages"), ("apt-get", "packages")]),
         ("Shell", [("cd", "change folder"), ("pwd", "current folder"), ("echo", "print text"), ("printf", "print with a format"), ("history", "what you typed"),
-            ("clear", "clear the screen"), ("test", "check a condition"), ("export", "set a variable"), ("unset", "forget a variable"), ("command", "is a command there"), ("xargs", "give input to a command"), ("seq", "print a run of numbers"), ("true", "succeed"), ("false", "fail"), ("exit", "leave the shell"), ("help", "this list")]),
+            ("clear", "clear the screen"), ("test", "check a condition"), ("export", "set a variable"), ("unset", "forget a variable"), ("command", "is a command there"), ("xargs", "give input to a command"), ("seq", "print a run of numbers"), ("read", "take a line of input"), ("break", "leave a loop"), ("continue", "go on to the next round"), (":", "do nothing"), ("true", "succeed"), ("false", "fail"), ("exit", "leave the shell"), ("help", "this list")]),
     ];
 
     // The first usage line of each, as GNU coreutils 9.4 (Ubuntu 24.04) prints it.

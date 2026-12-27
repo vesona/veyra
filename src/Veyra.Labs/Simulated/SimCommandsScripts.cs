@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Veyra.Labs.Simulated;
 
-/// <summary>Shell scripts, and "if", "for" and $(( )) at the prompt. A small part of bash, not all of it.</summary>
+/// <summary>Shell scripts, and "if", loops and $(( )) at the prompt. A small part of bash, not all of it.</summary>
 public sealed partial class SimCommands
 {
     private abstract record Node;
@@ -19,7 +19,7 @@ public sealed partial class SimCommands
     private bool _exiting, _sumFailed;
 
     private SimCommands Child() => new(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent };
-    private static readonly string[] Keywords = ["if", "then", "elif", "else", "fi", "for", "do", "done"];
+    private static readonly string[] Keywords = ["if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done"];
 
     // What a line or a script has run up so far.
     private sealed class Outcome
@@ -103,7 +103,7 @@ public sealed partial class SimCommands
     private static string? Lacking(string statement)
     {
         var bare = Quoted().Replace(statement, "''");
-        return FirstWord(statement) is "while" or "until" or "case" or "select" or "function" or "break" or "continue" ? FirstWord(statement)
+        return FirstWord(statement) is "case" or "select" or "function" ? FirstWord(statement)
             : statement.StartsWith("[[", StringComparison.Ordinal) ? "[[ ]]"
             : statement.StartsWith("((", StringComparison.Ordinal) ? "(( ))"
             : statement.StartsWith('(') ? "subshells in ( )"
@@ -116,7 +116,7 @@ public sealed partial class SimCommands
     private Result Unsupported(string lacking)
     {
         _status = 2;
-        return Fail($"The simulated server does not have {lacking} in a shell line. It has for, if, [ ] and $(( )).", 2);
+        return Fail($"The simulated server does not have {lacking} in a shell line. It has for, while, until, if, [ ] and $(( )).", 2);
     }
 
     /// <summary>Says what a plain line needs that is not here, rather than printing something a real shell would not.</summary>
@@ -147,7 +147,7 @@ public sealed partial class SimCommands
             while (FirstWord(text) is "if" or "elif" or "then" or "do" or "else" or "!" && text.Length > FirstWord(text).Length)
                 text = text[FirstWord(text).Length..].Trim();
             var lacking = Lacking(text) ?? (!script && Unrun(text) ? "${name:...}" : null);
-            if (lacking is null && JoinedCompound().IsMatch(Quoted().Replace(statement, "''"))) lacking = "for or if after &&, || or |";
+            if (lacking is null && JoinedCompound().IsMatch(Quoted().Replace(statement, "''"))) lacking = "a loop or if after &&, ||, or for and if after |";
             if (lacking is null) continue;
             return Unsupported(lacking);
         }
@@ -188,6 +188,13 @@ public sealed partial class SimCommands
             var text = words[at];
             var first = FirstWord(text);
             if (until.Contains(first)) return nodes;
+            var piped = "";
+            if (PipedLoop().Match(text) is { Success: true } pipe)
+            {
+                piped = pipe.Groups["feed"].Value.Trim();
+                words[at] = text = pipe.Groups["loop"].Value;
+                first = FirstWord(text);
+            }
             if (first == "if")
             {
                 var arms = new List<(List<Node>, List<Node>)>();
@@ -230,6 +237,24 @@ public sealed partial class SimCommands
                 Take(words, ref at, "done", ref problem);
                 nodes.Add(new Loop(head[1], head.Length > 3 ? head[3] : "", body));
             }
+            else if (first is "while" or "until")
+            {
+                words[at] = text[first.Length..].Trim();
+                if (words[at].Length == 0) at++;
+                var condition = Parse(words, ref at, ["do"], depth + 1, ref problem);
+                if (!Take(words, ref at, "do", ref problem)) break;
+                var body = Parse(words, ref at, ["done"], depth + 1, ref problem);
+                // "done < file" gives the loop its input.
+                var file = "";
+                if (problem is null && at < words.Count && words[at].StartsWith("done", StringComparison.Ordinal)
+                    && words[at][4..].Trim() is ['<', not '<', .. var named])
+                {
+                    file = named.ToString().Trim();
+                    words[at] = "done";
+                }
+                Take(words, ref at, "done", ref problem);
+                nodes.Add(new Repeat(condition, body, first == "until", file, piped));
+            }
             else if (Keywords.Contains(first)) problem = $"near \"{first}\"";
             else
             {
@@ -258,7 +283,7 @@ public sealed partial class SimCommands
     {
         foreach (var node in nodes)
         {
-            if (outcome.Stop || _exiting) return;
+            if (outcome.Stop || _exiting || _jump != Jump.None) return;
             switch (node)
             {
                 case Simple simple:
@@ -301,9 +326,11 @@ public sealed partial class SimCommands
                     outcome.Errors.Append(_substitutionErrors.ToString(earlier, _substitutionErrors.Length - earlier));
                     _substitutionErrors.Length = earlier;
                     outcome.Code = 0;
+                    _loops++;
                     foreach (var value in values)
                     {
-                        if (outcome.Stop || _exiting) break;
+                        if (outcome.Stop || _exiting || _jump == Jump.Break) break;
+                        _jump = Jump.None;
                         if (++outcome.Rounds > MostRounds || outcome.Output.Length > 200_000)
                         {
                             outcome.Errors.Append("The simulated server stops a loop this long.\n");
@@ -314,12 +341,17 @@ public sealed partial class SimCommands
                         _variables[loop.Name] = value;
                         RunNodes(loop.Body, user, outcome, script);
                     }
+                    _loops--;
+                    _jump = Jump.None;
+                    break;
+                case Repeat repeat:
+                    RunRepeat(repeat, user, outcome, script);
                     break;
             }
         }
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"(&&|\|)\s*(if|for)\s")]
+    [System.Text.RegularExpressions.GeneratedRegex(@"(&&|\|)\s*(if|for)\s|(&&|\|\|)\s*(while|until)\s")]
     private static partial System.Text.RegularExpressions.Regex JoinedCompound();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"'[^']*'")]

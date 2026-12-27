@@ -85,6 +85,7 @@ public sealed partial class SimCommands
                 if (value.Length <= 100_000) _variables[name] = value;
                 else _substitutionErrors.Append("bash: the simulated server stops a value this long\n");
 
+        _ifs = assignments.Where(a => a.Item1 == "IFS").Select(a => a.Item2).LastOrDefault();
         _toTerminal = Interactive && !piped && output.Sink == Sink.Out;
         // As bash, a command whose sum could not be worked out is not run.
         var result = _sumFailed ? new Result("", 1) : Guarded(args, stdin, user);

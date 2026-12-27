@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -86,7 +86,7 @@ public sealed partial class SimCommands(SimMachine machine)
         }
         var start = 0;
         var run = true;
-        for (var i = 0; i <= tokens.Count && !_exiting; i++)
+        for (var i = 0; i <= tokens.Count && !_exiting && _jump == Jump.None; i++)
         {
             if (i < tokens.Count && !IsListOperator(tokens[i])) continue;
             if (run && i > start)
@@ -157,7 +157,10 @@ public sealed partial class SimCommands(SimMachine machine)
                 _exiting = true;
                 return new Result("", rest.Count > 0 && int.TryParse(rest[0], out var status) ? status & 0xFF : _status);
             case "test" or "[": return Test(rest, user, command);
-            case "true": return new Result("");
+            case "true" or ":": return new Result("");
+            case "break": return LeaveLoop(Jump.Break, command);
+            case "continue": return LeaveLoop(Jump.Continue, command);
+            case "read": return ReadLine(rest, stdin);
             case "false": return new Result("", 1);
             case "sleep": return Sleep(rest);
             case "xargs": return Xargs(rest, stdin, user);
