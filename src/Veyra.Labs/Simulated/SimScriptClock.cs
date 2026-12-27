@@ -6,6 +6,7 @@ namespace Veyra.Labs.Simulated;
 /// Decides when a script that runs no commands has gone on too long. A busy computer must not stop a correct script, so
 /// clock time alone is not enough: the time starts again at every command, stands still while one runs, and the
 /// program must also have had the processor for that long. Loops that run commands are stopped by their number.
+/// A script still waiting for a thread to run on is not going round, so only <see cref="Longest"/> applies to it.
 /// </summary>
 public sealed class SimScriptClock(Func<TimeSpan> time, Func<TimeSpan> processor)
 {
@@ -16,6 +17,21 @@ public sealed class SimScriptClock(Func<TimeSpan> time, Func<TimeSpan> processor
     private readonly Lock _gate = new();
     private TimeSpan _from = time(), _had = processor();
     private int _commands;
+    private bool _waiting;
+
+    /// <summary>The script is waiting for a thread to run on.</summary>
+    public void Waiting() { lock (_gate) _waiting = true; }
+
+    public void Started()
+    {
+        lock (_gate)
+        {
+            _waiting = false;
+            (_from, _had) = (time(), processor());
+        }
+    }
+
+    public bool NeverStarted { get { lock (_gate) return _waiting; } }
 
     public static SimScriptClock Real()
     {
@@ -41,7 +57,7 @@ public sealed class SimScriptClock(Func<TimeSpan> time, Func<TimeSpan> processor
         {
             if (_commands > 0) return false;
             TimeSpan quiet = time() - _from;
-            return quiet >= Longest || quiet >= Quiet && processor() - _had >= Quiet;
+            return quiet >= Longest || !_waiting && quiet >= Quiet && processor() - _had >= Quiet;
         }
     }
 }

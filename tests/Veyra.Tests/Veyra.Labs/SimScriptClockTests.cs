@@ -41,4 +41,29 @@ public sealed class SimScriptClockTests
         Pass(1, 1);
         clock.Expired().Should().BeTrue();
     }
+
+    [Theory]
+    [InlineData(30, false)]
+    [InlineData(60, true)]
+    public void A_script_still_waiting_to_start_has_only_the_outer_limit(int seconds, bool stopped)
+    {
+        SimScriptClock clock = Clock();
+        clock.Waiting();
+        Pass(seconds, seconds);
+        clock.Expired().Should().Be(stopped);
+        clock.NeverStarted.Should().BeTrue();
+    }
+
+    [Fact]
+    public void The_time_starts_when_the_script_does()
+    {
+        SimScriptClock clock = Clock();
+        clock.Waiting();
+        Pass(30, 30);
+        clock.Started();
+        Pass(4, 4);
+        clock.Expired().Should().BeFalse();
+        Pass(1, 1);
+        clock.Expired().Should().BeTrue();
+    }
 }

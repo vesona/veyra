@@ -59,16 +59,25 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     /// <summary>Runs the script here, on the calling thread, until it ends or is stopped.</summary>
     public SimScriptRun Run(string source)
     {
-        using Timer watch = new(_ =>
-        {
-            if (!_clock.Expired()) return;
-            try { _stop.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }, null, 250, 250);
         var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), new DateTimeOffset(_machine.Now));
-        var running = Task.Run(() => BashScript.RunAsync(this, source, options, _stop.Token));
+        _clock.Waiting();
+        var running = Task.Run(() =>
+        {
+            _clock.Started();
+            return BashScript.RunAsync(this, source, options, _stop.Token);
+        }, _stop.Token);
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
-        foreach (var work in _work.GetConsumingEnumerable()) work();
+        // The time is watched from this thread, since a timer needs a free thread too.
+        while (!_work.IsCompleted)
+        {
+            if (_work.TryTake(out var work, 250)) work();
+            if (_stop.IsCancellationRequested || !_clock.Expired()) continue;
+            _stop.Cancel();
+            if (!_clock.NeverStarted) continue;
+            _work.CompleteAdding();
+            _stop.Dispose();
+            return new SimScriptRun("", "The script was stopped: the computer was too busy to start it. Try it again.\n", 1);
+        }
         try
         {
             var code = running.GetAwaiter().GetResult().ExitCode;
