@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -237,7 +237,10 @@ public sealed partial class SimCommands(SimMachine machine)
 
             // ---- the server: network, services, packages ----
             case "hostname": return Hostname(rest);
-            case "ping": return Ping(operands);
+            case "ping": return Ping(rest);
+            case "traceroute": return Traceroute(rest);
+            case "crontab": return Crontab(rest, stdin, user);
+            case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
             case "curl": return Curl(rest);
             case "nft": return Nft(rest, user);
             case "systemctl": return Systemctl(operands, flags, rest, user);
@@ -319,8 +322,9 @@ public sealed partial class SimCommands(SimMachine machine)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "at", "comm", "crontab", "dd", "fold", "gunzip", "gzip", "join", "nohup", "paste", "realpath", "shuf", "split", "sudoedit",
-        "timeout", "umask", "vi", "vim", "watch", "yes", "zip", "unzip",
+        "alias", "at", "bg", "comm", "dd", "dpkg", "fg", "fold", "git", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
+        "lastlog", "mtr", "nohup", "openssl", "paste", "realpath", "scp", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
+        "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
     };
 
     // ---- paths, reading and writing ----------------------------------------------------------

@@ -1,10 +1,11 @@
+using System.Text;
 using AwesomeAssertions;
 using Veyra.Labs.Simulated;
 using Xunit;
 
 namespace Veyra.Tests.Labs;
 
-/// <summary>Loops and read, compared with Ubuntu 24.04.</summary>
+/// <summary>Loops, read, crontab, traceroute and the editors, compared with Ubuntu 24.04.</summary>
 [Trait("Category", "Labs")]
 [Trait("Speed", "Fast")]
 public sealed class SimEverydayToolsTests
@@ -24,4 +25,64 @@ public sealed class SimEverydayToolsTests
     [Fact]
     public void A_loop_that_never_ends_is_stopped_and_says_so() =>
         Run("while true; do :; done").Error.Should().Contain("until you press Ctrl+C");
+
+    [Fact]
+    public void A_crontab_is_kept_listed_and_removed()
+    {
+        SimCommands shell = new(new SimMachine());
+
+        shell.Run("crontab -l").Error.Trim().Should().Be("no crontab for student");
+        shell.Run("echo '*/5 1-3 * jan mon true' | crontab -").Code.Should().Be(0);
+        shell.Run("crontab -l").Output.Should().Be("*/5 1-3 * jan mon true\n");
+        shell.Run("crontab -r").Code.Should().Be(0);
+        shell.Run("crontab -r").Code.Should().Be(1);
+        shell.Run("crontab -u root -l").Error.Should().Contain("must be privileged");
+    }
+
+    [Theory]
+    [InlineData("99 * * * * true", ":0: bad minute")]
+    [InlineData("* * * *", ":1: bad day-of-week")]
+    [InlineData("@sometimes true", ":0: bad time specifier")]
+    public void A_table_cron_would_refuse_is_refused(string table, string fault)
+    {
+        SimCommands.Result result = Run($"echo '{table}' | crontab -");
+
+        result.Code.Should().Be(1);
+        result.Error.Should().Contain(fault);
+    }
+
+    [Fact]
+    public void Traceroute_reaches_this_machine_and_shows_silence_beyond_it()
+    {
+        Run("traceroute 127.0.0.1").Output.Should().StartWith("traceroute to 127.0.0.1 (127.0.0.1), 30 hops max, 60 byte packets\n 1  localhost");
+        Run("traceroute -m 2 10.0.2.2").Output.Should().EndWith(" 1  * * *\n 2  * * *\n");
+        Run("traceroute nosuch.invalid").Code.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("vim notes")]
+    [InlineData("vi notes")]
+    public void Vim_says_it_is_not_simulated_and_opens_nothing(string line)
+    {
+        StringBuilder screen = new();
+        SimTerminal terminal = new(new SimMachine(), 120, 30, t => screen.Append(t), () => { });
+        screen.Clear();
+
+        terminal.Write(line + "\r");
+
+        screen.ToString().Should().Contain("is not simulated here").And.NotContain("\x1b[2J");
+    }
+
+    [Fact]
+    public void Crontab_e_saves_what_was_typed_in_the_editor()
+    {
+        SimMachine machine = new();
+        SimTerminal terminal = new(machine, 120, 30, _ => { }, () => { });
+
+        terminal.Write("crontab -e\r");
+        terminal.Write("@daily true\r");
+        terminal.Write("\x0f\r\x18");
+
+        machine.Files["/var/spool/cron/crontabs/student"].Content.Should().StartWith("@daily true\n");
+    }
 }

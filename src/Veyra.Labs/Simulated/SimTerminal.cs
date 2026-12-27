@@ -193,7 +193,12 @@ public sealed partial class SimTerminal : ITerminalSession
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var sudo = words.Length > 0 && words[0] == "sudo";
         var rest = words.Skip(sudo ? 1 : 0).ToArray();
-        if ((rest is ["nano" or "vim" or "vi", _] || (sudo && rest is ["visudo", "-f", _])) && rest[^1] is var file)
+        if (rest is ["crontab", "-e"])
+        {
+            EditCrontab(sudo ? "root" : SimMachine.Learner);
+            return;
+        }
+        if ((rest is ["nano", _] || (sudo && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
             var user = sudo ? "root" : SimMachine.Learner;
             var path = _commands.Full(file);
@@ -229,6 +234,15 @@ public sealed partial class SimTerminal : ITerminalSession
         else _observe(line, work);
     }
 
+    // "crontab -e": the table is edited like a file, and checked and kept when saved.
+    private void EditCrontab(string user)
+    {
+        var (content, _) = _commands.Read("/var/spool/cron/crontabs/" + user, "root");
+        _editor = new Editor(this, "/tmp/crontab", user, content ?? "# minute hour day month weekday command\n# The simulated server keeps this table but does not run its jobs.\n",
+            table => _commands.SaveCrontab(table, user));
+        _editor.Draw();
+    }
+
     /// <summary>A minimal full-screen editor: arrows move, ^O saves, ^X leaves.</summary>
     private sealed class Editor
     {
@@ -240,9 +254,12 @@ public sealed partial class SimTerminal : ITerminalSession
         private bool _dirty, _confirmExit;
         private string _status = "";
 
-        public Editor(SimTerminal terminal, string path, string user, string content)
+        // Where saving writes, when it is not simply the file.
+        private readonly Func<string, string?>? _save;
+
+        public Editor(SimTerminal terminal, string path, string user, string content, Func<string, string?>? save = null)
         {
-            (_terminal, _path, _user) = (terminal, path, user);
+            (_terminal, _path, _user, _save) = (terminal, path, user, save);
             _lines = content.TrimEnd('\n').Split('\n').Select(l => new StringBuilder(l)).ToList();
         }
 
@@ -303,7 +320,8 @@ public sealed partial class SimTerminal : ITerminalSession
         private bool Save()
         {
             string? error = null;
-            _terminal.Watch($"nano {_path}", () => error = _terminal._commands.Write(_path, string.Join('\n', _lines) + "\n", _user));
+            var text = string.Join('\n', _lines) + "\n";
+            _terminal.Watch($"nano {_path}", () => error = _save is null ? _terminal._commands.Write(_path, text, _user) : _save(text));
             _status = error is null ? $"[ Wrote {_lines.Count} lines ]" : $"[ Error writing {_path}: {error} ]";
             if (error is null) _dirty = false;
             _terminal._changed?.Invoke();

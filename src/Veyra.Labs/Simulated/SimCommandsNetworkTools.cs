@@ -11,7 +11,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimCommands
 {
     private static readonly string[] NetworkNames =
-        ["dig", "host", "hostnamectl", "ip", "nc", "netstat", "nslookup", "resolvectl", "ss", "ufw", "wget"];
+        ["dig", "host", "hostnamectl", "ip", "nc", "netstat", "nslookup", "resolvectl", "ss", "traceroute", "ufw", "wget"];
 
     private const string OwnAddress = "10.0.2.15";
     private const string Gateway = "10.0.2.2";
@@ -84,7 +84,10 @@ public sealed partial class SimCommands
         var kind = "address".StartsWith(what, StringComparison.Ordinal) ? "address"
             : "route".StartsWith(what, StringComparison.Ordinal) ? "route"
             : "link".StartsWith(what, StringComparison.Ordinal) ? "link" : null;
-        if (kind is null) return Fail($"Object \"{what}\" is unknown, try \"ip help\".");
+        if (kind is null)
+            return Fail(what.StartsWith("neigh", StringComparison.Ordinal) || what == "n"
+                ? "The simulated server does not have ip neigh."
+                : $"Object \"{what}\" is unknown, try \"ip help\".");
         rest.RemoveAt(0);
         if (rest.Count > 0 && rest[0] is "add" or "del" or "delete" or "set" or "change" or "replace" or "flush")
             return user != "root" ? Fail("RTNETLINK answers: Operation not permitted", 2)
@@ -529,15 +532,39 @@ public sealed partial class SimCommands
             : Fail("ERROR: The simulated server supports: ufw status. Its firewall is managed with nft.");
     }
 
-    private Result Ping(List<string> operands)
+    /// <summary>The way to a host. Only this machine answers here, so any other way shows as silent hops.</summary>
+    private Result Traceroute(List<string> args)
     {
-        var name = operands.LastOrDefault(o => !int.TryParse(o, out _));
+        var most = 30;
+        var numbers = false;
+        string? name = null;
+        for (var i = 0; i < args.Count; i++)
+            if (args[i] == "-n") numbers = true;
+            else if (args[i] == "-m" && i + 1 < args.Count && int.TryParse(args[i + 1], out var hops) && hops is > 0 and <= 255) { most = hops; i++; }
+            else if (args[i].StartsWith('-')) return Fail("The simulated server has traceroute with -n and -m only.", 2);
+            else name = args[i];
+        if (name is null) return Fail("Usage: traceroute [ -n ] [ -m max_ttl ] host", 2);
+        if (machine.Resolve(name) is not { } address)
+            return Fail($"{name}: Name or service not known\nCannot handle \"host\" cmdline arg `{name}' on position 1 (argc {args.IndexOf(name) + 1})", 2);
+        var text = new StringBuilder($"traceroute to {name} ({address}), {most} hops max, 60 byte packets\n");
+        if (address.StartsWith("127.", StringComparison.Ordinal) || address == OwnAddress)
+            text.Append($" 1  {(numbers ? address : $"{(address == OwnAddress ? "veyra-sim" : "localhost")} ({address})")}  0.031 ms  0.008 ms  0.007 ms\n");
+        else
+            for (var hop = 1; hop <= most; hop++) text.Append($"{hop,2}  * * *\n");
+        return new Result(text.ToString());
+    }
+
+    private Result Ping(List<string> args)
+    {
+        var name = args.LastOrDefault(o => !o.StartsWith('-') && !int.TryParse(o, out _));
         if (name is null) return Fail("usage: ping [-c N] HOST");
         var address = machine.Resolve(name);
         if (address is null) return Fail($"ping: {name}: Name or service not known", 2);
         var header = $"PING {name} ({address}) 56(84) bytes of data.\n";
         // As iputils prints it. A simulated ping cannot run until Ctrl+C, so without -c it sends four.
-        var count = Math.Clamp(operands.Select(o => int.TryParse(o, out var n) ? n : 0).FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
+        // "-c 3" and "-c3" alike.
+        var count = Math.Clamp(args.Select(o => int.TryParse(o.StartsWith("-c", StringComparison.Ordinal) ? o[2..] : o, out var n) ? n : 0)
+            .FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
         var from = name == address ? address : $"{name} ({address})";
         var answered = address.StartsWith("127.");
         var replies = string.Concat(Enumerable.Range(1, answered ? count : 0).Select(n => $"64 bytes from {from}: icmp_seq={n} ttl=64 time=0.0{30 + n * 7 % 13} ms\n"));
