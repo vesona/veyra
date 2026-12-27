@@ -13,7 +13,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
