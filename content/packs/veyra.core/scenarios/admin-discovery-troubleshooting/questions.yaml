@@ -18,10 +18,12 @@ spec:
       prompt: What was the first command line the account ran in the session?
       answer: { type: text, ref: firstCommand }
     - id: q-verdict
-      prompt: Does this activity need an incident response?
+      prompt: Should this be escalated, and what in the records decides it?
       answer:
         type: singleChoice
         ref: verdict
         options:
-          - { id: y, text: "Yes, it is hands-on-keyboard attacker activity" }
-          - { id: n, text: "No, it is routine administration from the administrator's own workstation" }
+          - { id: y, text: "Yes: the session that did it came from an address outside the company" }
+          - { id: r, text: "Yes: it was done with an administrator account, as an intruder would want" }
+          - { id: n, text: "No: the session that did it came from the administrator's own workstation" }
+          - { id: p, text: "No: what was run or added has an ordinary name, and nothing failed" }

@@ -11,7 +11,7 @@ spec:
     verdict:
       choice: b
       evidence: { expectation: e-lockout, select: first }
-      explanation: "One internal device ({{ bindings.phone.name }}) fails for one account at a steady pace; there is no spread across accounts and no later success."
+      explanation: "One internal device ({{ bindings.phone.name }}) fails for one account at a steady pace, with no spread across accounts and no later success. That suggests a saved old password. The records name the device, not why it fails, so check the phone."
     rootCause: { misconfiguration: identity.stale-mobile-credential }
     unlockedBy: { account: "binding:helpdesk" }
   timeline:

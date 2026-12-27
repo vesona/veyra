@@ -18,13 +18,15 @@ spec:
       prompt: Which internal address do the failing authentications come from?
       answer: { type: ipAddress, ref: deviceAddress }
     - id: q-verdict
-      prompt: Is this activity malicious?
+      prompt: Is this an attack, and what in the records decides it?
       answer:
         type: singleChoice
         ref: verdict
         options:
-          - { id: m, text: "Yes, it is a password attack" }
-          - { id: b, text: "No, it is a device with an outdated saved password" }
+          - { id: m, text: "Yes: an account locking again and again means someone is guessing it" }
+          - { id: o, text: "Yes: failures this early in the day are not a person at work" }
+          - { id: b, text: "No: one device inside the company tries one account at a steady pace" }
+          - { id: h, text: "No: the help desk unlocked the account each time" }
     - id: q-root-cause
       prompt: What configuration problem is behind the lockouts?
       answer: { type: misconfiguration, ref: rootCause, choicesFrom: catalog }

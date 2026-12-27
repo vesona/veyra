@@ -11,7 +11,7 @@ spec:
     verdict:
       choice: n
       evidence: { expectation: e-internal-logon, select: first }
-      explanation: "The session comes from {{ bindings.source.name }}, the administrator's own workstation, during business hours."
+      explanation: "The session came from {{ bindings.source.name }}, the administrator's own workstation, in working hours, and the commands only list things. That proves which computer was used, not who sat at it, so close it once the administrator confirms the work."
   timeline:
     include: [session, discovery]
     granularity: step
