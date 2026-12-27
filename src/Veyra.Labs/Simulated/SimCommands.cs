@@ -71,39 +71,39 @@ public sealed partial class SimCommands(SimMachine machine)
 
     private Result Interpret(string line, string user)
     {
-            if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
+        if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
-            if (Refused(line) is { } refused) return refused;
+        if (Refused(line) is { } refused) return refused;
 
-            var output = new StringBuilder();
-            var errors = new StringBuilder();
-            var code = 0;
-            var tokens = Tokenize(line);
-            if (SyntaxError(tokens) is { } bad)
+        var output = new StringBuilder();
+        var errors = new StringBuilder();
+        var code = 0;
+        var tokens = Tokenize(line);
+        if (SyntaxError(tokens) is { } bad)
+        {
+            _status = 2;
+            return Fail($"bash: {bad}", 2);
+        }
+        var start = 0;
+        var run = true;
+        for (var i = 0; i <= tokens.Count && !_exiting; i++)
+        {
+            if (i < tokens.Count && !IsListOperator(tokens[i])) continue;
+            if (run && i > start)
             {
-                _status = 2;
-                return Fail($"bash: {bad}", 2);
+                // "! command" turns its answer round.
+                var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
+                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user);
+                if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
+                output.Append(result.Output);
+                errors.Append(result.Error);
+                _status = code = result.Code;
             }
-            var start = 0;
-            var run = true;
-            for (var i = 0; i <= tokens.Count && !_exiting; i++)
-            {
-                if (i < tokens.Count && !IsListOperator(tokens[i])) continue;
-                if (run && i > start)
-                {
-                    // "! command" turns its answer round.
-                    var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
-                    var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user);
-                    if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
-                    output.Append(result.Output);
-                    errors.Append(result.Error);
-                    _status = code = result.Code;
-                }
-                // A skipped command leaves the status alone, so "a && b || c" reads left to right.
-                if (i < tokens.Count) run = tokens[i].Text switch { "&&" => code == 0, "||" => code != 0, _ => true };
-                start = i + 1;
-            }
-            return new Result(output.ToString(), code, errors.ToString());
+            // A skipped command leaves the status alone, so "a && b || c" reads left to right.
+            if (i < tokens.Count) run = tokens[i].Text switch { "&&" => code == 0, "||" => code != 0, _ => true };
+            start = i + 1;
+        }
+        return new Result(output.ToString(), code, errors.ToString());
     }
 
     private Result Pipeline(List<Token> tokens, string user)
@@ -269,9 +269,9 @@ public sealed partial class SimCommands(SimMachine machine)
         "timeout", "umask", "vi", "vim", "watch", "yes", "zip", "unzip",
     };
 
-    // ---- files -------------------------------------------------------------------------------
+    // ---- paths, reading and writing ----------------------------------------------------------
 
-    /// <summary>Names in indented lines that fit an 80-column terminal, so none is cut in two.</summary>
+    /// <summary>A typed path as an absolute one: ~ and names relative to the current folder are filled in.</summary>
     public string Full(string path)
     {
         if (path == "~" || path.StartsWith("~/")) path = $"/home/{SimMachine.Learner}" + path[1..];
@@ -315,6 +315,14 @@ public sealed partial class SimCommands(SimMachine machine)
     }
 
     private static string Parent(string path) => path.LastIndexOf('/') <= 0 ? "/" : path[..path.LastIndexOf('/')];
+
+    /// <summary>Where a path ends up once its symbolic links are followed. A link to nothing leads to a missing path.</summary>
+    public string Follow(string path)
+    {
+        for (var hops = 0; hops < 40 && machine.Files.TryGetValue(path, out var file) && file.Link is { } target; hops++)
+            path = Full(target.StartsWith('/') ? target : Parent(path).TrimEnd('/') + "/" + target);
+        return path;
+    }
 
     public (string? Content, string? Error) Read(string path, string user)
     {
@@ -391,500 +399,39 @@ public sealed partial class SimCommands(SimMachine machine)
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
         .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
 
-    private const int SetUserId = 0b100_000_000_000, Sticky = 0b001_000_000_000;
+    // ---- errors and lines --------------------------------------------------------------------
 
-    private static string Symbolic(SimFile file)
-    {
-        var text = new StringBuilder(file.Link is not null ? "l" : file.IsDirectory ? "d" : "-");
-        for (var bit = 8; bit >= 0; bit--) text.Append((file.Mode & (1 << bit)) != 0 ? "rwx"[(8 - bit) % 3] : '-');
-        // The three special bits take the place of an x: small when the x is there too, capital when it is not.
-        if ((file.Mode & SetUserId) != 0) text[3] = (file.Mode & 0b001_000_000) != 0 ? 's' : 'S';
-        if ((file.Mode & SimMachine.SetGroupId) != 0) text[6] = (file.Mode & 0b000_001_000) != 0 ? 's' : 'S';
-        if ((file.Mode & Sticky) != 0) text[9] = (file.Mode & 1) != 0 ? 't' : 'T';
-        return text.ToString();
-    }
+    private static Result Missing(string command, string what, int code = 1) => Fail($"{command}: {what}\nTry '{command} --help' for more information.", code);
 
-    /// <summary>The named files, and with -R everything inside the folders among them.</summary>
-    private IEnumerable<(string Name, SimFile? File)> Targets(IEnumerable<string> names, bool recursive)
+    /// <summary>The options GNU coreutils would refuse, for the commands that read their options loosely here.</summary>
+    private static Result? UnknownOptions(string command, List<string> flags)
     {
-        foreach (var name in names)
+        var known = command switch
         {
-            var path = Full(name);
-            var file = machine.Files.GetValueOrDefault(path);
-            yield return (name, file);
-            if (!recursive || file is not { IsDirectory: true }) continue;
-            var below = path.TrimEnd('/') + "/";
-            foreach (var key in machine.Files.Keys.Where(k => k.StartsWith(below, StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
-                yield return (key, machine.Files[key]);
+            "ls" => "1aAbBcCdDfFgGhHiIklLmnNopqQrRsStTuUvwxXZ",
+            "cat" => "AbeEnstTuv",
+            "rm" => "dfiIrRv",
+            "cp" => "abdfHilLnpPrRstTuvxZ",
+            "mv" => "bfinStTuvZ",
+            "ln" => "bdfFinLPrsStTv",
+            "mkdir" => "mpvZ",
+            "touch" => "acdfhmrt",
+            "rmdir" => "pv",
+            _ => null,
+        };
+        if (known is null) return null;
+        foreach (var flag in flags)
+        {
+            if (flag.StartsWith("--", StringComparison.Ordinal)) continue;
+            // mkdir -m takes a value, which may be written against it.
+            foreach (var letter in command == "mkdir" && flag.StartsWith("-m", StringComparison.Ordinal) ? "m" : flag[1..])
+                if (!known.Contains(letter)) return Missing(command, $"invalid option -- '{letter}'", command == "ls" ? 2 : 1);
         }
-    }
-
-    private Result Chmod(List<string> args, string user)
-    {
-        // A mode such as -x starts with a dash too, so only the real options are taken out.
-        var recursive = args.Exists(a => a is "-R" or "--recursive" or "-Rv" or "-vR");
-        args.RemoveAll(a => a is "-R" or "--recursive");
-        var verbose = args.RemoveAll(a => a is "-v" or "--verbose" or "-Rv" or "-vR") > 0;
-        args.RemoveAll(a => a is "-f");
-        if (args.Count < 2) return Missing("chmod", args.Count == 0 ? "missing operand" : $"missing operand after ‘{args[0]}’");
-        var spec = args[0];
-        var said = new StringBuilder();
-        void Change(string name, SimFile file, int mode)
-        {
-            var before = Described(file);
-            file.Mode = mode;
-            var after = Described(file);
-            if (verbose) said.Append(before == after ? $"mode of '{name}' retained as {after}\n" : $"mode of '{name}' changed from {before} to {after}\n");
-        }
-        static string Described(SimFile file) => $"{Convert.ToString(file.Mode, 8).PadLeft(4, '0')} ({Symbolic(file)[1..]})";
-        foreach (var (name, file) in Targets(args.Skip(1), recursive))
-        {
-            if (file is null) return Fail($"chmod: cannot access '{name}': No such file or directory");
-            if (user != "root" && file.Owner != user) return Fail($"chmod: changing permissions of '{name}': Operation not permitted");
-            if (OctalMode().IsMatch(spec))
-            {
-                // As GNU chmod does, a directory keeps its set-user-ID and set-group-ID bits unless a fifth digit clears them.
-                var kept = file.IsDirectory && spec.Length < 5 ? file.Mode & 0b110_000_000_000 : 0;
-                Change(name, file, (SimMachine.Octal(spec) & 0xFFF) | kept);
-                continue;
-            }
-            var mode = file.Mode;
-            foreach (var clause in spec.Split(','))
-            {
-                var match = SymbolicMode().Match(clause);
-                if (!match.Success) return Fail($"chmod: invalid mode: ‘{spec}’\nTry 'chmod --help' for more information.");
-                var who = match.Groups[1].Value is "" or "a" ? "ugo" : match.Groups[1].Value;
-                // X is execute for folders, and for files that someone may already run.
-                var runs = file.IsDirectory || (mode & 0b001_001_001) != 0;
-                var bits = match.Groups[3].Value.Sum(c => c == 'r' ? 4 : c == 'w' ? 2 : c == 'x' || (c == 'X' && runs) ? 1 : 0);
-                var change = match.Groups[2].Value;
-                // "s" is set-user-ID for u and set-group-ID for g; "t" is the sticky bit, which goes with others.
-                foreach (var (to, letter, bit) in new[] { ('u', 's', SetUserId), ('g', 's', SimMachine.SetGroupId), ('o', 't', Sticky) })
-                {
-                    if (!who.Contains(to)) continue;
-                    var named = match.Groups[3].Value.Contains(letter);
-                    if (named && change != "-") mode |= bit;
-                    else if ((named && change == "-") || change == "=") mode &= ~bit;
-                }
-                foreach (var w in who)
-                {
-                    var shift = w == 'u' ? 6 : w == 'g' ? 3 : 0;
-                    mode = match.Groups[2].Value switch
-                    {
-                        "+" => mode | (bits << shift),
-                        "-" => mode & ~(bits << shift),
-                        _ => (mode & ~(7 << shift)) | (bits << shift),
-                    };
-                }
-            }
-            Change(name, file, mode);
-        }
-        return new Result(said.ToString());
-    }
-
-    private Result Chown(string command, List<string> operands, string user, bool recursive)
-    {
-        if (operands.Count < 2) return Missing(command, operands.Count == 0 ? "missing operand" : $"missing operand after '{operands[0]}'");
-        var spec = operands[0].Split(':', 2);
-        var owner = command == "chown" ? spec[0] : "";
-        var group = command == "chgrp" ? operands[0] : spec.Length > 1 ? spec[1] : "";
-        // "chown name:" gives the file that account's own group too.
-        if (command == "chown" && spec.Length > 1 && group == "") group = owner;
-        if (owner != "" && !machine.UserExists(owner)) return Fail($"{command}: invalid user: ‘{operands[0]}’");
-        if (group != "" && !machine.GroupExists(group)) return Fail($"{command}: invalid group: ‘{operands[0]}’");
-        foreach (var (name, file) in Targets(operands.Skip(1), recursive))
-        {
-            if (file is null) return Fail($"{command}: cannot access '{name}': No such file or directory");
-            // Only root gives a file away. Its owner may hand it to another of their own groups.
-            var allowed = user == "root" || (file.Owner == user && (owner == "" || owner == user)
-                && (group == "" || group == file.Group || machine.GroupsOf(user).Contains(group)));
-            if (!allowed) return Fail($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted");
-            if (owner != "") file.Owner = owner;
-            if (group != "") file.Group = group;
-        }
-        return new Result("");
-    }
-
-    /// <summary>
-    /// A sed replacement as a .NET one: &amp; is the match, \1 to \9 are groups, and \n, \t, \&amp; and \\ are a new line, a tab,
-    /// an ampersand and a backslash, as GNU sed reads them.
-    /// </summary>
-    private static string SedReplacement(string text)
-    {
-        var result = new StringBuilder();
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (c == '\\' && i + 1 < text.Length)
-            {
-                var next = text[++i];
-                result.Append(next switch
-                {
-                    'n' => "\n",
-                    't' => "\t",
-                    >= '1' and <= '9' => "$" + next,
-                    '$' => "$$",
-                    _ => next.ToString(),
-                });
-            }
-            else result.Append(c switch { '&' => "$0", '$' => "$$", _ => c.ToString() });
-        }
-        return result.ToString();
-    }
-
-    private Result Stat(List<string> args, string user)
-    {
-        string? format = null;
-        var c = args.IndexOf("-c");
-        if (c >= 0 && c + 1 < args.Count) { format = args[c + 1]; args.RemoveRange(c, 2); }
-        if (args.Count == 0) return Fail("usage: stat [-c FORMAT] FILE");
-        var path = Full(args[0]);
-        if (!machine.Files.TryGetValue(path, out var file) || !Reachable(path, user))
-            return Fail($"stat: cannot statx '{args[0]}': {(file is null ? "No such file or directory" : "Permission denied")}");
-        var octal = Convert.ToString(file.Mode, 8);
-        if (format is null)
-        {
-            var size = SizeOf(file);
-            return new Result($"  File: {args[0]}\n  Size: {size,-10}\tBlocks: {(size + 4095) / 4096 * 8,-10} IO Block: 4096   {KindOf(file)}\n"
-                + $"Access: ({octal.PadLeft(4, '0')}/{Symbolic(file)})  Uid: ({Id(file.Owner),5}/{file.Owner,8})   Gid: ({Id(file.Group),5}/{file.Group,8})\n"
-                + $"Modify: {file.Modified.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fffffff}00 +0000\n");
-        }
-        // One pass, so that a "%s" inside a file's name stays as it is.
-        return new Result(StatField().Replace(format, m => m.Value[1] switch
-        {
-            'a' => octal,
-            'A' => Symbolic(file),
-            'U' => file.Owner,
-            'G' => file.Group,
-            'u' => Id(file.Owner).ToString(CultureInfo.InvariantCulture),
-            'g' => Id(file.Group).ToString(CultureInfo.InvariantCulture),
-            'n' => args[0],
-            's' => SizeOf(file).ToString(CultureInfo.InvariantCulture),
-            'F' => KindOf(file),
-            'h' => LinksTo(file).ToString(CultureInfo.InvariantCulture),
-            'y' => file.Modified.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffffff'00' +0000", CultureInfo.InvariantCulture),
-            _ => m.Value,
-        }) + "\n");
-    }
-
-    [GeneratedRegex("%[aAUGugnsFhy]")] private static partial Regex StatField();
-
-    private static int SizeOf(SimFile file) => file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content);
-
-    private static string KindOf(SimFile file) => file.Link is not null ? "symbolic link" : file.IsDirectory ? "directory"
-        : file.Content.Length == 0 ? "regular empty file" : "regular file";
-
-    // A hard link is the same file under a second name; a folder is linked by itself, its parent and each folder in it.
-    private int LinksTo(SimFile file)
-    {
-        if (!file.IsDirectory) return machine.Files.Values.Count(f => ReferenceEquals(f, file));
-        var folder = machine.Files.First(f => ReferenceEquals(f.Value, file)).Key;
-        return 2 + Children(folder).Count(c => machine.Files[c].IsDirectory);
-    }
-
-    private Result Sha(List<string> operands, string user)
-    {
-        var output = new StringBuilder();
-        foreach (var name in operands)
-        {
-            var (content, error) = Read(Full(name), user);
-            if (error is not null) return Fail($"sha256sum: {name}: {error}");
-            output.Append($"{SimMachine.Sha256(content!)}  {name}\n");
-        }
-        return new Result(output.ToString());
-    }
-
-    // ---- network and services ----------------------------------------------------------------
-
-    /// <summary>getent group, passwd and hosts: the named entries, or all of them when none is named.</summary>
-    private Result Getent(List<string> operands)
-    {
-        if (operands is [var other, ..] && other is not ("group" or "passwd" or "hosts" or "services" or "shadow" or "gshadow" or "ahosts" or "ahostsv4"
-            or "ahostsv6" or "aliases" or "ethers" or "initgroups" or "netgroup" or "networks" or "protocols" or "rpc"))
-            return Fail($"Unknown database: {other}\nTry `getent --help' or `getent --usage' for more information.");
-        if (operands is ["ahostsv4", var host])
-            return machine.Resolve(host, ipv4Only: true) is { } v4
-                ? new Result($"{v4,-15} STREAM {host}\n{v4,-15} DGRAM  \n{v4,-15} RAW    \n") : new Result("", 2);
-        if (operands is not [var database, .. var keys] || database is not ("group" or "passwd" or "hosts"))
-            return Fail("usage: getent group [NAME...], getent passwd [USER...], or getent hosts [NAME...]");
-        if (database == "hosts" && keys.Count == 0)
-            return new Result(Join((machine.Files.GetValueOrDefault("/etc/hosts")?.Content ?? "").Split('\n')
-                .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-                .Where(w => w.Length > 1).Select(w => $"{w[0],-15} {string.Join(' ', w.Skip(1))}")));
-
-        // Every account and group the machine knows, in the order of their numbers.
-        var known = new[] { "root", SimMachine.Learner, LabService.User, BackupJob.User, database == "group" ? "nogroup" : "nobody" }
-            .Concat(machine.Groups.Keys);
-        if (database == "group") known = known.Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups);
-        if (keys.Count == 0)
-            keys = [.. known.Where(n => database == "group" ? machine.GroupExists(n) : machine.UserExists(n)).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
-
-        var lines = new List<string>();
-        var missing = false;
-        foreach (var key in keys)
-        {
-            if (database == "hosts")
-            {
-                if (machine.Resolve(key) is { } address) lines.Add($"{address,-15} {key}");
-                else missing = true;
-            }
-            else if (database == "group" ? !machine.GroupExists(key) : !machine.UserExists(key)) missing = true;
-            else if (database == "group")
-                lines.Add(GroupLine(key));
-            else lines.Add(PasswdLine(key));
-        }
-        // getent answers 2 when a key was not found.
-        return new Result(Join(lines), missing ? 2 : 0);
-    }
-
-    private Result Ping(List<string> operands)
-    {
-        var name = operands.LastOrDefault(o => !int.TryParse(o, out _));
-        if (name is null) return Fail("usage: ping [-c N] HOST");
-        var address = machine.Resolve(name);
-        if (address is null) return Fail($"ping: {name}: Name or service not known", 2);
-        var header = $"PING {name} ({address}) 56(84) bytes of data.\n";
-        // As iputils prints it. A simulated ping cannot run until Ctrl+C, so without -c it sends four.
-        var count = Math.Clamp(operands.Select(o => int.TryParse(o, out var n) ? n : 0).FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
-        var from = name == address ? address : $"{name} ({address})";
-        var answered = address.StartsWith("127.");
-        var replies = string.Concat(Enumerable.Range(1, answered ? count : 0).Select(n => $"64 bytes from {from}: icmp_seq={n} ttl=64 time=0.0{30 + n * 7 % 13} ms\n"));
-        var summary = $"\n--- {name} ping statistics ---\n{count} packets transmitted, {(answered ? count : 0)} received, {(answered ? 0 : 100)}% packet loss, time {(count - 1) * 1024}ms\n"
-            + (answered ? "rtt min/avg/max/mdev = 0.030/0.036/0.042/0.004 ms\n" : "");
-        return new Result(header + replies + summary, answered ? 0 : 1);
-    }
-
-    private Result Curl(List<string> args)
-    {
-        var url = args.FirstOrDefault(a => a.StartsWith("http://") || a.StartsWith("localhost") || a.StartsWith("127."));
-        if (url is null) return Fail("curl: try 'curl http://127.0.0.1:PORT/health'", 2);
-        if (!Uri.TryCreate(url.Contains("://") ? url : "http://" + url, UriKind.Absolute, out var uri)) return Fail("curl: (3) URL rejected", 3);
-        // A dropped packet gets no answer at all, which is not the same as being refused.
-        if (Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port))
-        {
-            var at = args.IndexOf("-w");
-            var written = at >= 0 && at + 1 < args.Count ? args[at + 1].Replace("%{http_code}", "000").Replace("\\n", "\n") : "";
-            return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
-        }
-        var (status, body) = machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
-        var format = args.IndexOf("-w");
-        var discard = args.IndexOf("-o") >= 0;
-        var head = args.Any(a => a is "-I" or "-i" or "--head" or "--include");
-        var output = "";
-        if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
-        if (status != 0 && !discard && !args.Any(a => a is "-I" or "--head")) output += body;
-        if (format >= 0 && format + 1 < args.Count) output += args[format + 1].Replace("%{http_code}", status.ToString("000")).Replace("\\n", "\n");
-        return status != 0
-            ? new Result(output)
-            : new Result(output, 7, Quiet(args) ? "" : $"curl: (7) Failed to connect to {uri.Host} port {uri.Port}: Connection refused\n");
-    }
-
-    /// <summary>-s keeps curl's errors to itself, unless -S asks for them back.</summary>
-    private static bool Quiet(List<string> args) =>
-        args.Any(a => a == "--silent" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('s'))
-        && !args.Any(a => a == "--show-error" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('S'));
-
-    /// <summary>systemctl for the lab service, and daemon-reload.</summary>
-    private Result LabUnit(List<string> operands, List<string> flags, List<string> args, string user)
-    {
-        var verb = operands[0];
-        if (verb == "daemon-reload") return user == "root" ? new Result("") : Fail("Reload daemon failed: Interactive authentication required.");
-        var property = args.IndexOf("-p");
-        var names = operands.Skip(1).Where(o => property < 0 || o != args[property + 1]).ToList();
-        if (names.Count == 0) return Fail("Too few arguments.");
-        var name = names[0].EndsWith(".service") ? names[0][..^8] : names[0];
-        if (name != LabService.Unit || !machine.Files.ContainsKey(LabService.UnitPath))
-            return verb switch
-            {
-                "is-active" => new Result("inactive\n", 4),
-                "is-enabled" => new Result("not-found\n", 4),
-                "cat" => Fail($"No files found for {WithSuffix(name)}."),
-                _ => Fail($"Unit {WithSuffix(name)} could not be found.", 4),
-            };
-
-        if (verb is "start" or "stop" or "restart" or "enable" or "disable" && user != "root")
-            return Fail($"Failed to {verb} {name}.service: Interactive authentication required.");
-        switch (verb)
-        {
-            case "start":
-                if (machine.Active) return new Result("");
-                machine.Start();
-                return machine.StartError is { } refused ? Fail(refused, 5) : new Result("");
-            case "restart":
-                machine.Start();
-                return machine.StartError is { } error ? Fail(error.Replace("to start", "to restart"), 5) : new Result("");
-            case "stop": machine.Stop(); return new Result("");
-            case "enable" or "disable":
-                machine.Enabled = verb == "enable";
-                var message = machine.Enabled
-                    ? $"Created symlink /etc/systemd/system/multi-user.target.wants/{name}.service → {LabService.UnitPath}.\n"
-                    : $"Removed \"/etc/systemd/system/multi-user.target.wants/{name}.service\".\n";
-                if (flags.Contains("--now")) { if (machine.Enabled) machine.Start(); else machine.Stop(); }
-                return new Result(message);
-            case "is-active":
-                var state = machine.Active ? "active" : machine.Failed ? "failed" : "inactive";
-                return new Result(state + "\n", machine.Active ? 0 : 3);
-            case "is-enabled": return new Result(machine.Enabled ? "enabled\n" : "disabled\n", machine.Enabled ? 0 : 1);
-            case "cat": return new Result($"# {LabService.UnitPath}\n{machine.Files[LabService.UnitPath].Content}"
-                + string.Concat(machine.DropIns().Select(p => $"\n# {p}\n{machine.Files[p].Content}")));
-            case "show" when property >= 0:
-                var unitUser = machine.ServiceSettings().GetValueOrDefault("User", "");
-                return new Result(args.Contains("--value") ? unitUser + "\n" : $"User={unitUser}\n");
-            case "status":
-                var text = new StringBuilder();
-                text.Append($"{(machine.Active ? "●" : machine.Failed ? "×" : "○")} {name}.service - Veyra inventory API\n");
-                text.Append($"     Loaded: loaded ({LabService.UnitPath}; {(machine.Enabled ? "enabled" : "disabled")}; preset: enabled)\n");
-                foreach (var dropIn in machine.DropIns()) text.Append($"    Drop-In: {dropIn}\n");
-                text.Append($"     Active: {(machine.Active ? "active (running)" : machine.Failed ? $"failed (Result: {machine.FailureResult()})" : "inactive (dead)")}\n");
-                text.Append(MainProcess(name + ".service"));
-                text.Append('\n').Append(Join(UnitLines(name).TakeLast(6)));
-                return new Result(text.ToString(), machine.Active ? 0 : 3);
-            default: return Fail($"Unknown command verb {verb}.");
-        }
-    }
-
-    // ---- parsing -----------------------------------------------------------------------------
-
-    private readonly record struct Token(string Text, bool Operator, bool Quoted = false);
-
-    // Marks the tokenizer leaves where the shell fills something in when the command runs; quoting is what stops a
-    // mark being left. A variable is VarMark (SplitVarMark when unquoted, so its value splits into words), its name, VarEnd.
-    private const char VarMark = '\u0001', VarEnd = '\u0002', HomeMark = '\u0003', StarMark = '\u0004', AnyMark = '\u0005', SetMark = '\u0006', SplitVarMark = '\u0013';
-    // Unquoted braces and commas, for {a,b} and {1..3}.
-    private const char OpenBrace = '\u0014', CloseBrace = '\u0015', CommaMark = '\u0016';
-
-    private static List<Token> Tokenize(string line)
-    {
-        var tokens = new List<Token>();
-        var word = new StringBuilder();
-        var started = false;
-        var quoted = false;
-        void Flush()
-        {
-            if (started)
-                foreach (var each in Braces(word.ToString())) tokens.Add(new Token(each, false, quoted));
-            word.Clear();
-            started = quoted = false;
-        }
-        void Operator(string text) => tokens.Add(new Token(text, true));
-        bool Next(int i, char c) => i + 1 < line.Length && line[i + 1] == c;
-        for (var i = 0; i < line.Length; i++)
-        {
-            var c = line[i];
-            if (c == '\'')
-            {
-                var end = line.IndexOf(c, i + 1);
-                if (end < 0) end = line.Length;
-                word.Append(line, i + 1, end - i - 1);
-                started = quoted = true;
-                i = end;
-            }
-            else if (c == '"')
-            {
-                for (i++; i < line.Length && line[i] != '"'; i++)
-                {
-                    if (line[i] == '\\' && i + 1 < line.Length && line[i + 1] is '"' or '\\' or '$' or '`') word.Append(line[++i]);
-                    else if (line[i] is '$' or '`' && Substitution(line, ref i, quoted: true) is { } command) word.Append(command);
-                    else if (line[i] == '$' && Variable(line, ref i) is { } inside) word.Append(inside);
-                    else word.Append(line[i]);
-                }
-                started = quoted = true;
-            }
-            else if (c == '\\' && i + 1 < line.Length) { word.Append(line[++i]); started = quoted = true; }
-            else if (char.IsWhiteSpace(c)) Flush();
-            else if (c == ';')
-            {
-                Flush();
-                if (Next(i, ';')) { Operator(";;"); i++; }
-                else Operator(";");
-            }
-            else if (c == '|')
-            {
-                Flush();
-                if (Next(i, '|')) { Operator("||"); i++; }
-                else Operator("|");
-            }
-            else if (c == '&' && Next(i, '&')) { Flush(); Operator("&&"); i++; }
-            else if (c == '&' && Next(i, '>'))
-            {
-                Flush();
-                i++;
-                var twice = Next(i, '>');
-                Operator(twice ? "&>>" : "&>");
-                if (twice) i++;
-            }
-            else if (c == '>')
-            {
-                // A bare 1 or 2 written against the arrow names the stream, and is not an argument.
-                var stream = "";
-                if (started && !quoted && word.ToString() is "1" or "2") { stream = word.ToString(); word.Clear(); started = false; }
-                Flush();
-                if (stream == "1") stream = "";
-                if (Next(i, '&') && i + 2 < line.Length && line[i + 2] is '1' or '2')
-                {
-                    Operator(stream + ">&" + line[i + 2]);
-                    i += 2;
-                    continue;
-                }
-                var twice = Next(i, '>');
-                Operator(stream + (twice ? ">>" : ">"));
-                if (twice) i++;
-            }
-            else if (c == '<')
-            {
-                Flush();
-                if (Next(i, '<') && i + 2 < line.Length && line[i + 2] == '<') { Operator("<<<"); i += 2; }
-                else Operator("<");
-            }
-            // A "&" standing alone starts a background job. One inside a word, as in a web address, stays as typed.
-            else if (c == '&' && !started && (i + 1 >= line.Length || char.IsWhiteSpace(line[i + 1]))) Operator("&");
-            else if (c == '#' && !started) break;
-            else
-            {
-                if (c is '$' or '`' && Substitution(line, ref i, quoted: false) is { } command) word.Append(command);
-                else if (c == '$' && Variable(line, ref i) is { } mark) word.Append(SplitVarMark).Append(mark, 1, mark.Length - 1);
-                else if (c == '{') word.Append(OpenBrace);
-                else if (c == '}') word.Append(CloseBrace);
-                else if (c == ',') word.Append(CommaMark);
-                else if (c == '*') word.Append(StarMark);
-                else if (c == '?') word.Append(AnyMark);
-                else if (c == '[') word.Append(SetMark);
-                // ~ alone or at the start of a path is the home folder; anywhere else it is a plain letter.
-                else if (c == '~' && !started && (i + 1 >= line.Length || line[i + 1] is '/' or ' ' or '\t' or ';' or '|' or '&' or '>' or '<')) word.Append(HomeMark);
-                else word.Append(c);
-                started = true;
-            }
-        }
-        Flush();
-        return tokens;
-    }
-
-    /// <summary>
-    /// Reads $NAME, ${NAME} or $? at line[i], leaving i on its last character. Anything else after a $, such as
-    /// $( ), stays as typed.
-    /// </summary>
-    private static string? Variable(string line, ref int i)
-    {
-        var rest = line.AsSpan(i + 1);
-        if (rest.Length > 0 && rest[0] is '?' or '$' or '0' or '#')
-        {
-            i++;
-            return $"{VarMark}{rest[0]}{VarEnd}";
-        }
-        var braced = rest.StartsWith("{");
-        if (braced) rest = rest[1..];
-        var length = 0;
-        while (length < rest.Length && (char.IsAsciiLetterOrDigit(rest[length]) || rest[length] == '_') && !(length == 0 && char.IsAsciiDigit(rest[0]))) length++;
-        if (length == 0 || (braced && (length >= rest.Length || rest[length] != '}'))) return null;
-        var name = rest[..length].ToString();
-        i += length + (braced ? 2 : 0);
-        return $"{VarMark}{name}{VarEnd}";
+        return null;
     }
 
     private static List<string> Lines(string text) => text.Length == 0 ? [] : (text.EndsWith('\n') ? text[..^1] : text).Split('\n').ToList();
     private static string Join(IEnumerable<string> lines) => string.Concat(lines.Select(l => l + "\n"));
 
     [GeneratedRegex(@"\A\d+(\.\d+)?[smhd]?\z")] private static partial Regex SleepTime();
-    [GeneratedRegex(@"\A[0-7]{3,5}\z")] private static partial Regex OctalMode();
-    [GeneratedRegex(@"\A([ugo]*|a)([+\-=])([rwxXst]*)\z")] private static partial Regex SymbolicMode();
 }

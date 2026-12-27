@@ -315,4 +315,63 @@ public sealed partial class SimCommands
         var failed = units.Count(u => u.Active == "failed");
         return new Result($"● {machine.Name}\n    State: {(failed == 0 ? "running" : "degraded")}\n    Units: {units.Count} loaded\n     Jobs: 0 queued\n   Failed: {failed} units\n");
     }
+
+    /// <summary>systemctl for the lab service, and daemon-reload.</summary>
+    private Result LabUnit(List<string> operands, List<string> flags, List<string> args, string user)
+    {
+        var verb = operands[0];
+        if (verb == "daemon-reload") return user == "root" ? new Result("") : Fail("Reload daemon failed: Interactive authentication required.");
+        var property = args.IndexOf("-p");
+        var names = operands.Skip(1).Where(o => property < 0 || o != args[property + 1]).ToList();
+        if (names.Count == 0) return Fail("Too few arguments.");
+        var name = names[0].EndsWith(".service") ? names[0][..^8] : names[0];
+        if (name != LabService.Unit || !machine.Files.ContainsKey(LabService.UnitPath))
+            return verb switch
+            {
+                "is-active" => new Result("inactive\n", 4),
+                "is-enabled" => new Result("not-found\n", 4),
+                "cat" => Fail($"No files found for {WithSuffix(name)}."),
+                _ => Fail($"Unit {WithSuffix(name)} could not be found.", 4),
+            };
+
+        if (verb is "start" or "stop" or "restart" or "enable" or "disable" && user != "root")
+            return Fail($"Failed to {verb} {name}.service: Interactive authentication required.");
+        switch (verb)
+        {
+            case "start":
+                if (machine.Active) return new Result("");
+                machine.Start();
+                return machine.StartError is { } refused ? Fail(refused, 5) : new Result("");
+            case "restart":
+                machine.Start();
+                return machine.StartError is { } error ? Fail(error.Replace("to start", "to restart"), 5) : new Result("");
+            case "stop": machine.Stop(); return new Result("");
+            case "enable" or "disable":
+                machine.Enabled = verb == "enable";
+                var message = machine.Enabled
+                    ? $"Created symlink /etc/systemd/system/multi-user.target.wants/{name}.service → {LabService.UnitPath}.\n"
+                    : $"Removed \"/etc/systemd/system/multi-user.target.wants/{name}.service\".\n";
+                if (flags.Contains("--now")) { if (machine.Enabled) machine.Start(); else machine.Stop(); }
+                return new Result(message);
+            case "is-active":
+                var state = machine.Active ? "active" : machine.Failed ? "failed" : "inactive";
+                return new Result(state + "\n", machine.Active ? 0 : 3);
+            case "is-enabled": return new Result(machine.Enabled ? "enabled\n" : "disabled\n", machine.Enabled ? 0 : 1);
+            case "cat": return new Result($"# {LabService.UnitPath}\n{machine.Files[LabService.UnitPath].Content}"
+                + string.Concat(machine.DropIns().Select(p => $"\n# {p}\n{machine.Files[p].Content}")));
+            case "show" when property >= 0:
+                var unitUser = machine.ServiceSettings().GetValueOrDefault("User", "");
+                return new Result(args.Contains("--value") ? unitUser + "\n" : $"User={unitUser}\n");
+            case "status":
+                var text = new StringBuilder();
+                text.Append($"{(machine.Active ? "●" : machine.Failed ? "×" : "○")} {name}.service - Veyra inventory API\n");
+                text.Append($"     Loaded: loaded ({LabService.UnitPath}; {(machine.Enabled ? "enabled" : "disabled")}; preset: enabled)\n");
+                foreach (var dropIn in machine.DropIns()) text.Append($"    Drop-In: {dropIn}\n");
+                text.Append($"     Active: {(machine.Active ? "active (running)" : machine.Failed ? $"failed (Result: {machine.FailureResult()})" : "inactive (dead)")}\n");
+                text.Append(MainProcess(name + ".service"));
+                text.Append('\n').Append(Join(UnitLines(name).TakeLast(6)));
+                return new Result(text.ToString(), machine.Active ? 0 : 3);
+            default: return Fail($"Unknown command verb {verb}.");
+        }
+    }
 }

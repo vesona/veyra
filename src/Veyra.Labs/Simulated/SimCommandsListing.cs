@@ -1,0 +1,144 @@
+using System.Globalization;
+using System.Text;
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>ls, and how names, sizes and times are laid out.</summary>
+public sealed partial class SimCommands
+{
+    /// <summary>A file's length. The leftover dump filled what was left of its 2 MiB disk, though the simulator holds only a few letters of it.</summary>
+    private long Bytes(SimFile file) =>
+        file.Link is { } link ? Encoding.UTF8.GetByteCount(link) : file.IsDirectory ? 4096
+        : machine.Files.TryGetValue(BackupJob.Leftover, out var dump) && ReferenceEquals(dump, file) ? 2 * 1024 * 1024 - 4096
+        : Encoding.UTF8.GetByteCount(file.Content);
+
+    private static string Human(long bytes) =>
+        bytes < 1024 ? bytes.ToString(CultureInfo.InvariantCulture)
+        : bytes < 10 * 1024 ? (Math.Ceiling(bytes / 102.4) / 10).ToString("0.0", CultureInfo.InvariantCulture) + "K"
+        : bytes < 1024 * 1024 ? Math.Ceiling(bytes / 1024.0).ToString(CultureInfo.InvariantCulture) + "K"
+        : (Math.Ceiling(bytes / 104857.6) / 10).ToString("0.0", CultureInfo.InvariantCulture) + "M";
+
+    /// <summary>A time as ls -l shows it: the hour within the last half year, the year otherwise.</summary>
+    private string Stamp(DateTime at) => at > machine.Now.AddDays(-182) && at <= machine.Now.AddMinutes(1)
+        ? at.ToString("MMM", CultureInfo.InvariantCulture) + $" {at.Day,2} " + at.ToString("HH:mm", CultureInfo.InvariantCulture)
+        : at.ToString("MMM", CultureInfo.InvariantCulture) + $" {at.Day,2}  " + at.ToString("yyyy", CultureInfo.InvariantCulture);
+
+    /// <summary>Names in columns, filled downwards, as ls lays them out for a terminal of the given width.</summary>
+    private static string Columns(List<string> names, int width)
+    {
+        for (var columns = names.Count; columns > 1; columns--)
+        {
+            var rows = (names.Count + columns - 1) / columns;
+            if ((names.Count + rows - 1) / rows != columns) continue;
+            var widths = Enumerable.Range(0, columns).Select(c => names.Skip(c * rows).Take(rows).Max(n => n.Length) + 2).ToList();
+            if (widths.Sum() - 2 > width) continue;
+            var text = new StringBuilder();
+            for (var r = 0; r < rows; r++)
+            {
+                var line = new StringBuilder();
+                for (var c = 0; c < columns && c * rows + r < names.Count; c++)
+                {
+                    var name = names[c * rows + r];
+                    line.Append(c + 1 < columns && (c + 1) * rows + r < names.Count ? name.PadRight(widths[c]) : name);
+                }
+                text.Append(line).Append('\n');
+            }
+            return text.ToString();
+        }
+        return Join(names);
+    }
+
+    private int LinkCount(string path, SimFile file) => file.IsDirectory
+        ? 2 + Children(path).Count(c => machine.Files[c] is { IsDirectory: true, Link: null })
+        : machine.Files.Values.Count(f => ReferenceEquals(f, file));
+
+    /// <summary>ls of any number of names: the files first, then each folder under its own heading, as GNU ls does.</summary>
+    private Result ListAll(List<string> operands, List<string> flags, string user)
+    {
+        bool Has(char c) => flags.Any(f => !f.StartsWith("--", StringComparison.Ordinal) && f.Contains(c))
+            || (c == 'a' && flags.Contains("--all")) || (c == 'A' && flags.Contains("--almost-all"))
+            || (c == 'd' && flags.Contains("--directory")) || (c == 'h' && flags.Contains("--human-readable"));
+        var self = Has('d');
+        var recurse = Has('R') || flags.Contains("--recursive");
+        var names = operands.Count == 0 ? ["."] : operands;
+        var errors = new StringBuilder();
+        var code = 0;
+        var files = new List<(string Name, string Path)>();
+        var folders = new List<(string Name, string Path)>();
+        foreach (var name in names)
+        {
+            var path = Full(name);
+            if (name.Length == 0 || !machine.Files.ContainsKey(path) || !Reachable(path, user))
+            {
+                errors.Append($"ls: cannot access '{name}': {(name.Length > 0 && machine.Files.ContainsKey(path) ? "Permission denied" : "No such file or directory")}\n");
+                code = 2;
+                continue;
+            }
+            // A link to a folder is listed as the folder, unless -l asks about the link itself.
+            var followed = Follow(path);
+            if (!self && machine.Files.TryGetValue(followed, out var real) && real.IsDirectory && (machine.Files[path].Link is null || !Has('l')))
+                folders.Add((name, followed));
+            else files.Add((name, path));
+        }
+        var text = new StringBuilder();
+        if (files.Count > 0) text.Append(Describe(Ordered(files, Has), Has, total: false));
+        var waiting = new Stack<(string Name, string Path)>(Ordered(folders, Has).AsEnumerable().Reverse());
+        while (waiting.TryPop(out var folder))
+        {
+            var (name, path) = folder;
+            if (!machine.Allows(machine.Files[path], user, 4))
+            {
+                errors.Append($"ls: cannot open directory '{name}': Permission denied\n");
+                code = 2;
+                continue;
+            }
+            if (text.Length > 0) text.Append('\n');
+            if (names.Count > 1 || recurse) text.Append(name).Append(":\n");
+            var entries = Children(path).Select(c => (Name: c[(c.LastIndexOf('/') + 1)..], Path: c)).ToList();
+            if (Has('a')) entries.InsertRange(0, [(".", path), ("..", Parent(path))]);
+            else if (!Has('A')) entries.RemoveAll(e => e.Name.StartsWith('.'));
+            entries = Ordered(entries, Has);
+            text.Append(Describe(entries, Has, total: true));
+            if (!recurse) continue;
+            // Depth first, in the order just listed; links are not followed.
+            foreach (var (child, at) in Enumerable.Reverse(entries))
+                if (child is not ("." or "..") && machine.Files[at] is { IsDirectory: true, Link: null })
+                    waiting.Push((name.TrimEnd('/') + "/" + child, at));
+        }
+        return new Result(text.ToString(), code, errors.ToString());
+    }
+
+    /// <summary>The order ls -t, -S and -r ask for; names are already in order.</summary>
+    private List<(string Name, string Path)> Ordered(List<(string Name, string Path)> entries, Func<char, bool> has)
+    {
+        var sorted = has('S') ? entries.OrderByDescending(e => Bytes(machine.Files[e.Path]) is var size && machine.Files[e.Path].IsDirectory ? 4096 : size).ThenBy(e => e.Name, StringComparer.Ordinal).ToList()
+            : has('t') ? entries.OrderByDescending(e => machine.Files[e.Path].Modified).ThenBy(e => e.Name, StringComparer.Ordinal).ToList()
+            : entries.ToList();
+        if (has('r')) sorted.Reverse();
+        return sorted;
+    }
+
+    private string Describe(List<(string Name, string Path)> entries, Func<char, bool> has, bool total)
+    {
+        // On a terminal ls fills columns down an 80-character screen; into a pipe or a file it writes one name a line.
+        // -F marks what each name is: a folder, a link or a program.
+        string Marked((string Name, string Path) e) => !has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
+            : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : "");
+        if (!has('l')) return entries.Count == 0 ? "" : has('1') || !_toTerminal ? Join(entries.Select(Marked)) : Columns(entries.Select(Marked).ToList(), 80);
+        var text = new StringBuilder();
+        var rows = entries.Select(e => (e.Name, e.Path, File: machine.Files[e.Path])).ToList();
+        if (total)
+            text.Append($"total {rows.Sum(r => r.File.Link is not null ? 0 : r.File.IsDirectory ? 4 : (Bytes(r.File) + 4095) / 4096 * 4)}\n");
+        var sizes = rows.Select(r => has('h') ? Human(Bytes(r.File)) : Bytes(r.File).ToString(CultureInfo.InvariantCulture)).ToList();
+        var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
+        var owners = rows.Select(r => r.File.Owner.Length).DefaultIfEmpty(1).Max();
+        var groups = rows.Select(r => r.File.Group.Length).DefaultIfEmpty(1).Max();
+        foreach (var ((name, path, file), size) in rows.Zip(sizes))
+        {
+            var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
+            text.Append($"{Symbolic(file)} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+        }
+        return text.ToString();
+    }
+}

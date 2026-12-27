@@ -528,4 +528,51 @@ public sealed partial class SimCommands
         return args is ["status"] or ["status", "verbose" or "numbered"] ? new Result("Status: inactive\n")
             : Fail("ERROR: The simulated server supports: ufw status. Its firewall is managed with nft.");
     }
+
+    private Result Ping(List<string> operands)
+    {
+        var name = operands.LastOrDefault(o => !int.TryParse(o, out _));
+        if (name is null) return Fail("usage: ping [-c N] HOST");
+        var address = machine.Resolve(name);
+        if (address is null) return Fail($"ping: {name}: Name or service not known", 2);
+        var header = $"PING {name} ({address}) 56(84) bytes of data.\n";
+        // As iputils prints it. A simulated ping cannot run until Ctrl+C, so without -c it sends four.
+        var count = Math.Clamp(operands.Select(o => int.TryParse(o, out var n) ? n : 0).FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
+        var from = name == address ? address : $"{name} ({address})";
+        var answered = address.StartsWith("127.");
+        var replies = string.Concat(Enumerable.Range(1, answered ? count : 0).Select(n => $"64 bytes from {from}: icmp_seq={n} ttl=64 time=0.0{30 + n * 7 % 13} ms\n"));
+        var summary = $"\n--- {name} ping statistics ---\n{count} packets transmitted, {(answered ? count : 0)} received, {(answered ? 0 : 100)}% packet loss, time {(count - 1) * 1024}ms\n"
+            + (answered ? "rtt min/avg/max/mdev = 0.030/0.036/0.042/0.004 ms\n" : "");
+        return new Result(header + replies + summary, answered ? 0 : 1);
+    }
+
+    private Result Curl(List<string> args)
+    {
+        var url = args.FirstOrDefault(a => a.StartsWith("http://") || a.StartsWith("localhost") || a.StartsWith("127."));
+        if (url is null) return Fail("curl: try 'curl http://127.0.0.1:PORT/health'", 2);
+        if (!Uri.TryCreate(url.Contains("://") ? url : "http://" + url, UriKind.Absolute, out var uri)) return Fail("curl: (3) URL rejected", 3);
+        // A dropped packet gets no answer at all, which is not the same as being refused.
+        if (Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port))
+        {
+            var at = args.IndexOf("-w");
+            var written = at >= 0 && at + 1 < args.Count ? args[at + 1].Replace("%{http_code}", "000").Replace("\\n", "\n") : "";
+            return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
+        }
+        var (status, body) = machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
+        var format = args.IndexOf("-w");
+        var discard = args.IndexOf("-o") >= 0;
+        var head = args.Any(a => a is "-I" or "-i" or "--head" or "--include");
+        var output = "";
+        if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
+        if (status != 0 && !discard && !args.Any(a => a is "-I" or "--head")) output += body;
+        if (format >= 0 && format + 1 < args.Count) output += args[format + 1].Replace("%{http_code}", status.ToString("000")).Replace("\\n", "\n");
+        return status != 0
+            ? new Result(output)
+            : new Result(output, 7, Quiet(args) ? "" : $"curl: (7) Failed to connect to {uri.Host} port {uri.Port}: Connection refused\n");
+    }
+
+    /// <summary>-s keeps curl's errors to itself, unless -S asks for them back.</summary>
+    private static bool Quiet(List<string> args) =>
+        args.Any(a => a == "--silent" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('s'))
+        && !args.Any(a => a == "--show-error" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('S'));
 }

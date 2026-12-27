@@ -1,4 +1,5 @@
 using System.Text;
+using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
 
@@ -198,4 +199,45 @@ public sealed partial class SimCommands
     // who host=(as whom) [TAG:] commands
     [System.Text.RegularExpressions.GeneratedRegex(@"\A%?[\w.+-]+\s+[\w.,-]+\s*=\s*(\([^)]*\)\s*)?([A-Z]+:\s*)*(ALL|/\S.*)\z")]
     private static partial System.Text.RegularExpressions.Regex SudoRule();
+
+    /// <summary>getent group, passwd and hosts: the named entries, or all of them when none is named.</summary>
+    private Result Getent(List<string> operands)
+    {
+        if (operands is [var other, ..] && other is not ("group" or "passwd" or "hosts" or "services" or "shadow" or "gshadow" or "ahosts" or "ahostsv4"
+            or "ahostsv6" or "aliases" or "ethers" or "initgroups" or "netgroup" or "networks" or "protocols" or "rpc"))
+            return Fail($"Unknown database: {other}\nTry `getent --help' or `getent --usage' for more information.");
+        if (operands is ["ahostsv4", var host])
+            return machine.Resolve(host, ipv4Only: true) is { } v4
+                ? new Result($"{v4,-15} STREAM {host}\n{v4,-15} DGRAM  \n{v4,-15} RAW    \n") : new Result("", 2);
+        if (operands is not [var database, .. var keys] || database is not ("group" or "passwd" or "hosts"))
+            return Fail("usage: getent group [NAME...], getent passwd [USER...], or getent hosts [NAME...]");
+        if (database == "hosts" && keys.Count == 0)
+            return new Result(Join((machine.Files.GetValueOrDefault("/etc/hosts")?.Content ?? "").Split('\n')
+                .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                .Where(w => w.Length > 1).Select(w => $"{w[0],-15} {string.Join(' ', w.Skip(1))}")));
+
+        // Every account and group the machine knows, in the order of their numbers.
+        var known = new[] { "root", SimMachine.Learner, LabService.User, BackupJob.User, database == "group" ? "nogroup" : "nobody" }
+            .Concat(machine.Groups.Keys);
+        if (database == "group") known = known.Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups);
+        if (keys.Count == 0)
+            keys = [.. known.Where(n => database == "group" ? machine.GroupExists(n) : machine.UserExists(n)).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
+
+        var lines = new List<string>();
+        var missing = false;
+        foreach (var key in keys)
+        {
+            if (database == "hosts")
+            {
+                if (machine.Resolve(key) is { } address) lines.Add($"{address,-15} {key}");
+                else missing = true;
+            }
+            else if (database == "group" ? !machine.GroupExists(key) : !machine.UserExists(key)) missing = true;
+            else if (database == "group")
+                lines.Add(GroupLine(key));
+            else lines.Add(PasswdLine(key));
+        }
+        // getent answers 2 when a key was not found.
+        return new Result(Join(lines), missing ? 2 : 0);
+    }
 }

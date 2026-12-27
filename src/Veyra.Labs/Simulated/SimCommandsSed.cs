@@ -233,4 +233,31 @@ public sealed partial class SimCommands
         if (open.Count > 0) return (steps, At("unmatched `{'"));
         return (steps, steps.Count == 0 ? At("no previous regular expression") : null);
     }
+
+    /// <summary>
+    /// A sed replacement as a .NET one: &amp; is the match, \1 to \9 are groups, and \n, \t, \&amp; and \\ are a new line, a tab,
+    /// an ampersand and a backslash, as GNU sed reads them.
+    /// </summary>
+    private static string SedReplacement(string text)
+    {
+        var result = new StringBuilder();
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '\\' && i + 1 < text.Length)
+            {
+                var next = text[++i];
+                result.Append(next switch
+                {
+                    'n' => "\n",
+                    't' => "\t",
+                    >= '1' and <= '9' => "$" + next,
+                    '$' => "$$",
+                    _ => next.ToString(),
+                });
+            }
+            else result.Append(c switch { '&' => "$0", '$' => "$$", _ => c.ToString() });
+        }
+        return result.ToString();
+    }
 }
