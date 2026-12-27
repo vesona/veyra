@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -247,6 +247,7 @@ public sealed partial class SimCommands(SimMachine machine)
             case "traceroute": return Traceroute(rest);
             case "crontab": return Crontab(rest, stdin, user);
             case "git": return Git(rest, user);
+            case "docker": return Docker(rest, user);
             case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
             case "curl": return Curl(rest);
             case "nft": return Nft(rest, user);

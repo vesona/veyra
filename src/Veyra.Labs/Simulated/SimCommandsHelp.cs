@@ -19,7 +19,7 @@ public sealed partial class SimCommands
             ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
             ("passwd", "set or lock a password"), ("chage", "password and account expiry"), ("sudo", "run as root or another user"), ("visudo", "check or edit sudo rules"), ("su", "run as another user")]),
         ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group")]),
-        ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("dmesg", "kernel messages")]),
+        ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("docker", "run containers"), ("dmesg", "kernel messages")]),
         ("Processes", [("ps", "list processes"), ("top", "busiest processes"), ("pgrep", "find processes by name"), ("pidof", "process numbers of a program"),
             ("kill", "send a signal"), ("pkill", "signal by name"), ("lsof", "open files and ports"), ("free", "memory use"), ("uptime", "time since start")]),
         ("Network", [("ip", "addresses and routes"), ("ss", "listening ports"), ("netstat", "listening ports"), ("ping", "is a host answering"), ("traceroute", "the way to a host"), ("curl", "request a page"),
