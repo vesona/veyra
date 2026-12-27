@@ -48,7 +48,7 @@ public sealed class SimEverydayTests
     [InlineData("mkdir -p m/n; rm -rv m", "removed directory 'm/n'\nremoved directory 'm'\n")]
     [InlineData("cp -v f h", "'f' -> 'h'\n")]
     [InlineData("mv -v g h", "renamed 'g' -> 'h'\n")]
-    [InlineData("head -1 /etc/passwd", "root:x:0:0::/root:/bin/bash\n")]
+    [InlineData("head -1 /etc/passwd", "root:x:0:0:root:/root:/bin/bash\n")]
     public void Line_PrintsWhatUbuntuPrints(string line, string expected) => Shell().Run(line).Output.Should().Be(expected);
 
     [Theory]

@@ -164,7 +164,7 @@ public sealed partial class SimCommands(SimMachine machine)
                 if (flags.Contains("-G")) return new Result(string.Join(' ', machine.GroupsOf(who).Select(Id)) + "\n");
                 if (flags.Contains("-u") || flags.Contains("-g")) return new Result($"{Id(who)}\n");
                 if (flags.Contains("-un") || flags.Contains("-gn")) return new Result($"{who}\n");
-                return new Result($"uid={Id(who)}({who}) gid={Id(who)}({who}) groups={string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"))}\n");
+                return new Result($"uid={Id(who)}({who}) gid={Id(who)}({machine.GroupsOf(who).First()}) groups={string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"))}\n");
             case "groups":
                 var member = operands.FirstOrDefault() ?? user;
                 if (!machine.UserExists(member)) return Fail($"groups: ‘{member}’: no such user");
@@ -382,11 +382,16 @@ public sealed partial class SimCommands(SimMachine machine)
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
         .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
 
+    private const int SetUserId = 0b100_000_000_000, Sticky = 0b001_000_000_000;
+
     private static string Symbolic(SimFile file)
     {
         var text = new StringBuilder(file.Link is not null ? "l" : file.IsDirectory ? "d" : "-");
         for (var bit = 8; bit >= 0; bit--) text.Append((file.Mode & (1 << bit)) != 0 ? "rwx"[(8 - bit) % 3] : '-');
-        if ((file.Mode & SimMachine.SetGroupId) != 0) text[6] = (file.Mode & 8) != 0 ? 's' : 'S';
+        // The three special bits take the place of an x: small when the x is there too, capital when it is not.
+        if ((file.Mode & SetUserId) != 0) text[3] = (file.Mode & 0b001_000_000) != 0 ? 's' : 'S';
+        if ((file.Mode & SimMachine.SetGroupId) != 0) text[6] = (file.Mode & 0b000_001_000) != 0 ? 's' : 'S';
+        if ((file.Mode & Sticky) != 0) text[9] = (file.Mode & 1) != 0 ? 't' : 'T';
         return text.ToString();
     }
 
@@ -408,10 +413,21 @@ public sealed partial class SimCommands(SimMachine machine)
     private Result Chmod(List<string> args, string user)
     {
         // A mode such as -x starts with a dash too, so only the real options are taken out.
-        var recursive = args.RemoveAll(a => a is "-R" or "--recursive" or "-Rv" or "-vR") > 0;
-        args.RemoveAll(a => a is "-v" or "-f" or "--verbose");
+        var recursive = args.Exists(a => a is "-R" or "--recursive" or "-Rv" or "-vR");
+        args.RemoveAll(a => a is "-R" or "--recursive");
+        var verbose = args.RemoveAll(a => a is "-v" or "--verbose" or "-Rv" or "-vR") > 0;
+        args.RemoveAll(a => a is "-f");
         if (args.Count < 2) return Missing("chmod", args.Count == 0 ? "missing operand" : $"missing operand after ‘{args[0]}’");
         var spec = args[0];
+        var said = new StringBuilder();
+        void Change(string name, SimFile file, int mode)
+        {
+            var before = Described(file);
+            file.Mode = mode;
+            var after = Described(file);
+            if (verbose) said.Append(before == after ? $"mode of '{name}' retained as {after}\n" : $"mode of '{name}' changed from {before} to {after}\n");
+        }
+        static string Described(SimFile file) => $"{Convert.ToString(file.Mode, 8).PadLeft(4, '0')} ({Symbolic(file)[1..]})";
         foreach (var (name, file) in Targets(args.Skip(1), recursive))
         {
             if (file is null) return Fail($"chmod: cannot access '{name}': No such file or directory");
@@ -420,7 +436,7 @@ public sealed partial class SimCommands(SimMachine machine)
             {
                 // As GNU chmod does, a directory keeps its set-user-ID and set-group-ID bits unless a fifth digit clears them.
                 var kept = file.IsDirectory && spec.Length < 5 ? file.Mode & 0b110_000_000_000 : 0;
-                file.Mode = (SimMachine.Octal(spec) & 0xFFF) | kept;
+                Change(name, file, (SimMachine.Octal(spec) & 0xFFF) | kept);
                 continue;
             }
             var mode = file.Mode;
@@ -432,11 +448,14 @@ public sealed partial class SimCommands(SimMachine machine)
                 // X is execute for folders, and for files that someone may already run.
                 var runs = file.IsDirectory || (mode & 0b001_001_001) != 0;
                 var bits = match.Groups[3].Value.Sum(c => c == 'r' ? 4 : c == 'w' ? 2 : c == 'x' || (c == 'X' && runs) ? 1 : 0);
-                if (who.Contains('g'))
+                var change = match.Groups[2].Value;
+                // "s" is set-user-ID for u and set-group-ID for g; "t" is the sticky bit, which goes with others.
+                foreach (var (to, letter, bit) in new[] { ('u', 's', SetUserId), ('g', 's', SimMachine.SetGroupId), ('o', 't', Sticky) })
                 {
-                    var setgid = match.Groups[3].Value.Contains('s');
-                    if (setgid && match.Groups[2].Value != "-") mode |= SimMachine.SetGroupId;
-                    else if ((setgid && match.Groups[2].Value == "-") || match.Groups[2].Value == "=") mode &= ~SimMachine.SetGroupId;
+                    if (!who.Contains(to)) continue;
+                    var named = match.Groups[3].Value.Contains(letter);
+                    if (named && change != "-") mode |= bit;
+                    else if ((named && change == "-") || change == "=") mode &= ~bit;
                 }
                 foreach (var w in who)
                 {
@@ -449,9 +468,9 @@ public sealed partial class SimCommands(SimMachine machine)
                     };
                 }
             }
-            file.Mode = mode;
+            Change(name, file, mode);
         }
-        return new Result("");
+        return new Result(said.ToString());
     }
 
     private Result Chown(string command, List<string> operands, string user, bool recursive)
@@ -467,7 +486,10 @@ public sealed partial class SimCommands(SimMachine machine)
         foreach (var (name, file) in Targets(operands.Skip(1), recursive))
         {
             if (file is null) return Fail($"{command}: cannot access '{name}': No such file or directory");
-            if (user != "root") return Fail($"{command}: changing ownership of '{name}': Operation not permitted");
+            // Only root gives a file away. Its owner may hand it to another of their own groups.
+            var allowed = user == "root" || (file.Owner == user && (owner == "" || owner == user)
+                && (group == "" || group == file.Group || machine.GroupsOf(user).Contains(group)));
+            if (!allowed) return Fail($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted");
             if (owner != "") file.Owner = owner;
             if (group != "") file.Group = group;
         }
@@ -582,7 +604,7 @@ public sealed partial class SimCommands(SimMachine machine)
                 .Where(w => w.Length > 1).Select(w => $"{w[0],-15} {string.Join(' ', w.Skip(1))}")));
 
         // Every account and group the machine knows, in the order of their numbers.
-        var known = new[] { "root", SimMachine.Learner, LabService.User, BackupJob.User, "nobody" }
+        var known = new[] { "root", SimMachine.Learner, LabService.User, BackupJob.User, database == "group" ? "nogroup" : "nobody" }
             .Concat(machine.Groups.Keys);
         if (database == "group") known = known.Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups);
         if (keys.Count == 0)
@@ -855,5 +877,5 @@ public sealed partial class SimCommands(SimMachine machine)
 
     [GeneratedRegex(@"\A\d+(\.\d+)?[smhd]?\z")] private static partial Regex SleepTime();
     [GeneratedRegex(@"\A[0-7]{3,5}\z")] private static partial Regex OctalMode();
-    [GeneratedRegex(@"\A([ugo]*|a)([+\-=])([rwxXs]*)\z")] private static partial Regex SymbolicMode();
+    [GeneratedRegex(@"\A([ugo]*|a)([+\-=])([rwxXst]*)\z")] private static partial Regex SymbolicMode();
 }

@@ -16,11 +16,11 @@ public sealed partial class SimCommands
     private List<string> AllAccounts() => [.. new[] { "root", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nobody" }
         .Concat(machine.Groups.Keys).Where(machine.UserExists).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
 
-    private List<string> AllGroups() => [.. new[] { "root", "sudo", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nobody" }
+    private List<string> AllGroups() => [.. new[] { "root", "sudo", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nogroup" }
         .Concat(machine.Groups.Keys).Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups)
         .Where(machine.GroupExists).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
 
-    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(name)}::{HomeFor(name)}:{ShellOf(name)}";
+    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(name)}:{(name is "root" or "nobody" ? name : "")}:{HomeFor(name)}:{ShellOf(name)}";
 
     private string GroupLine(string name) =>
         $"{name}:x:{Id(name)}:{string.Join(',', machine.Groups.Where(p => p.Value.Contains(name)).Select(p => p.Key).Order(StringComparer.Ordinal))}";

@@ -11,7 +11,7 @@ public sealed class SimGetentTests
     [Theory]
     [InlineData("getent group", "sudo:x:27:")]
     [InlineData("getent group", "student:x:1000:")]
-    [InlineData("getent passwd", "root:x:0:0::")]
+    [InlineData("getent passwd", "root:x:0:0:root:")]
     [InlineData("getent hosts", "127.0.0.1       localhost")]
     [InlineData("getent group | grep student", "student")]
     public void Getent_WithNoName_ListsEverything(string line, string expected)

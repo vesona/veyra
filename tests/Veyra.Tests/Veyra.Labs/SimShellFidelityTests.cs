@@ -30,6 +30,16 @@ public sealed class SimShellFidelityTests
     [InlineData("stat -c '%s %F %h %n' list.txt", "11 regular file 1 list.txt\n")]
     [InlineData("ln list.txt other; stat -c %h list.txt", "2\n")]
     [InlineData("printf 'alpha\\nbeta\\nmore\\n' > longer; cmp list.txt longer", "")]
+    // The special bits, as ls and stat show them.
+    [InlineData("touch f; chmod 4755 f; stat -c %A f", "-rwsr-xr-x\n")]
+    [InlineData("touch f; chmod 4644 f; stat -c %A f", "-rwSr--r--\n")]
+    [InlineData("mkdir d; chmod +t d; stat -c '%a %A' d", "1755 drwxr-xr-t\n")]
+    [InlineData("mkdir d; chmod g+s,o+t d; stat -c %a d", "3755\n")]
+    [InlineData("touch f; chmod u+s f; chmod u-s f; stat -c %a f", "644\n")]
+    [InlineData("chmod -v 600 list.txt", "mode of 'list.txt' changed from 0644 (rw-r--r--) to 0600 (rw-------)\n")]
+    [InlineData("chown student:student list.txt && chgrp sudo list.txt && stat -c %G list.txt", "sudo\n")]
+    [InlineData("id nobody", "uid=65534(nobody) gid=65534(nogroup) groups=65534(nogroup)\n")]
+    [InlineData("getent group nogroup", "nogroup:x:65534:\n")]
     public void A_line_prints_what_a_real_shell_prints(string line, string output) => Run(line).Output.Should().Be(output);
 
     [Fact]
