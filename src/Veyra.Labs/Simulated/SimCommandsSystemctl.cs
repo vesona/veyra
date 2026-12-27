@@ -34,6 +34,8 @@ public sealed partial class SimCommands
         var verb = operands.Count > 0 ? operands[0] : "list-units";
         if (verb == "show" && ShowState(args) is { } properties) return properties;
 
+        if (verb is "get-default" or "set-default" or "default" or "isolate" or "reboot") return TargetVerb(operands, user);
+
         switch (verb)
         {
             case "list-units": return ListUnits(failedOnly, flags, [.. operands.Skip(1)], StatesAsked(args));

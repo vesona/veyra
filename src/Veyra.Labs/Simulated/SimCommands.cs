@@ -228,6 +228,8 @@ public sealed partial class SimCommands(SimMachine machine)
             case "basename": return BaseName(rest);
             case "dirname": return DirName(operands);
             case "df": return Df(rest);
+            case "blkid": return Blkid(rest, user);
+            case "findmnt": return Findmnt(rest);
             case "du": return Du(rest, user);
 
             // ---- reading and changing text ----

@@ -34,7 +34,7 @@ public sealed partial class SimCommands
         "env" or "printenv" => Environ(command, args, user),
         "which" => Which(args, user),
         "man" => Man(args),
-        "lsblk" => Lsblk(),
+        "lsblk" => args.Contains("-f") || args.Contains("--fs") ? LsblkFilesystems() : Lsblk(),
         "mount" => Mount(args, user),
         "dmesg" => Dmesg(args, user),
         _ => null,
@@ -646,10 +646,12 @@ public sealed partial class SimCommands
         "NAME   MAJ:MIN RM SIZE RO TYPE MOUNTPOINTS\n"
         + "sda      8:0    0  25G  0 disk \n"
         + "├─sda1   8:1    0   1M  0 part \n"
-        + "└─sda2   8:2    0  25G  0 part /\n");
+        + "└─sda2   8:2    0  25G  0 part /\n"
+        + (machine.HasDataDisk ? $"sdb      8:16   0  10G  0 disk \n└─sdb1   8:17   0  10G  0 part {(machine.DataMounted ? BootLab.Folder : "")}\n" : ""));
 
     private Result Mount(List<string> args, string user)
     {
+        if (machine.HasDataDisk && args.Count > 0 && args is not ["-l"]) return MountByFstab(args, user);
         if (args.Count > 0 && args is not ["-l"])
             return Fail(user == "root" ? "mount: the simulated server only lists what is mounted" : "mount: only root can use these options", user == "root" ? 1 : 32);
         return new Result("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)\n"

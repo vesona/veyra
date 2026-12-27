@@ -186,6 +186,9 @@ public sealed partial class SimMachine
         var a = step.Args;
         switch (step.Op)
         {
+            case OperationCatalog.BootDataDisk or OperationCatalog.BootTarget:
+                ApplyBoot(step);
+                break;
             case OperationCatalog.InstallHomeFile:
                 PutInHome(a["path"], a["text"]);
                 break;

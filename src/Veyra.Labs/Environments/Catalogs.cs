@@ -113,7 +113,7 @@ public static partial class OperationCatalog
                 Arg(step, "mode", ProgramModePattern());
                 break;
             default:
-                if (ValidateFamily(step) || ValidateProject(step) || ValidateUnit(step) || ValidateNetwork(step) || ValidateStorage(step) || ValidateAccess(step) || ValidateSetting(step) || ValidatePracticeFile(step)) break;
+                if (ValidateFamily(step) || ValidateProject(step) || ValidateUnit(step) || ValidateNetwork(step) || ValidateStorage(step) || ValidateAccess(step) || ValidateSetting(step) || ValidatePracticeFile(step) || ValidateBoot(step)) break;
                 throw new InvalidDataException($"Operation '{step.Op}' is not in the approved catalog.");
         }
     }
@@ -157,6 +157,7 @@ public static partial class OperationCatalog
             InstallReport => ReportScript(),
             UnitSetting => UnitSettingScript(a["setting"]),
             InstallHomeFile => HomeFileScript(step),
+            BootDataDisk or BootTarget => throw new InvalidDataException("This problem runs on the simulated server only."),
             _ => AccessScript(step) ?? FamilyScript(step),
         };
     }
@@ -235,7 +236,7 @@ public static partial class CheckCatalog
                 // A problem's container has only loopback, where getent otherwise answers no IPv4 address at all.
                 return new($"getent --no-addrconfig ahostsv4 {LabService.DbHost}", o => o.TrimStart().StartsWith("127.", StringComparison.Ordinal));
             default:
-                return AccessProbe(check) ?? PracticeFileProbe(check) ?? FamilyProbe(check);
+                return BootProbe(check) ?? AccessProbe(check) ?? PracticeFileProbe(check) ?? FamilyProbe(check);
         }
     }
 
