@@ -1,13 +1,21 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Veyra.Labs.Simulated;
 
-/// <summary>"crontab": each user's table is kept and checked. Nothing here waits for a time, so no job ever runs.</summary>
+/// <summary>
+/// "crontab" and the daemon behind it. Jobs whose time has passed run before the next command, in order, so the
+/// files they write and the journal lines they leave are there to be seen.
+/// </summary>
 public sealed partial class SimCommands
 {
-    private const string CronNotRun = "(The simulated server keeps this crontab but does not run its jobs.)\n";
+    private const string CrontabFolder = "/var/spool/cron/crontabs/";
 
-    private static string CrontabPath(string user) => $"/var/spool/cron/crontabs/{user}";
+    // After a long pause only the latest runs are replayed.
+    private const int MostMinutesCaughtUp = 24 * 60;
+    private const int MostRunsCaughtUp = 200;
+
+    private static string CrontabPath(string user) => CrontabFolder + user;
 
     private Result Crontab(List<string> args, string stdin, string user)
     {
@@ -31,11 +39,11 @@ public sealed partial class SimCommands
                 return Fail("crontab: -e needs a terminal. Write the lines in a file and run: crontab FILE");
             case ["-"]:
             case [] when stdin.Length > 0:
-                return InstallCrontab(stdin, "-", owner) is { } bad ? Fail(bad.TrimEnd('\n')) : new Result("", 0, CronNotRun);
+                return InstallCrontab(stdin, "-", owner) is { } bad ? Fail(bad.TrimEnd('\n')) : new Result("");
             case [var name] when !name.StartsWith('-'):
                 var (content, unread) = Read(Full(name), user);
                 if (unread is not null) return Fail($"{name}: {unread}");
-                return InstallCrontab(content ?? "", name, owner) is { } wrong ? Fail(wrong.TrimEnd('\n')) : new Result("", 0, CronNotRun);
+                return InstallCrontab(content ?? "", name, owner) is { } wrong ? Fail(wrong.TrimEnd('\n')) : new Result("");
             default:
                 return Fail("usage:\tcrontab [-u user] file\n\tcrontab [ -u user ] { -e | -l | -r }");
         }
@@ -59,6 +67,13 @@ public sealed partial class SimCommands
         return null;
     }
 
+    private static readonly (string Name, int From, int To, string[] Words)[] CronFields =
+    [
+        ("minute", 0, 59, []), ("hour", 0, 23, []), ("day-of-month", 1, 31, []),
+        ("month", 1, 12, ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]),
+        ("day-of-week", 0, 7, ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]),
+    ];
+
     private static string? CronFault(string line, out bool ranOut)
     {
         ranOut = false;
@@ -68,21 +83,102 @@ public sealed partial class SimCommands
         if (line[0] == '@')
             return words[0] is not ("@reboot" or "@yearly" or "@annually" or "@monthly" or "@weekly" or "@daily" or "@midnight" or "@hourly") ? "bad time specifier"
                 : null;
-        (string Name, int From, int To, string[] Words)[] fields =
-        [
-            ("minute", 0, 59, []), ("hour", 0, 23, []), ("day-of-month", 1, 31, []),
-            ("month", 1, 12, ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]),
-            ("day-of-week", 0, 7, ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]),
-        ];
-        for (var f = 0; f < fields.Length; f++)
+        for (var f = 0; f < CronFields.Length; f++)
         {
             // Reading the last word takes the line end with it, so it counts as the next line.
             ranOut = f >= words.Length - 1;
-            if (f >= words.Length || !words[f].Split(',').All(part => CronPart(part, fields[f].From, fields[f].To, fields[f].Words)))
-                return $"bad {fields[f].Name}";
+            if (f >= words.Length || !words[f].Split(',').All(part => CronPart(part, CronFields[f].From, CronFields[f].To, CronFields[f].Words)))
+                return $"bad {CronFields[f].Name}";
         }
         // A line with no command after the times is accepted, as cron accepts it.
         return null;
+    }
+
+    /// <summary>Runs the cron jobs that came due since the last time this was asked.</summary>
+    internal void RunDueCron()
+    {
+        lock (machine.Gate)
+        {
+            var now = machine.Now;
+            var until = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0);
+            var from = machine.CronRanTo;
+            if (until <= from) return;
+            // Set first: a job runs commands too, and those must not start cron again.
+            machine.CronRanTo = until;
+            var tables = machine.Files.Where(f => f.Key.StartsWith(CrontabFolder, StringComparison.Ordinal) && !f.Value.IsDirectory)
+                .Select(f => (User: f.Key[CrontabFolder.Length..], f.Value.Content)).ToList();
+            if (tables.Count == 0) return;
+            if (until - from > TimeSpan.FromMinutes(MostMinutesCaughtUp)) from = until.AddMinutes(-MostMinutesCaughtUp);
+            var due = new List<(DateTime At, string User, string Command)>();
+            for (var minute = new DateTime(from.Year, from.Month, from.Day, from.Hour, from.Minute, 0).AddMinutes(1); minute <= until; minute = minute.AddMinutes(1))
+                foreach (var (user, content) in tables)
+                    foreach (var line in content.Split('\n'))
+                        if (DueCommand(line.Trim(), minute) is { } command) due.Add((minute, user, command));
+            foreach (var (at, user, command) in due.TakeLast(MostRunsCaughtUp))
+                RunCronJob(at, user, command);
+        }
+    }
+
+    private void RunCronJob(DateTime at, string user, string command)
+    {
+        // An unescaped % ends the command; what follows is its input, one line for each further %.
+        var parts = UnescapedPercent().Split(command).Select(p => p.Replace("\\%", "%", StringComparison.Ordinal)).ToList();
+        var daemon = $"CRON[{2000 + machine.Journal.Count}]";
+        machine.LogAt(at, daemon, $"({user}) CMD ({command})");
+        var shell = new SimCommands(machine) { Interactive = false, Cwd = HomeOf(user) };
+        var result = shell.Run(parts[0], user, parts.Count > 1 ? string.Join('\n', parts.Skip(1)) + "\n" : "");
+        // With no mail program, as on a fresh server, what a job prints is thrown away.
+        if (result.Output.Length + result.Error.Length > 0) machine.LogAt(at, daemon, "(CRON) info (No MTA installed, discarding output)");
+    }
+
+    /// <summary>The command of a crontab line that is due in this minute, or null.</summary>
+    private static string? DueCommand(string line, DateTime at)
+    {
+        if (line.Length == 0 || line[0] == '#' || CronSetting().IsMatch(line)) return null;
+        var words = line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        string[] times;
+        var skip = 5;
+        if (line[0] == '@')
+        {
+            skip = 1;
+            times = words[0] switch
+            {
+                "@hourly" => ["0", "*", "*", "*", "*"],
+                "@daily" or "@midnight" => ["0", "0", "*", "*", "*"],
+                "@weekly" => ["0", "0", "*", "*", "0"],
+                "@monthly" => ["0", "0", "1", "*", "*"],
+                "@yearly" or "@annually" => ["0", "0", "1", "1", "*"],
+                _ => [], // @reboot: the server has not restarted.
+            };
+        }
+        else times = words;
+        if (times.Length < 5 || words.Length <= skip) return null;
+        var day = Due(times[2], at.Day, 2);
+        var weekday = Due(times[4], (int)at.DayOfWeek, 4) || (at.DayOfWeek == DayOfWeek.Sunday && Due(times[4], 7, 4));
+        // With both days given, either one is enough; that is cron's own rule.
+        var dayMatches = times[2][0] != '*' && times[4][0] != '*' ? day || weekday : day && weekday;
+        if (!(Due(times[0], at.Minute, 0) && Due(times[1], at.Hour, 1) && dayMatches && Due(times[3], at.Month, 3))) return null;
+        // The command is the rest of the line, with its own spacing.
+        var rest = line;
+        for (var i = 0; i < skip; i++) rest = rest[words[i].Length..].TrimStart();
+        return rest;
+    }
+
+    private static bool Due(string field, int value, int index)
+    {
+        var (_, from, to, words) = CronFields[index];
+        int Number(string text) => Array.FindIndex(words, w => w.Equals(text, StringComparison.OrdinalIgnoreCase)) is var at and >= 0
+            ? at + from : int.Parse(text, CultureInfo.InvariantCulture);
+        foreach (var part in field.Split(','))
+        {
+            var slash = part.Split('/');
+            var step = slash.Length > 1 ? int.Parse(slash[1], CultureInfo.InvariantCulture) : 1;
+            var ends = slash[0].Split('-');
+            var (low, high) = slash[0] == "*" ? (from, to) : (Number(ends[0]), Number(ends[^1]));
+            if (slash.Length > 1 && ends.Length == 1 && slash[0] != "*") high = to;
+            if (value >= low && value <= high && (value - low) % step == 0) return true;
+        }
+        return false;
     }
 
     // "*", "7", "1-5", "mon", each with an optional "/step".
@@ -95,6 +191,9 @@ public sealed partial class SimCommands
         return ends.Length <= 2 && ends.All(end => words.Contains(end, StringComparer.OrdinalIgnoreCase)
             || (end.Length > 0 && end.All(char.IsAsciiDigit) && int.TryParse(end, out var n) && n >= from && n <= to));
     }
+
+    [GeneratedRegex(@"(?<!\\)%")]
+    private static partial Regex UnescapedPercent();
 
     [GeneratedRegex(@"\A[A-Za-z_]\w*\s*=")]
     private static partial Regex CronSetting();

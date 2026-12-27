@@ -221,6 +221,8 @@ public sealed partial class SimTerminal : ITerminalSession
                 return;
         }
         SimCommands.Result result = new("");
+        // Jobs that came due run first, so that their changes are not taken for this command's.
+        _commands.RunDueCron();
         Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
         _output((result.Output + result.Error).Replace("\n", "\r\n") + Prompt());

@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -40,16 +40,22 @@ public sealed partial class SimCommands(SimMachine machine)
     private int _status;
 
     /// <summary>Runs a command line with quoting, variables, globs, ';', '&amp;&amp;', '||', pipes and redirection.</summary>
-    public Result Run(string line, string user = SimMachine.Learner)
+    public Result Run(string line, string user = SimMachine.Learner) => Run(line, user, "");
+
+    private Result Run(string line, string user, string input)
     {
         lock (machine.Gate)
         {
-            if (Nesting == 0) Spent[0] = 0;
+            if (Nesting == 0)
+            {
+                RunDueCron();
+                Spent[0] = 0;
+            }
             _exiting = false;
             try
             {
                 SyncAccountFiles();
-                return Interpret(line, user);
+                return Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
             catch (Exception fault)
@@ -69,7 +75,7 @@ public sealed partial class SimCommands(SimMachine machine)
         _ => $"{command}: the simulated server cannot run this",
     };
 
-    private Result Interpret(string line, string user)
+    private Result Interpret(string line, string user, string input = "")
     {
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
@@ -93,7 +99,8 @@ public sealed partial class SimCommands(SimMachine machine)
             {
                 // "! command" turns its answer round.
                 var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
-                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user);
+                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user, input);
+                input = "";
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
@@ -106,9 +113,8 @@ public sealed partial class SimCommands(SimMachine machine)
         return new Result(output.ToString(), code, errors.ToString());
     }
 
-    private Result Pipeline(List<Token> tokens, string user)
+    private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {
-        var stdin = "";
         var errors = "";
         var result = new Result("");
         var start = 0;
@@ -240,6 +246,8 @@ public sealed partial class SimCommands(SimMachine machine)
             case "ping": return Ping(rest);
             case "traceroute": return Traceroute(rest);
             case "crontab": return Crontab(rest, stdin, user);
+            case "git": return Git(rest, user);
+            case "docker": return Docker(rest, user);
             case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
             case "curl": return Curl(rest);
             case "nft": return Nft(rest, user);
@@ -322,7 +330,7 @@ public sealed partial class SimCommands(SimMachine machine)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "alias", "at", "bg", "comm", "dd", "dpkg", "fg", "fold", "git", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
+        "alias", "at", "bg", "comm", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
         "lastlog", "mtr", "nohup", "openssl", "paste", "realpath", "scp", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
         "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
     };

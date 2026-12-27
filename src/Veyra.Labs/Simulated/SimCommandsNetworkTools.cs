@@ -187,7 +187,7 @@ public sealed partial class SimCommands
                 var local = s.Address == "127.0.0.53" ? "127.0.0.53%lo" : s.Address.Contains(':') ? $"[{s.Address}]" : s.Address;
                 var shown = letters.Contains('n') ? s.Port.ToString(CultureInfo.InvariantCulture) : Service(s.Port);
                 var process = letters.Contains('p') && (user == "root" || Processes(user).Any(p => p.Pid == s.Pid && p.User == user))
-                    ? $"users:((\"{Processes("root").First(p => p.Pid == s.Pid).Name}\",pid={s.Pid},fd={(s.Pid == 812 ? 3 : s.Pid == 600 ? 14 : 3)}))" : "";
+                    ? $"users:((\"{Processes("root").FirstOrDefault(p => p.Pid == s.Pid)?.Name ?? "docker-proxy"}\",pid={s.Pid},fd={(s.Pid == 812 ? 3 : s.Pid == 600 ? 14 : 3)}))" : "";
                 if (udp && s.Pid == 600) rows.Add(("udp", "UNCONN", "0", local, shown, "0.0.0.0", "*", process));
                 if (tcp) rows.Add(("tcp", "LISTEN", s.Pid == 812 ? "128" : "4096", local, shown, s.Address.Contains(':') ? "[::]" : "0.0.0.0", "*", process));
             }
@@ -239,6 +239,9 @@ public sealed partial class SimCommands
         if (machine.Active) yield return new("127.0.0.1", machine.ListeningPort, 1412, "python3");
         foreach (var (pid, _, server) in WebProcesses())
             yield return new(server.Address, server.Port, pid, "python3");
+        var proxy = 2400;
+        foreach (var published in Containers().Where(c => c.Status == "running").SelectMany(c => c.Ports))
+            yield return new("0.0.0.0", int.Parse(published.Split(':')[0], CultureInfo.InvariantCulture), proxy++, "docker-proxy");
     }
 
     private Result Netstat(List<string> args, string user)
@@ -585,12 +588,13 @@ public sealed partial class SimCommands
             var written = at >= 0 && at + 1 < args.Count ? args[at + 1].Replace("%{http_code}", "000").Replace("\\n", "\n") : "";
             return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
         }
-        var (status, body) = machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
+        var method = args.Any(a => a is "-I" or "--head") ? "HEAD" : "GET";
+        var (status, body) = DockerFetch(uri.Host, uri.Port, uri.AbsolutePath, method) ?? machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
         var format = args.IndexOf("-w");
         var discard = args.IndexOf("-o") >= 0;
         var head = args.Any(a => a is "-I" or "-i" or "--head" or "--include");
         var output = "";
-        if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
+        if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
         if (status != 0 && !discard && !args.Any(a => a is "-I" or "--head")) output += body;
         if (format >= 0 && format + 1 < args.Count) output += args[format + 1].Replace("%{http_code}", status.ToString("000")).Replace("\\n", "\n");
         return status != 0

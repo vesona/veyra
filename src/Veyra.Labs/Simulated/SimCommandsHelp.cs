@@ -8,7 +8,7 @@ public sealed partial class SimCommands
     private static readonly (string Title, (string Name, string Does)[] Commands)[] HelpGroups =
     [
         ("Files", [("ls", "list a folder"), ("cat", "show a file"), ("less", "read a file"), ("more", "read a file"), ("head", "first lines"), ("tail", "last lines"),
-            ("nano", "edit a file"), ("crontab", "jobs at set times"), ("cp", "copy"), ("install", "copy and set the owner and mode"), ("rsync", "copy only what changed"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
+            ("nano", "edit a file"), ("crontab", "jobs at set times"), ("git", "keep versions of files"), ("cp", "copy"), ("install", "copy and set the owner and mode"), ("rsync", "copy only what changed"), ("mv", "move or rename"), ("rm", "delete"), ("mkdir", "make a folder"), ("rmdir", "delete an empty folder"),
             ("touch", "make a file, or update its time"), ("ln", "make a link"), ("find", "look for files"), ("stat", "details of a file"), ("file", "what kind of file"),
             ("readlink", "where a link points"), ("basename", "name without the folders"), ("dirname", "the folders of a path"), ("tee", "save and show input"),
             ("truncate", "shrink a file"), ("du", "space used by files"), ("df", "free space on disks")]),
@@ -19,7 +19,7 @@ public sealed partial class SimCommands
             ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
             ("passwd", "set or lock a password"), ("chage", "password and account expiry"), ("sudo", "run as root or another user"), ("visudo", "check or edit sudo rules"), ("su", "run as another user")]),
         ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group")]),
-        ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("dmesg", "kernel messages")]),
+        ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("docker", "run containers"), ("dmesg", "kernel messages")]),
         ("Processes", [("ps", "list processes"), ("top", "busiest processes"), ("pgrep", "find processes by name"), ("pidof", "process numbers of a program"),
             ("kill", "send a signal"), ("pkill", "signal by name"), ("lsof", "open files and ports"), ("free", "memory use"), ("uptime", "time since start")]),
         ("Network", [("ip", "addresses and routes"), ("ss", "listening ports"), ("netstat", "listening ports"), ("ping", "is a host answering"), ("traceroute", "the way to a host"), ("curl", "request a page"),
