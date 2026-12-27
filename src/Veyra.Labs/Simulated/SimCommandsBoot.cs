@@ -102,6 +102,15 @@ public sealed partial class SimCommands
             : new Result($"{report}\n0 parse errors, {errors} {(errors == 1 ? "error" : "errors")}, 0 warnings\n", 1);
     }
 
+    /// <summary>Mounts what a start needs from /etc/fstab, and says so in the log when a needed line cannot be.</summary>
+    private bool MountsForStart()
+    {
+        if (!machine.HasDataDisk || MountByFstab(["-a"], "root").Code == 0) return true;
+        machine.Log("systemd[1]", "Dependency failed for Local File Systems.");
+        machine.Log("systemd[1]", "You are in emergency mode.");
+        return false;
+    }
+
     /// <summary>mount -a, mount FOLDER and mount DEVICE FOLDER on a server with a data disk.</summary>
     private Result MountByFstab(List<string> args, string user)
     {
@@ -139,7 +148,10 @@ public sealed partial class SimCommands
         if (verb == "reboot")
             return Fail("systemctl: the simulated server does not restart. The checks read what the next start would use: /etc/fstab and the default target.");
         if (user != "root") return Fail($"Failed to {verb}: Interactive authentication required.");
-        var target = verb == "default" ? machine.DefaultTargetName : operands.ElementAtOrDefault(1) ?? "";
+        var target = verb == "default" ? "default.target" : operands.ElementAtOrDefault(1) ?? "";
+        // As systemd does, a name without a suffix is taken to be a target, and default.target stands for the chosen one.
+        if (target.Length > 0 && !target.Contains('.')) target += ".target";
+        if (target == "default.target") target = machine.DefaultTargetName;
         if (verb is "set-default" or "isolate" && !BootLab.Targets.Contains(target))
             return Fail($"Failed to {verb}: Unit {(target.Length > 0 ? target : "?")} could not be found.");
         if (verb == "set-default")
@@ -148,7 +160,7 @@ public sealed partial class SimCommands
             return new Result($"Removed \"{BootLab.DefaultTarget}\".\nCreated symlink {BootLab.DefaultTarget} → {BootLab.TargetFolder}{target}.\n");
         }
         // Going on to the normal target starts what is enabled for it, as long as its disk is there.
-        if (target is "multi-user.target" or "graphical.target")
+        if (target is "multi-user.target" or "graphical.target" && MountsForStart())
             foreach (var (name, unit) in machine.Units.Where(u => u.Value.Enabled).ToList())
                 machine.Units[name] = unit with { Active = true, Failed = false };
         return new Result("");

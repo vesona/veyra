@@ -597,6 +597,9 @@ public sealed partial class SimCommands
         if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
         if (status != 0 && !discard && !args.Any(a => a is "-I" or "--head")) output += body;
         if (format >= 0 && format + 1 < args.Count) output += args[format + 1].Replace("%{http_code}", status.ToString("000")).Replace("\\n", "\n");
+        // With -f an error page is a failure too.
+        if (status >= 400 && args.Any(a => a == "--fail" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('f')))
+            return new Result("", 22, Quiet(args) ? "" : $"curl: (22) The requested URL returned error: {status}\n");
         return status != 0
             ? new Result(output)
             : new Result(output, 7, Quiet(args) ? "" : $"curl: (7) Failed to connect to {uri.Host} port {uri.Port}: Connection refused\n");
