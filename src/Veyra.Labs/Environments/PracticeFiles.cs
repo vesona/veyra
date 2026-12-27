@@ -55,15 +55,17 @@ public static partial class CheckCatalog
 {
     private static CheckProbe? PracticeFileProbe(ConditionSpec check)
     {
-        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line")) return null;
+        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line" or "home_file_lacks_line")) return null;
         var path = check.Args.GetValueOrDefault("path", "");
         if (!OperationCatalog.IsHomePath(path)) throw new InvalidDataException($"{check.Type} needs a path inside the home folder.");
         var full = $"{PracticeHome.VmHome}/{path}";
         if (check.Type == "home_path_exists") return new($"test -e {full} && echo yes", o => o.Trim() == "yes");
         if (check.Type == "home_path_gone") return new($"test -e {full} || echo yes", o => o.Trim() == "yes");
         var line = check.Args.GetValueOrDefault("line", "").Trim();
-        if (line.Length == 0) throw new InvalidDataException("home_file_has_line needs a line.");
+        if (line.Length == 0) throw new InvalidDataException($"{check.Type} needs a line.");
         // Read whole and compared here, so the line never reaches a shell. Spaces around it do not matter.
-        return new($"cat {full}", o => o.Split('\n').Any(l => l.Trim() == line));
+        if (check.Type == "home_file_has_line") return new($"cat {full}", o => o.Split('\n').Any(l => l.Trim() == line));
+        // A missing or emptied file prints nothing, and does not pass for having had the line taken out.
+        return new($"cat {full} 2>/dev/null", o => o.Trim().Length > 0 && o.Split('\n').All(l => l.Trim() != line));
     }
 }

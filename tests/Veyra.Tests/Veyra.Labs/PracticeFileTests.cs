@@ -43,6 +43,20 @@ public sealed class PracticeFileTests
         (await Holds(lab, "home_file_has_line", "desk/notes/list.txt", "first line")).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task A_line_counts_as_gone_only_when_the_file_is_still_there_without_it()
+    {
+        var lab = new SimulatedLab();
+        lab.Machine.Apply(File("desk/list.txt", "first line\nsecond line\n"));
+        (await Holds(lab, "home_file_lacks_line", "desk/list.txt", "first line")).Should().BeFalse();
+
+        Type(lab, "sed -i '/first/d' desk/list.txt");
+        (await Holds(lab, "home_file_lacks_line", "desk/list.txt", "first line")).Should().BeTrue();
+
+        Type(lab, "rm desk/list.txt");
+        (await Holds(lab, "home_file_lacks_line", "desk/list.txt", "first line")).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("/etc/passwd")]
     [InlineData("../x")]
