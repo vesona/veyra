@@ -7,81 +7,141 @@ namespace Veyra.Labs.Simulated;
 /// <summary>grep, and the regular expressions it shares with sed and awk.</summary>
 public sealed partial class SimCommands
 {
+    /// <summary>What the words after "grep" asked for. Flags are kept as their short letters.</summary>
+    private sealed class GrepRequest
+    {
+        public HashSet<char> Flags { get; } = [];
+        public List<string> Patterns { get; } = [];
+        public List<string> Operands { get; } = [];
+        public int After { get; set; }
+        public int Before { get; set; }
+        public int Limit { get; set; } = int.MaxValue;
+
+        public bool Has(char flag) => Flags.Contains(flag);
+    }
+
+    private const string GrepUsage = "Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.";
+
+    // grep in three steps: read the options, read the files, print the lines that match.
     private Result GrepCommand(List<string> args, string stdin, string user)
     {
-        const string Usage = "Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.";
-        var options = new HashSet<char>();
-        var patterns = new List<string>();
-        var operands = new List<string>();
-        int after = 0, before = 0;
-        var limit = int.MaxValue;
+        var request = new GrepRequest();
+        if (ReadGrepOptions(args, request) is { } wrong) return wrong;
+
+        var tests = new List<Regex>();
+        if (CompileGrepPatterns(request, tests) is { } badPattern) return badPattern;
+
+        var errors = new StringBuilder();
+        var sources = GrepSources(request, stdin, user, errors);
+        var output = new StringBuilder();
+        var found = PrintMatches(request, tests, sources, output);
+
+        // grep -q stops at the first match, so an unreadable file after it does not count.
+        var code = found && request.Has('q') ? 0 : errors.Length > 0 ? 2 : found ? 0 : 1;
+        return new Result(output.ToString(), code, request.Has('s') ? "" : errors.ToString());
+    }
+
+    /// <summary>Fills the request from the arguments, or returns what grep complains of.</summary>
+    private static Result? ReadGrepOptions(List<string> args, GrepRequest request)
+    {
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
-            if (a == "--") { operands.AddRange(args.Skip(i + 1)); break; }
+            if (a == "--") { request.Operands.AddRange(args.Skip(i + 1)); break; }
             if (a.StartsWith("--", StringComparison.Ordinal))
             {
                 var (name, value) = a.Contains('=') ? (a[..a.IndexOf('=')], a[(a.IndexOf('=') + 1)..]) : (a, null);
-                var letter = name switch
-                {
-                    "--ignore-case" => 'i', "--invert-match" => 'v', "--count" => 'c', "--line-number" => 'n', "--recursive" => 'r',
-                    "--extended-regexp" => 'E', "--fixed-strings" => 'F', "--word-regexp" => 'w', "--line-regexp" => 'x', "--quiet" or "--silent" => 'q',
-                    "--files-with-matches" => 'l', "--files-without-match" => 'L', "--only-matching" => 'o', "--with-filename" => 'H',
-                    "--no-filename" => 'h', "--no-messages" => 's', "--color" or "--colour" => ' ', "--regexp" => 'e', _ => '?',
-                };
-                if (letter == '?') return Fail($"grep: unrecognized option '{a}'\n{Usage}", 2);
-                if (letter == 'e') patterns.Add(value ?? (i + 1 < args.Count ? args[++i] : ""));
-                else if (letter != ' ') options.Add(letter);
+                var letter = GrepLetter(name);
+                if (letter == '?') return Fail($"grep: unrecognized option '{a}'\n{GrepUsage}", 2);
+                if (letter == 'e') request.Patterns.Add(value ?? (i + 1 < args.Count ? args[++i] : ""));
+                else if (letter != ' ') request.Flags.Add(letter);
                 continue;
             }
-            if (a.Length < 2 || a[0] != '-') { operands.Add(a); continue; }
+            if (a.Length < 2 || a[0] != '-') { request.Operands.Add(a); continue; }
+
+            // Several short flags may be written together, as in -in.
             for (var j = 1; j < a.Length; j++)
             {
                 var o = a[j];
                 if (o is 'e' or 'A' or 'B' or 'C' or 'm')
                 {
+                    // These take a value: the rest of this word, or else the next one.
                     var value = j + 1 < a.Length ? a[(j + 1)..] : i + 1 < args.Count ? args[++i] : null;
-                    if (value is null) return Fail($"grep: option requires an argument -- '{o}'\n{Usage}", 2);
-                    if (o == 'e') patterns.Add(value);
+                    if (value is null) return Fail($"grep: option requires an argument -- '{o}'\n{GrepUsage}", 2);
+                    if (o == 'e') request.Patterns.Add(value);
                     else if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
-                        return Fail(o == 'm' ? $"grep: invalid max count" : $"grep: {value}: invalid context length argument", 2);
-                    else if (o == 'A') after = n;
-                    else if (o == 'B') before = n;
-                    else if (o == 'C') after = before = n;
-                    else limit = n;
+                        return Fail(o == 'm' ? "grep: invalid max count" : $"grep: {value}: invalid context length argument", 2);
+                    else if (o == 'A') request.After = n;
+                    else if (o == 'B') request.Before = n;
+                    else if (o == 'C') request.After = request.Before = n;
+                    else request.Limit = n;
                     break;
                 }
-                if (!"ivcnrREFwxqlLoHhsPGI".Contains(o)) return Fail($"grep: invalid option -- '{o}'\n{Usage}", 2);
-                options.Add(o == 'R' ? 'r' : o);
+                if (!"ivcnrREFwxqlLoHhsPGI".Contains(o)) return Fail($"grep: invalid option -- '{o}'\n{GrepUsage}", 2);
+                request.Flags.Add(o == 'R' ? 'r' : o);
             }
         }
-        if (patterns.Count == 0)
-        {
-            if (operands.Count == 0) return Fail(Usage, 2);
-            patterns.Add(operands[0]);
-            operands.RemoveAt(0);
-        }
 
-        var recursive = options.Contains('r');
-        var regexOptions = (options.Contains('i') ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.CultureInvariant;
-        var tests = new List<Regex>();
+        // Without -e, the first word that is not an option is the pattern.
+        if (request.Patterns.Count == 0)
+        {
+            if (request.Operands.Count == 0) return Fail(GrepUsage, 2);
+            request.Patterns.Add(request.Operands[0]);
+            request.Operands.RemoveAt(0);
+        }
+        return null;
+    }
+
+    /// <summary>The short letter a long option stands for: ' ' for one with no effect here, '?' for one grep does not have.</summary>
+    private static char GrepLetter(string longName) => longName switch
+    {
+        "--ignore-case" => 'i',
+        "--invert-match" => 'v',
+        "--count" => 'c',
+        "--line-number" => 'n',
+        "--recursive" => 'r',
+        "--extended-regexp" => 'E',
+        "--fixed-strings" => 'F',
+        "--word-regexp" => 'w',
+        "--line-regexp" => 'x',
+        "--quiet" or "--silent" => 'q',
+        "--files-with-matches" => 'l',
+        "--files-without-match" => 'L',
+        "--only-matching" => 'o',
+        "--with-filename" => 'H',
+        "--no-filename" => 'h',
+        "--no-messages" => 's',
+        "--color" or "--colour" => ' ',
+        "--regexp" => 'e',
+        _ => '?',
+    };
+
+    private static Result? CompileGrepPatterns(GrepRequest request, List<Regex> tests)
+    {
+        var regexOptions = (request.Has('i') ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.CultureInvariant;
         // Each pattern may itself hold several, one per line.
-        foreach (var pattern in patterns.SelectMany(p => p.Split('\n')))
+        foreach (var pattern in request.Patterns.SelectMany(p => p.Split('\n')))
         {
             var problem = "";
-            var source = options.Contains('F') ? Regex.Escape(pattern)
-                : options.Contains('P') ? PerlRegex(pattern)
-                : PosixRegex(pattern, extended: options.Contains('E'), out problem);
+            var source = request.Has('F') ? Regex.Escape(pattern)
+                : request.Has('P') ? PerlRegex(pattern)
+                : PosixRegex(pattern, extended: request.Has('E'), out problem);
             if (source is null) return Fail($"grep: {problem}", 2);
-            if (options.Contains('x')) source = $"^(?:{source})$";
-            else if (options.Contains('w')) source = $@"(?<![\w])(?:{source})(?![\w])";
+            if (request.Has('x')) source = $"^(?:{source})$";
+            else if (request.Has('w')) source = $@"(?<![\w])(?:{source})(?![\w])";
             try { tests.Add(new Regex(source, regexOptions, TimeSpan.FromMilliseconds(100))); }
             catch (ArgumentException) { return Fail("grep: Invalid regular expression", 2); }
         }
+        return null;
+    }
 
+    /// <summary>The name and text of everything to search. What cannot be read goes to <paramref name="errors"/>.</summary>
+    private List<(string Name, string Content)> GrepSources(GrepRequest request, string stdin, string user, StringBuilder errors)
+    {
+        var recursive = request.Has('r');
+        var operands = request.Operands;
         var sources = new List<(string Name, string Content)>();
-        var errors = new StringBuilder();
-        var quietErrors = options.Contains('s');
+
         void Add(string name, string path)
         {
             var real = Follow(path);
@@ -89,15 +149,18 @@ public sealed partial class SimCommands
             {
                 if (!recursive) { errors.Append($"grep: {name}: Is a directory\n"); return; }
                 if (!Reachable(real, user) || !machine.Allows(dir, user, 5)) { errors.Append($"grep: {name}: Permission denied\n"); return; }
+                // grep -r with no file searches ".", and leaves "./" off the names it prints.
+                var folder = name == "." && operands.Count == 0 ? "" : name.TrimEnd('/') + "/";
                 foreach (var child in Children(real).ToList())
                     if (machine.Files[child].Link is null)
-                        Add((name == "." && operands.Count == 0 ? "" : name.TrimEnd('/') + "/") + child[(child.LastIndexOf('/') + 1)..], child);
+                        Add(folder + child[(child.LastIndexOf('/') + 1)..], child);
                 return;
             }
             var (content, error) = Read(path, user);
             if (error is null) sources.Add((name, content!));
             else errors.Append($"grep: {name}: {error}\n");
         }
+
         if (operands.Count == 0 && recursive) Add(".", Full("."));
         else if (operands.Count == 0) sources.Add(("(standard input)", stdin));
         foreach (var name in operands)
@@ -105,32 +168,44 @@ public sealed partial class SimCommands
             if (name == "-") sources.Add(("(standard input)", stdin));
             else Add(name, Full(name));
         }
-        var named = (operands.Count > 1 || recursive || options.Contains('H')) && !options.Contains('h');
+        return sources;
+    }
 
-        var output = new StringBuilder();
+    /// <summary>Writes what grep prints for each source, and says whether any line matched.</summary>
+    private static bool PrintMatches(GrepRequest request, List<Regex> tests, List<(string Name, string Content)> sources, StringBuilder output)
+    {
+        var named = (request.Operands.Count > 1 || request.Has('r') || request.Has('H')) && !request.Has('h');
+        var inverted = request.Has('v');
         var found = false;
         foreach (var (name, content) in sources)
         {
             var lines = Lines(content);
             var hits = new List<int>();
-            for (var n = 0; n < lines.Count && hits.Count < limit; n++)
-                if (tests.Any(t => t.IsMatch(lines[n])) != options.Contains('v')) hits.Add(n);
+            for (var n = 0; n < lines.Count && hits.Count < request.Limit; n++)
+                if (tests.Any(t => t.IsMatch(lines[n])) != inverted) hits.Add(n);
             found |= hits.Count > 0;
-            if (options.Contains('q')) continue;
-            if (options.Contains('l')) { if (hits.Count > 0) output.Append(name).Append('\n'); continue; }
-            if (options.Contains('L')) { if (hits.Count == 0) output.Append(name).Append('\n'); continue; }
-            if (options.Contains('c')) { output.Append(named ? name + ":" : "").Append(hits.Count).Append('\n'); continue; }
+
+            // These flags print the file's name or a count instead of the lines.
+            if (request.Has('q')) continue;
+            if (request.Has('l')) { if (hits.Count > 0) output.Append(name).Append('\n'); continue; }
+            if (request.Has('L')) { if (hits.Count == 0) output.Append(name).Append('\n'); continue; }
+            if (request.Has('c')) { output.Append(named ? name + ":" : "").Append(hits.Count).Append('\n'); continue; }
+
+            // The matching lines, with the lines of context around them.
             var shown = new SortedSet<int>();
             foreach (var hit in hits)
-                for (var n = Math.Max(0, hit - before); n <= Math.Min(lines.Count - 1, hit + after); n++) shown.Add(n);
+                for (var n = Math.Max(0, hit - request.Before); n <= Math.Min(lines.Count - 1, hit + request.After); n++) shown.Add(n);
             var last = -2;
             foreach (var n in shown)
             {
-                if ((after > 0 || before > 0) && last >= 0 && n > last + 1) output.Append("--\n");
+                // "--" separates groups of lines that are not next to each other.
+                if ((request.After > 0 || request.Before > 0) && last >= 0 && n > last + 1) output.Append("--\n");
                 last = n;
                 var match = hits.Contains(n);
-                var label = (named ? name + (match ? ":" : "-") : "") + (options.Contains('n') ? $"{n + 1}{(match ? ":" : "-")}" : "");
-                if (options.Contains('o') && !options.Contains('v'))
+                // ':' marks a matching line and '-' a line of context.
+                var mark = match ? ':' : '-';
+                var label = (named ? $"{name}{mark}" : "") + (request.Has('n') ? $"{n + 1}{mark}" : "");
+                if (request.Has('o') && !inverted)
                 {
                     if (!match) continue;
                     foreach (var piece in Longest(tests, lines[n]))
@@ -139,9 +214,7 @@ public sealed partial class SimCommands
                 else output.Append(label).Append(lines[n]).Append('\n');
             }
         }
-        // grep -q stops at the first match, so an unreadable file after it does not count.
-        var code = found && options.Contains('q') ? 0 : errors.Length > 0 ? 2 : found ? 0 : 1;
-        return new Result(output.ToString(), code, quietErrors ? "" : errors.ToString());
+        return found;
     }
 
     /// <summary>

@@ -123,6 +123,7 @@ public sealed partial class SimCommands(SimMachine machine)
         return result with { Error = errors };
     }
 
+    /// <summary>Runs one command, its words already filled in. This switch is where a command's name leads to its code.</summary>
     private Result Execute(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
@@ -130,137 +131,187 @@ public sealed partial class SimCommands(SimMachine machine)
         var rest = args.Skip(1).ToList();
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
+        // Rocky Linux answers some commands its own way.
         if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
         if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
 
         switch (command)
         {
+            // ---- the shell itself ----
             // Each of these runs the rest of the line by calling this again, so a line of thousands would end the app.
             case "sudo" or "command" when rest.Count(a => a is "sudo" or "command") > 32:
                 return Fail($"{command}: too many commands inside one another");
-            case "sudo":
-                if (rest is ["-l", ..]) return SudoList(rest[1..], user);
-                var runAs = "root";
-                while (rest.Count > 0 && rest[0].StartsWith('-'))
-                {
-                    if (rest[0] == "-u" && rest.Count > 1) { runAs = rest[1]; rest.RemoveAt(0); }
-                    rest.RemoveAt(0);
-                }
-                if (!machine.UserExists(runAs)) return Fail($"sudo: unknown user {runAs}");
-                // Only the learner is in the sudo group.
-                if (user is not ("root" or SimMachine.Learner)) return Fail($"{user} is not in the sudoers file.");
-                return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(rest, stdin, runAs);
-            case "help": return Help(operands);
-            case "passwd":
-                return Passwd(rest, user);
-            case "chage":
-                return Chage(rest, user);
-            case "whoami": return new Result(user + "\n");
-            case "id":
-                var who = operands.FirstOrDefault() ?? user;
-                if (!machine.UserExists(who)) return Fail($"id: ‘{who}’: no such user");
-                if (flags.Contains("-nG") || flags.Contains("-Gn")) return new Result(string.Join(' ', machine.GroupsOf(who)) + "\n");
-                if (flags.Contains("-G")) return new Result(string.Join(' ', machine.GroupsOf(who).Select(Id)) + "\n");
-                if (flags.Contains("-u") || flags.Contains("-g")) return new Result($"{Id(who)}\n");
-                if (flags.Contains("-un") || flags.Contains("-gn")) return new Result($"{who}\n");
-                return new Result($"uid={Id(who)}({who}) gid={Id(who)}({machine.GroupsOf(who).First()}) groups={string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"))}\n");
-            case "groups":
-                var member = operands.FirstOrDefault() ?? user;
-                if (!machine.UserExists(member)) return Fail($"groups: ‘{member}’: no such user");
-                // Asked about a name, groups says whose they are.
-                return new Result((operands.Count > 0 ? $"{member} : " : "") + string.Join(' ', machine.GroupsOf(member)) + "\n");
-            case "export": return Export(rest);
-            case "exit":
-                _exiting = true;
-                return new Result("", rest.Count > 0 && int.TryParse(rest[0], out var status) ? status & 0xFF : _status);
-            case "diff": return Diff(rest, stdin, user);
-            case "xargs": return Xargs(rest, stdin, user);
-            case "tar": return Tar(rest, stdin, user);
-            case "su": return Su(rest, user);
-            case "apt" or "apt-get": return Apt(command, rest, user);
-            case "unset": return Unset(rest);
+            case "sudo": return Sudo(rest, stdin, user);
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
-            case "sleep":
-                if (rest.Count == 0) return Missing("sleep", "missing operand");
-                // Nothing here takes time, so there is nothing to wait for.
-                return rest.FirstOrDefault(a => !SleepTime().IsMatch(a)) is { } odd ? Missing("sleep", $"invalid time interval ‘{odd}’") : new Result("");
-            case "usermod" or "gpasswd": return Membership(command, rest, user);
-            case "chsh": return Chsh(rest, user);
-            case "adduser": return AddUser(rest, user);
-            case "addgroup": return rest.Count(a => !a.StartsWith('-')) == 2 ? AddUser(rest, user) : GroupAdd(rest, user);
-            case "deluser": return DelUser(rest, user);
-            case "visudo": return Visudo(rest, user);
-            case "test" or "[": return Test(rest, user, command);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
                 return Child().RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);
-            case "cmp": return Compare(operands, flags, user);
-            case "touch": return Touch(operands, user, !flags.Any(f => f == "--no-create" || (!f.StartsWith("--") && f.Contains('c'))));
-            case "rm": return Told(command, flags, operands, () => Remove(operands, user, flags.Any(f => f.Contains('f')), flags.Any(f => f.Contains('r') || f.Contains('R'))));
-            case "find": return Find(rest, user);
-            case "truncate": return Truncate(rest, user);
-            case "mkdir": return Told(command, flags, operands, () => MakeDirectory([.. rest.Where(a => a is not ("-v" or "--verbose")).Select(a => a is "-pv" or "-vp" ? "-p" : a)], user));
-            case "cp":
-                bool Has(string letters, params string[] names) => flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
-                return Told(command, flags, operands, () => Copy(operands, user, how));
-            case "install": return Install(rest, user);
-            case "rsync": return Rsync(rest, user);
-            case "groupadd": return GroupAdd(rest, user);
-            case "useradd": return UserAdd(rest, user);
-            case "hostname": return Hostname(rest);
-            case "pwd": return new Result(Cwd + "\n");
+            case "help": return Help(operands);
+            case "type": return TypeOf(rest, user);
+            case "export": return Export(rest);
+            case "unset": return Unset(rest);
+            case "exit":
+                _exiting = true;
+                return new Result("", rest.Count > 0 && int.TryParse(rest[0], out var status) ? status & 0xFF : _status);
+            case "test" or "[": return Test(rest, user, command);
+            case "true": return new Result("");
+            case "false": return new Result("", 1);
+            case "sleep": return Sleep(rest);
+            case "xargs": return Xargs(rest, stdin, user);
             case "echo": return Echo(rest);
             case "printf": return Printf(rest);
-            case "df": return Df(rest);
-            case "du": return Du(rest, user);
+
+            // ---- accounts ----
+            case "whoami": return new Result(user + "\n");
+            case "id": return IdOf(operands.FirstOrDefault() ?? user, flags);
+            case "groups": return GroupsCommand(operands, user);
+            case "su": return Su(rest, user);
+            case "passwd": return Passwd(rest, user);
+            case "chage": return Chage(rest, user);
+            case "chsh": return Chsh(rest, user);
+            case "usermod" or "gpasswd": return Membership(command, rest, user);
+            case "useradd": return UserAdd(rest, user);
+            case "adduser": return AddUser(rest, user);
+            case "groupadd": return GroupAdd(rest, user);
+            case "addgroup": return rest.Count(a => !a.StartsWith('-')) == 2 ? AddUser(rest, user) : GroupAdd(rest, user);
+            case "deluser": return DelUser(rest, user);
+            case "visudo": return Visudo(rest, user);
+            case "getent": return Getent(operands);
+
+            // ---- files and folders ----
+            case "pwd": return new Result(Cwd + "\n");
             case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? "~", user);
             case "ls": return ListAll(operands, flags, user);
+            case "find": return Find(rest, user);
+            case "touch":
+                var create = !flags.Any(f => f == "--no-create" || (!f.StartsWith("--") && f.Contains('c')));
+                return Touch(operands, user, create);
+            case "mkdir":
+                // -v is handled by Told, and -pv is -p with it.
+                List<string> words = [.. rest.Where(a => a is not ("-v" or "--verbose")).Select(a => a is "-pv" or "-vp" ? "-p" : a)];
+                return Told(command, flags, operands, () => MakeDirectory(words, user));
+            case "rm":
+                var force = flags.Any(f => f.Contains('f'));
+                var recursive = flags.Any(f => f.Contains('r') || f.Contains('R'));
+                return Told(command, flags, operands, () => Remove(operands, user, force, recursive));
+            case "rmdir": return RemoveFolder(rest, user);
+            case "cp":
+                bool Has(string letters, params string[] names) =>
+                    flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
+                return Told(command, flags, operands, () => Copy(operands, user, how));
+            case "mv": return Told(command, flags, operands, () => Move(operands, user, MayReplace(flags, stdin)));
+            case "ln": return MakeLink(rest, user);
+            case "readlink": return ReadLink(rest);
+            case "install": return Install(rest, user);
+            case "rsync": return Rsync(rest, user);
+            case "tar": return Tar(rest, stdin, user);
+            case "truncate": return Truncate(rest, user);
+            case "chmod": return Chmod(rest, user);
+            case "chown" or "chgrp":
+                var deep = flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R')));
+                return Chown(command, operands, user, deep);
+            case "stat": return StatAll(rest, user);
+            case "file": return FileKind(operands, user);
+            case "basename": return BaseName(rest);
+            case "dirname": return DirName(operands);
+            case "df": return Df(rest);
+            case "du": return Du(rest, user);
+
+            // ---- reading and changing text ----
             case "cat": return Cat(rest, stdin, user);
+            case "less" or "more": return operands.Count == 0 ? new Result(stdin) : Page(command, operands, user);
             case "head" or "tail": return HeadTail(command, rest, stdin, user);
             case "grep": return GrepCommand(rest, stdin, user);
-            case "tee":
-                var appendTee = flags.Contains("-a");
-                // As the real one: a file that cannot be written is reported, and the text still goes on.
-                var unwritten = new StringBuilder();
-                foreach (var target in operands)
-                    if (Write(Full(target), stdin, user, appendTee) is { } why) unwritten.Append($"tee: {target}: {why}\n");
-                return new Result(stdin, unwritten.Length > 0 ? 1 : 0, unwritten.ToString());
             case "sed": return Sed(rest, stdin, user);
-            case "chmod": return Chmod(rest, user);
-            case "chown" or "chgrp": return Chown(command, operands, user, flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R'))));
-            case "stat": return StatAll(rest, user);
+            case "diff": return Diff(rest, stdin, user);
+            case "cmp": return Compare(operands, flags, user);
+            case "tee": return Tee(operands, stdin, user, append: flags.Contains("-a"));
             case "sha256sum": return Sha(operands, user);
-            case "getent": return Getent(operands);
+
+            // ---- the server: network, services, packages ----
+            case "hostname": return Hostname(rest);
             case "ping": return Ping(operands);
             case "curl": return Curl(rest);
             case "nft": return Nft(rest, user);
             case "systemctl": return Systemctl(operands, flags, rest, user);
             case "journalctl": return Journalctl(rest, user);
-            case "mv": return Told(command, flags, operands, () => Move(operands, user, MayReplace(flags, stdin)));
-            case "true": return new Result("");
-            case "false": return new Result("", 1);
-            case "less" or "more": return operands.Count == 0 ? new Result(stdin) : Page(command, operands, user);
-            case "file": return FileKind(operands, user);
-            case "basename": return BaseName(rest);
-            case "dirname": return DirName(operands);
-            case "type": return TypeOf(rest, user);
-            case "ln": return MakeLink(rest, user);
-            case "readlink": return ReadLink(rest);
-            case "rmdir": return RemoveFolder(rest, user);
+            case "apt" or "apt-get": return Apt(command, rest, user);
+
+            // ---- everything else ----
             default:
+                // A path such as ./backup.sh runs a script file.
                 if (command.Contains('/') && Script(command, rest, stdin, user) is { } ran) return ran;
-                return TextTools(command, rest, stdin, user) ?? SystemTools(command, rest, stdin, user) ?? NetworkTools(command, rest, stdin, user)
-                    ?? (command is "python3" or "python" or "sh" or "bash"
-                        ? Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126)
-                        : Fail(NotSimulated.Contains(command)
-                            // A real server has these, so "not found" alone would teach the wrong thing.
-                            ? $"{command}: the simulated server does not have this command"
-                            : $"{command}: command not found", 127));
+                return TextTools(command, rest, stdin, user)
+                    ?? SystemTools(command, rest, stdin, user)
+                    ?? NetworkTools(command, rest, stdin, user)
+                    ?? Unknown(command);
         }
+    }
+
+    private Result Unknown(string command)
+    {
+        if (command is "python3" or "python" or "sh" or "bash")
+            return Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126);
+        // A real server has some of these, so "not found" alone would teach the wrong thing.
+        return Fail(NotSimulated.Contains(command)
+            ? $"{command}: the simulated server does not have this command"
+            : $"{command}: command not found", 127);
+    }
+
+    private Result Sudo(List<string> rest, string stdin, string user)
+    {
+        if (rest is ["-l", ..]) return SudoList(rest[1..], user);
+        var runAs = "root";
+        while (rest.Count > 0 && rest[0].StartsWith('-'))
+        {
+            if (rest[0] == "-u" && rest.Count > 1) { runAs = rest[1]; rest.RemoveAt(0); }
+            rest.RemoveAt(0);
+        }
+        if (!machine.UserExists(runAs)) return Fail($"sudo: unknown user {runAs}");
+        // Only the learner is in the sudo group.
+        if (user is not ("root" or SimMachine.Learner)) return Fail($"{user} is not in the sudoers file.");
+        return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(rest, stdin, runAs);
+    }
+
+    private static Result Sleep(List<string> rest)
+    {
+        if (rest.Count == 0) return Missing("sleep", "missing operand");
+        // Nothing here takes time, so there is nothing to wait for.
+        return rest.FirstOrDefault(a => !SleepTime().IsMatch(a)) is { } odd
+            ? Missing("sleep", $"invalid time interval ‘{odd}’")
+            : new Result("");
+    }
+
+    private Result IdOf(string who, List<string> flags)
+    {
+        if (!machine.UserExists(who)) return Fail($"id: ‘{who}’: no such user");
+        if (flags.Contains("-nG") || flags.Contains("-Gn")) return new Result(string.Join(' ', machine.GroupsOf(who)) + "\n");
+        if (flags.Contains("-G")) return new Result(string.Join(' ', machine.GroupsOf(who).Select(Id)) + "\n");
+        if (flags.Contains("-u") || flags.Contains("-g")) return new Result($"{Id(who)}\n");
+        if (flags.Contains("-un") || flags.Contains("-gn")) return new Result($"{who}\n");
+        var groups = string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"));
+        return new Result($"uid={Id(who)}({who}) gid={Id(who)}({machine.GroupsOf(who).First()}) groups={groups}\n");
+    }
+
+    private Result GroupsCommand(List<string> operands, string user)
+    {
+        var member = operands.FirstOrDefault() ?? user;
+        if (!machine.UserExists(member)) return Fail($"groups: ‘{member}’: no such user");
+        // Asked about a name, groups says whose they are.
+        return new Result((operands.Count > 0 ? $"{member} : " : "") + string.Join(' ', machine.GroupsOf(member)) + "\n");
+    }
+
+    private Result Tee(List<string> targets, string stdin, string user, bool append)
+    {
+        // As the real one: a file that cannot be written is reported, and the text still goes on.
+        var unwritten = new StringBuilder();
+        foreach (var target in targets)
+            if (Write(Full(target), stdin, user, append) is { } why) unwritten.Append($"tee: {target}: {why}\n");
+        return new Result(stdin, unwritten.Length > 0 ? 1 : 0, unwritten.ToString());
     }
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
@@ -343,7 +394,9 @@ public sealed partial class SimCommands(SimMachine machine)
         lock (machine.Gate)
         {
             path = Follow(path);
-            if (IsAccountFile(path)) return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, and keep sudo rules in /etc/sudoers.d";
+            if (IsAccountFile(path))
+                return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
+                    + "and keep sudo rules in /etc/sudoers.d";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
             if (machine.Files.TryGetValue(path, out var file))
             {
@@ -357,7 +410,8 @@ public sealed partial class SimCommands(SimMachine machine)
             if (!dir.IsDirectory) return "Not a directory";
             if (!Reachable(path, user) || !machine.Allows(dir, user, 2)) return "Permission denied";
             // A setgid folder hands its group to what is made inside it.
-            machine.Files[path] = new SimFile { Content = content, Owner = user, Group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : user, Modified = machine.Now };
+            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : user;
+            machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
             return null;
         }
     }
@@ -392,8 +446,10 @@ public sealed partial class SimCommands(SimMachine machine)
     public IEnumerable<(string Name, bool IsDirectory)> Listable(string directory, string user)
     {
         var path = Resolve(Full(directory), followLast: true);
-        if (!machine.Files.TryGetValue(path, out var folder) || !folder.IsDirectory || !machine.Allows(folder, user, 4) || !Reachable(path, user)) return [];
-        return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], machine.Files.GetValueOrDefault(Resolve(p, followLast: true)) is { IsDirectory: true }));
+        if (!machine.Files.TryGetValue(path, out var folder) || !folder.IsDirectory || !machine.Allows(folder, user, 4) || !Reachable(path, user))
+            return [];
+        bool IsFolder(string child) => machine.Files.GetValueOrDefault(Resolve(child, followLast: true)) is { IsDirectory: true };
+        return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], IsFolder(p)));
     }
 
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
