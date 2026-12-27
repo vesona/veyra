@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Text;
@@ -25,6 +26,8 @@ public sealed record SimScriptRun(string Output, string Error, int Code);
 internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 {
     private const int MostOutput = 200_000, MostCommands = 5000;
+    // However busy the threads are, a script past its time is stopped after this long.
+    private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
             "column", "nl", "rev", "tac"];
@@ -68,10 +71,17 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         }, _stop.Token);
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
         // The time is watched from this thread, since a timer needs a free thread too.
+        var whole = Stopwatch.StartNew();
         while (!_work.IsCompleted)
         {
             if (_work.TryTake(out var work, 250)) work();
             if (_stop.IsCancellationRequested || !_clock.Expired()) continue;
+            // A script waiting for a free thread between two commands is not going round either.
+            if (!_clock.NeverStarted && whole.Elapsed < MostWaited && !ThreadFree())
+            {
+                _clock.Started();
+                continue;
+            }
             _stop.Cancel();
             if (!_clock.NeverStarted) continue;
             _work.CompleteAdding();
@@ -98,6 +108,14 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         {
             _stop.Dispose();
         }
+    }
+
+    // Whether work handed to the shared threads is picked up at once.
+    private static bool ThreadFree()
+    {
+        var ran = new TaskCompletionSource();
+        ThreadPool.UnsafeQueueUserWorkItem(static done => done.SetResult(), ran, preferLocal: false);
+        return ran.Task.Wait(TimeSpan.FromSeconds(1));
     }
 
     // Queues work on the machine for the thread that holds its lock, and waits for the answer.
