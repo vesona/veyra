@@ -1,3 +1,4 @@
+using System.Text;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -158,7 +159,14 @@ public sealed partial class SimCommands
             contents[i] = file.Content;
         }
         if (contents[0] == contents[1]) return new Result("");
-        return new Result(flags.Contains("-s") ? "" : $"{operands[0]} {operands[1]} differ\n", 1);
+        var shorter = Math.Min(contents[0].Length, contents[1].Length);
+        var at = 0;
+        while (at < shorter && contents[0][at] == contents[1][at]) at++;
+        if (at == shorter)
+            return new Result("", 1, flags.Contains("-s") ? "" : $"cmp: EOF on {operands[contents[0].Length == at ? 0 : 1]} after byte {Encoding.UTF8.GetByteCount(contents[0].AsSpan(0, at))}\n");
+        var line = contents[0].AsSpan(0, at).Count('\n') + 1;
+        var position = Encoding.UTF8.GetByteCount(contents[0].AsSpan(0, at)) + 1;
+        return new Result(flags.Contains("-s") ? "" : $"{operands[0]} {operands[1]} differ: byte {position}, line {line}\n", 1);
     }
 
     private Result Touch(List<string> operands, string user, bool create)

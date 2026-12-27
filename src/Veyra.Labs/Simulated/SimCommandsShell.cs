@@ -76,7 +76,7 @@ public sealed partial class SimCommands
             if (!token.Operator)
             {
                 if (args.Count == 0 && Assigned(token.Text) is { } variable)
-                    assignments.Add((variable, string.Concat(Expand(token.Text[(variable.Length + 1)..].Replace(SubMark, QuotedSubMark), user))));
+                    assignments.Add((variable, string.Concat(Expand(token.Text[(variable.Length + 1)..].Replace(SubMark, QuotedSubMark).Replace(SplitVarMark, VarMark), user))));
                 else args.AddRange(Expand(token.Text, user));
                 continue;
             }
@@ -187,7 +187,7 @@ public sealed partial class SimCommands
 
     /// <summary>The word as it was typed, for messages.</summary>
     private static string Show(string word) =>
-        Regex.Replace(word, $"{VarMark}([^{VarEnd}]*){VarEnd}", "$$$1").Replace(StarMark, '*').Replace(AnyMark, '?').Replace(SetMark, '[').Replace(HomeMark, '~');
+        Regex.Replace(word.Replace(SplitVarMark, VarMark), $"{VarMark}([^{VarEnd}]*){VarEnd}", "$$$1").Replace(StarMark, '*').Replace(AnyMark, '?').Replace(SetMark, '[').Replace(HomeMark, '~');
 
     /// <summary>Fills in the variables and ~ of a word, then matches any unquoted * or ? against the files.</summary>
     /// <summary>Whether a word names files by pattern: an unquoted *, ? or a closed [set].</summary>
@@ -222,6 +222,13 @@ public sealed partial class SimCommands
         if (word.Contains(SubMark) || word.Contains(QuotedSubMark))
         {
             var filled = Substitute(word, user, split: true);
+            return [.. filled.Split(FieldBreak, StringSplitOptions.RemoveEmptyEntries).SelectMany(part => Expand(part, user))];
+        }
+
+        if (word.Contains(SplitVarMark))
+        {
+            var filled = Regex.Replace(word, $"{SplitVarMark}([^{VarEnd}]*){VarEnd}",
+                m => string.Join(FieldBreak, Value(m.Groups[1].Value, user).Split((char[])[' ', '\t', '\n'])));
             return [.. filled.Split(FieldBreak, StringSplitOptions.RemoveEmptyEntries).SelectMany(part => Expand(part, user))];
         }
 
@@ -845,7 +852,7 @@ public sealed partial class SimCommands
                     continue;
                 }
                 if (format[i] != '%') { output.Append(format[i]); continue; }
-                var spec = Regex.Match(format[(i + 1)..], @"\A([-0 +]*)(\d*)(\.\d*)?([sdibcxXo%])");
+                var spec = Regex.Match(format[(i + 1)..], @"\A([-0 +]*)(\d*)(\.\d*)?([sdibcxXof%])");
                 if (!spec.Success) { output.Append('%'); continue; }
                 i += spec.Length;
                 var conversion = spec.Groups[4].Value[0];
@@ -869,6 +876,16 @@ public sealed partial class SimCommands
                     };
                     if (spec.Groups[1].Value.Contains('0') && !spec.Groups[1].Value.Contains('-') && int.TryParse(spec.Groups[2].Value, out var zeros))
                         text = text.StartsWith('-') ? "-" + text[1..].PadLeft(Math.Max(0, zeros - 1), '0') : text.PadLeft(zeros, '0');
+                }
+                else if (conversion == 'f')
+                {
+                    if (!double.TryParse(value ?? "0", NumberStyles.Float, CultureInfo.InvariantCulture, out var real))
+                    {
+                        errors.Append($"bash: printf: {value}: invalid number\n");
+                        real = 0;
+                    }
+                    var places = spec.Groups[3].Success ? int.Parse("0" + spec.Groups[3].Value[1..], CultureInfo.InvariantCulture) : 6;
+                    text = real.ToString("F" + Math.Min(places, 20), CultureInfo.InvariantCulture);
                 }
                 else if (conversion == 'c') text = value is { Length: > 0 } ? value[..1] : "";
                 else

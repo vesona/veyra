@@ -99,6 +99,45 @@ public sealed partial class SimCommands
     // Single quotes keep a "$1" for awk; anywhere else the shell would have to fill it in.
     private static bool Unrun(string line) => UnrunParameter().IsMatch(Quoted().Replace(line, "''"));
 
+    /// <summary>The part of bash a statement needs that a shell line here does not have, or null.</summary>
+    private static string? Lacking(string statement)
+    {
+        var bare = Quoted().Replace(statement, "''");
+        return FirstWord(statement) is "while" or "until" or "case" or "select" or "function" or "break" or "continue" ? FirstWord(statement)
+            : statement.StartsWith("[[", StringComparison.Ordinal) ? "[[ ]]"
+            : statement.StartsWith("((", StringComparison.Ordinal) ? "(( ))"
+            : statement.StartsWith('(') ? "subshells in ( )"
+            : FunctionStart().IsMatch(bare) ? "functions"
+            : HereDocument().IsMatch(bare) ? "here-documents (<<)"
+            : bare.Contains("<(", StringComparison.Ordinal) ? "<( )"
+            : null;
+    }
+
+    private Result Unsupported(string lacking)
+    {
+        _status = 2;
+        return Fail($"The simulated server does not have {lacking} in a shell line. It has for, if, [ ] and $(( )).", 2);
+    }
+
+    /// <summary>Says what a plain line needs that is not here, rather than printing something a real shell would not.</summary>
+    private Result? Refused(string line)
+    {
+        foreach (var statement in Statements(line))
+            if ((Lacking(statement) ?? (ChangedParameter().IsMatch(Quoted().Replace(statement, "''")) ? "${name:...}" : null)) is { } lacking)
+                return Unsupported(lacking);
+        return null;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[A-Za-z_]\w*\s*\(\)")]
+    private static partial System.Text.RegularExpressions.Regex FunctionStart();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<!<)<<(?!<)")]
+    private static partial System.Text.RegularExpressions.Regex HereDocument();
+
+    // ${#name}, ${name:-other} and the like, but not ${name}.
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<!\\)\$\{(?!([A-Za-z_]\w*|\?)\})")]
+    private static partial System.Text.RegularExpressions.Regex ChangedParameter();
+
     private Result Compound(List<string> statements, string user, Outcome outcome, string complaint, bool script)
     {
         // What is not here says so, rather than running on and giving a wrong answer.
@@ -107,13 +146,10 @@ public sealed partial class SimCommands
             var text = statement;
             while (FirstWord(text) is "if" or "elif" or "then" or "do" or "else" or "!" && text.Length > FirstWord(text).Length)
                 text = text[FirstWord(text).Length..].Trim();
-            var lacking = FirstWord(text) is "while" or "until" or "case" or "select" or "function" or "break" or "continue" ? FirstWord(text)
-                : text.StartsWith("[[", StringComparison.Ordinal) ? "[[ ]]" : text.StartsWith("((", StringComparison.Ordinal) ? "(( ))"
-                : !script && Unrun(text) ? "${name:...}" : null;
+            var lacking = Lacking(text) ?? (!script && Unrun(text) ? "${name:...}" : null);
             if (lacking is null && JoinedCompound().IsMatch(Quoted().Replace(statement, "''"))) lacking = "for or if after &&, || or |";
             if (lacking is null) continue;
-            _status = 2;
-            return Fail($"The simulated server does not have {lacking} in a shell line. It has for, if, [ ] and $(( )).", 2);
+            return Unsupported(lacking);
         }
 
         // "then echo yes" is the word "then" and a command after it.
@@ -259,7 +295,7 @@ public sealed partial class SimCommands
                     break;
                 case Loop loop:
                     var earlier = _substitutionErrors.Length;
-                    var values = Tokenize(loop.Words).Where(t => !t.Operator).SelectMany(t => Expand(t.Text, user)).SelectMany(Counted)
+                    var values = Tokenize(loop.Words).Where(t => !t.Operator).SelectMany(t => Expand(t.Text, user))
                         // Only as many as could be run, or a few braces side by side fill the memory.
                         .Take(MostRounds + 1).ToList();
                     outcome.Errors.Append(_substitutionErrors.ToString(earlier, _substitutionErrors.Length - earlier));
@@ -293,21 +329,6 @@ public sealed partial class SimCommands
     private static partial System.Text.RegularExpressions.Regex Choices();
 
     // "{1..5}" in the list of a "for" counts from the one to the other.
-    private static IEnumerable<string> Counted(string word)
-    {
-        if (Choices().Match(word) is { Success: true } choices)
-            return choices.Groups[2].Value.Split(',').Take(MostRounds).SelectMany(c => Counted(choices.Groups[1].Value + c + choices.Groups[3].Value));
-        var match = Range().Match(word);
-        if (!match.Success || !int.TryParse(match.Groups[2].Value, CultureInfo.InvariantCulture, out var from)
-            || !int.TryParse(match.Groups[3].Value, CultureInfo.InvariantCulture, out var to) || Math.Abs((long)to - from) > MostRounds)
-            return [word];
-        return Enumerable.Range(0, Math.Abs(to - from) + 1)
-            .Select(n => match.Groups[1].Value + (from + (to < from ? -n : n)).ToString(CultureInfo.InvariantCulture) + match.Groups[4].Value);
-    }
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"\A(.*)\{(\d+)\.\.(\d+)\}(.*)\z")]
-    private static partial System.Text.RegularExpressions.Regex Range();
-
     // A line split at its semicolons and line ends, leaving alone the ones inside quotes and $( ).
     private static IEnumerable<string> Statements(string line)
     {

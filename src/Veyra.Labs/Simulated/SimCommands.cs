@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Veyra.Labs.Environments;
@@ -71,6 +72,8 @@ public sealed partial class SimCommands(SimMachine machine)
     private Result Interpret(string line, string user)
     {
             if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
+
+            if (Refused(line) is { } refused) return refused;
 
             var output = new StringBuilder();
             var errors = new StringBuilder();
@@ -221,9 +224,11 @@ public sealed partial class SimCommands(SimMachine machine)
             case "grep": return GrepCommand(rest, stdin, user);
             case "tee":
                 var appendTee = flags.Contains("-a");
+                // As the real one: a file that cannot be written is reported, and the text still goes on.
+                var unwritten = new StringBuilder();
                 foreach (var target in operands)
-                    if (Write(Full(target), stdin, user, appendTee) is { } why) return Fail($"tee: {target}: {why}");
-                return new Result(stdin);
+                    if (Write(Full(target), stdin, user, appendTee) is { } why) unwritten.Append($"tee: {target}: {why}\n");
+                return new Result(stdin, unwritten.Length > 0 ? 1 : 0, unwritten.ToString());
             case "sed": return Sed(rest, stdin, user);
             case "chmod": return Chmod(rest, user);
             case "chown" or "chgrp": return Chown(command, operands, user, flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R'))));
@@ -508,13 +513,42 @@ public sealed partial class SimCommands(SimMachine machine)
         var octal = Convert.ToString(file.Mode, 8);
         if (format is null)
         {
-            var size = file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content);
-            var kind = file.IsDirectory ? "directory" : size == 0 ? "regular empty file" : "regular file";
-            return new Result($"  File: {path}\n  Size: {size,-10}\tBlocks: {(size + 4095) / 4096 * 8,-10} IO Block: 4096   {kind}\n"
+            var size = SizeOf(file);
+            return new Result($"  File: {args[0]}\n  Size: {size,-10}\tBlocks: {(size + 4095) / 4096 * 8,-10} IO Block: 4096   {KindOf(file)}\n"
                 + $"Access: ({octal.PadLeft(4, '0')}/{Symbolic(file)})  Uid: ({Id(file.Owner),5}/{file.Owner,8})   Gid: ({Id(file.Group),5}/{file.Group,8})\n"
                 + $"Modify: {file.Modified.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fffffff}00 +0000\n");
         }
-        return new Result(format.Replace("%a", octal).Replace("%A", Symbolic(file)).Replace("%U", file.Owner).Replace("%G", file.Group).Replace("%n", path) + "\n");
+        // One pass, so that a "%s" inside a file's name stays as it is.
+        return new Result(StatField().Replace(format, m => m.Value[1] switch
+        {
+            'a' => octal,
+            'A' => Symbolic(file),
+            'U' => file.Owner,
+            'G' => file.Group,
+            'u' => Id(file.Owner).ToString(CultureInfo.InvariantCulture),
+            'g' => Id(file.Group).ToString(CultureInfo.InvariantCulture),
+            'n' => args[0],
+            's' => SizeOf(file).ToString(CultureInfo.InvariantCulture),
+            'F' => KindOf(file),
+            'h' => LinksTo(file).ToString(CultureInfo.InvariantCulture),
+            'y' => file.Modified.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffffff'00' +0000", CultureInfo.InvariantCulture),
+            _ => m.Value,
+        }) + "\n");
+    }
+
+    [GeneratedRegex("%[aAUGugnsFhy]")] private static partial Regex StatField();
+
+    private static int SizeOf(SimFile file) => file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content);
+
+    private static string KindOf(SimFile file) => file.Link is not null ? "symbolic link" : file.IsDirectory ? "directory"
+        : file.Content.Length == 0 ? "regular empty file" : "regular file";
+
+    // A hard link is the same file under a second name; a folder is linked by itself, its parent and each folder in it.
+    private int LinksTo(SimFile file)
+    {
+        if (!file.IsDirectory) return machine.Files.Values.Count(f => ReferenceEquals(f, file));
+        var folder = machine.Files.First(f => ReferenceEquals(f.Value, file)).Key;
+        return 2 + Children(folder).Count(c => machine.Files[c].IsDirectory);
     }
 
     private Result Sha(List<string> operands, string user)
@@ -683,8 +717,10 @@ public sealed partial class SimCommands(SimMachine machine)
     private readonly record struct Token(string Text, bool Operator, bool Quoted = false);
 
     // Marks the tokenizer leaves where the shell fills something in when the command runs; quoting is what stops a
-    // mark being left. A variable is VarMark, its name, then VarEnd.
-    private const char VarMark = '\u0001', VarEnd = '\u0002', HomeMark = '\u0003', StarMark = '\u0004', AnyMark = '\u0005', SetMark = '\u0006';
+    // mark being left. A variable is VarMark (SplitVarMark when unquoted, so its value splits into words), its name, VarEnd.
+    private const char VarMark = '\u0001', VarEnd = '\u0002', HomeMark = '\u0003', StarMark = '\u0004', AnyMark = '\u0005', SetMark = '\u0006', SplitVarMark = '\u0013';
+    // Unquoted braces and commas, for {a,b} and {1..3}.
+    private const char OpenBrace = '\u0014', CloseBrace = '\u0015', CommaMark = '\u0016';
 
     private static List<Token> Tokenize(string line)
     {
@@ -694,7 +730,8 @@ public sealed partial class SimCommands(SimMachine machine)
         var quoted = false;
         void Flush()
         {
-            if (started) tokens.Add(new Token(word.ToString(), false, quoted));
+            if (started)
+                foreach (var each in Braces(word.ToString())) tokens.Add(new Token(each, false, quoted));
             word.Clear();
             started = quoted = false;
         }
@@ -774,7 +811,10 @@ public sealed partial class SimCommands(SimMachine machine)
             else
             {
                 if (c is '$' or '`' && Substitution(line, ref i, quoted: false) is { } command) word.Append(command);
-                else if (c == '$' && Variable(line, ref i) is { } mark) word.Append(mark);
+                else if (c == '$' && Variable(line, ref i) is { } mark) word.Append(SplitVarMark).Append(mark, 1, mark.Length - 1);
+                else if (c == '{') word.Append(OpenBrace);
+                else if (c == '}') word.Append(CloseBrace);
+                else if (c == ',') word.Append(CommaMark);
                 else if (c == '*') word.Append(StarMark);
                 else if (c == '?') word.Append(AnyMark);
                 else if (c == '[') word.Append(SetMark);
