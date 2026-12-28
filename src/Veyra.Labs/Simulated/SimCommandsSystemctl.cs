@@ -93,6 +93,8 @@ public sealed partial class SimCommands
             return Fail($"Failed to reload {operands[1]}: Job type reload is not applicable for this unit. Use restart.");
         if (operands.Count > 1 && SshUnit(verb, operands[1], user) is { } ssh) return ssh;
 
+        if (DataMountUnit(verb, operands) is { } mount) return mount;
+
         if (StatusOfProcess(operands, flags, args, user) is { } process) return process;
         if (FirewallUnit(operands, flags, user) is { } firewall) return firewall;
         if (OwnUnit(operands, flags, args, user) is { } own) return own with { Error = ChangedOnDisk(operands) + own.Error };

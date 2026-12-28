@@ -102,6 +102,23 @@ public sealed partial class SimCommands
             : new Result($"{report}\n0 parse errors, {errors} {(errors == 1 ? "error" : "errors")}, 0 warnings\n", 1);
     }
 
+    /// <summary>
+    /// The unit systemd makes from the data disk's fstab line. One that only waited for a missing disk is inactive,
+    /// not failed, so it is not among the failed units.
+    /// </summary>
+    private Result? DataMountUnit(string verb, List<string> operands)
+    {
+        if (!machine.HasDataDisk || operands.ElementAtOrDefault(1) != "srv-data.mount") return null;
+        var mounted = machine.DataMounted;
+        return verb switch
+        {
+            "is-active" => new Result(mounted ? "active\n" : "inactive\n", mounted ? 0 : 3),
+            "status" => new Result($"{(mounted ? "●" : "○")} srv-data.mount - {BootLab.Folder}\n     Loaded: loaded (/etc/fstab; generated)\n"
+                + $"     Active: {(mounted ? "active (mounted)" : "inactive (dead)")}\n      Where: {BootLab.Folder}\n", mounted ? 0 : 3),
+            _ => null,
+        };
+    }
+
     /// <summary>Mounts what a start needs from /etc/fstab, and says so in the log when a needed line cannot be.</summary>
     private bool MountsForStart()
     {
