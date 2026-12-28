@@ -89,6 +89,7 @@ public sealed partial class SimCommands
                 ? "The simulated server does not have ip neigh."
                 : $"Object \"{what}\" is unknown, try \"ip help\".");
         rest.RemoveAt(0);
+        if (machine.HasRoutes && kind == "route" && rest is ["add" or "del" or "delete" or "replace", ..]) return ChangeRoute(rest, user);
         if (rest.Count > 0 && rest[0] is "add" or "del" or "delete" or "set" or "change" or "replace" or "flush")
             return user != "root" ? Fail("RTNETLINK answers: Operation not permitted", 2)
                 : Fail("The simulated server's network settings cannot be changed with ip.");
@@ -96,6 +97,7 @@ public sealed partial class SimCommands
         if (rest.Count > 0 && rest[0] == "dev") rest.RemoveAt(0);
 
         if (kind == "route" && rest is ["get", ..]) return RouteGet(rest[1..], user);
+        if (kind == "route" && machine.HasRoutes && family != "inet6 ") return ShowRoutes(rest.Contains("default"));
         if (kind == "route" && rest.Contains("default"))
             return new Result(family == "inet6 " ? "" : $"default via {Gateway} dev enp0s3 proto dhcp src {OwnAddress} metric 100 \n");
         if (kind == "route")
@@ -215,6 +217,7 @@ public sealed partial class SimCommands
         var uid = Id(user).ToString(CultureInfo.InvariantCulture);
         if (target.StartsWith("127.", StringComparison.Ordinal)) return new Result($"local {target} dev lo src 127.0.0.1 uid {uid} \n    cache <local> \n");
         if (target == OwnAddress) return new Result($"local {target} dev lo src {OwnAddress} uid {uid} \n    cache <local> \n");
+        if (machine.HasRoutes) return RoutedGet(target, user);
         return new Result(target.StartsWith("10.0.2.", StringComparison.Ordinal)
             ? $"{target} dev enp0s3 src {OwnAddress} uid {uid} \n    cache \n"
             : $"{target} via {Gateway} dev enp0s3 src {OwnAddress} uid {uid} \n    cache \n");
@@ -552,6 +555,7 @@ public sealed partial class SimCommands
         var text = new StringBuilder($"traceroute to {name} ({address}), {most} hops max, 60 byte packets\n");
         if (address.StartsWith("127.", StringComparison.Ordinal) || address == OwnAddress)
             text.Append($" 1  {(numbers ? address : $"{(address == OwnAddress ? "veyra-sim" : "localhost")} ({address})")}  0.031 ms  0.008 ms  0.007 ms\n");
+        else if (machine.HasRoutes) text.Append(RoutedHops(address, most));
         else
             for (var hop = 1; hop <= most; hop++) text.Append($"{hop,2}  * * *\n");
         return new Result(text.ToString());
@@ -568,6 +572,8 @@ public sealed partial class SimCommands
         // "-c 3" and "-c3" alike.
         var count = Math.Clamp(args.Select(o => int.TryParse(o.StartsWith("-c", StringComparison.Ordinal) ? o[2..] : o, out var n) ? n : 0)
             .FirstOrDefault(n => n > 0) is var asked and > 0 ? asked : 4, 1, 20);
+        if (machine.HasRoutes && address != OwnAddress && !address.StartsWith("127.", StringComparison.Ordinal))
+            return RoutedPing(name, address, count, header);
         var from = name == address ? address : $"{name} ({address})";
         var answered = address.StartsWith("127.");
         var replies = string.Concat(Enumerable.Range(1, answered ? count : 0).Select(n => $"64 bytes from {from}: icmp_seq={n} ttl=64 time=0.0{30 + n * 7 % 13} ms\n"));

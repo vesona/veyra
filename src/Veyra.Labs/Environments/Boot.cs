@@ -33,7 +33,7 @@ public static partial class OperationCatalog
     public const string BootDataDisk = "boot_data_disk", BootTarget = "boot_target";
 
     /// <summary>Whether a step has no script for a real VM, because it could leave one out of reach.</summary>
-    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget;
+    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget or RouteNetwork;
 
     private static bool ValidateBoot(StepSpec step)
     {
