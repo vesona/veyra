@@ -185,7 +185,9 @@ public sealed partial class SimCommands
             if (args.Count > 1 && named is null) return Fail($"fdisk: cannot open {args[1]}: No such file or directory");
             return new Result(string.Join("\n", (named is null ? disks.All : [named]).Select(FdiskList)));
         }
-        var target = args.FirstOrDefault(a => !a.StartsWith('-'));
+        // Whether old signatures are wiped changes nothing here, because a new partition never has one.
+        bool TakesValue(string option) => option is "-w" or "-W" or "--wipe" or "--wipe-partitions";
+        var target = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || !TakesValue(args[i - 1]))).FirstOrDefault();
         if (target is null || disks.FindDisk(Full(target)) is not { } disk) return Fail($"fdisk: cannot open {target ?? "(no disk)"}: No such file or directory");
         var session = new FdiskSession(this, disk.Name, disks);
         var intro = "\nWelcome to fdisk (util-linux 2.40.2).\nChanges will remain in memory only, until you decide to write them.\nBe careful before using the write command.\n\n";

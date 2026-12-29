@@ -8,7 +8,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimCommands
 {
     internal static readonly string[] RhcsaSelinuxNames =
-        ["ausearch", "chcon", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool"];
+        ["ausearch", "chcon", "fixfiles", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool"];
 
     private Result? RhcsaSelinux(string command, List<string> args, string stdin, string user) => command switch
     {
@@ -20,6 +20,7 @@ public sealed partial class SimCommands
         "getsebool" => GetSebool(args),
         "setsebool" => SetSebool(args, user),
         "restorecon" => Restorecon(args, user),
+        "fixfiles" => FixFiles(args, user),
         "chcon" => Chcon(args, user),
         "matchpathcon" => MatchPathCon(args),
         "semanage" => Semanage(args, user),
@@ -99,6 +100,22 @@ public sealed partial class SimCommands
             }
         }
         return new Result(said.ToString(), errors.Length > 0 ? 255 : 0, errors.ToString());
+    }
+
+    // Labels for the whole system: now, or at the next start.
+    private Result FixFiles(List<string> args, string user)
+    {
+        if (user != "root") return Fail("fixfiles: must be root");
+        switch (args.LastOrDefault(a => !a.StartsWith('-')))
+        {
+            case "onboot":
+                machine.Put(SimMachine.AutoRelabel, "");
+                return new Result("System will relabel on next boot\n");
+            case "relabel" or "restore":
+                machine.RelabelAll();
+                return new Result("Relabeling / /boot /boot/efi /dev /run /sys\n");
+            default: return Fail("Usage: fixfiles [-v] [-F] { onboot | relabel | restore }");
+        }
     }
 
     private Result Chcon(List<string> args, string user)

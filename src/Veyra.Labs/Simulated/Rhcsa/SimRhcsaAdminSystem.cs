@@ -106,7 +106,8 @@ public sealed partial class SimMachine
         _ => StartingService(unit),
     };
 
-    private void StartedSystem(string unit)
+    // Null, or why the program of a one-off service failed.
+    private string? StartedSystem(string unit)
     {
         switch (unit)
         {
@@ -115,7 +116,7 @@ public sealed partial class SimMachine
             case "chronyd.service": StartChrony(); break;
         }
         if (unit.EndsWith(".timer", StringComparison.Ordinal)) StartedTimer(unit);
-        else if (unit.EndsWith(".service", StringComparison.Ordinal)) StartedService(unit);
+        return unit.EndsWith(".service", StringComparison.Ordinal) ? StartedService(unit) : null;
     }
 
     private void StoppedSystem(string unit)

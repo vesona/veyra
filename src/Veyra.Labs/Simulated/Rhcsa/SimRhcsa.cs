@@ -12,6 +12,7 @@ public sealed partial class SimMachine
     internal const string RhcsaMarker = "/etc/veyra-rhcsa";
     internal const string VendorUnits = "/usr/lib/systemd/system/";
     internal const string ActiveUnits = "/run/veyra/active/";
+    internal const string FailedUnits = "/run/veyra/failed/";
 
     /// <summary>Present while the machine has not started properly. It holds why: "emergency", or a stage of an area's own.</summary>
     internal const string BootStageFile = "/var/lib/veyralab/boot-stage";
@@ -195,13 +196,20 @@ public sealed partial class SimMachine
         {
             Log("systemd[1]", $"{name}: Failed with result 'exit-code'.");
             Files.Remove(ActiveUnits + name);
+            Put(FailedUnits + name, "");
             return error;
         }
+        Files.Remove(FailedUnits + name);
         Put(ActiveUnits + name, "");
         Log("systemd[1]", $"Started {name}.");
-        StartedSystem(name);
-        return null;
+        if (StartedSystem(name) is not { } failed) return null;
+        Files.Remove(ActiveUnits + name);
+        return failed;
     }
+
+    internal bool HasUnitFailed(string name) => Files.ContainsKey(FailedUnits + name);
+
+    internal void ForgetFailure(string name) => Files.Remove(FailedUnits + name);
 
     internal void StopUnit(string name)
     {

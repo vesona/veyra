@@ -30,7 +30,7 @@ public sealed partial class SimCommands
         var values = new Dictionary<char, string>();
         var flags = new HashSet<char>();
         var words = new List<string>();
-        var longNames = new Dictionary<string, char> { ["--name"] = 'n', ["--size"] = 'L', ["--extents"] = 'l', ["--yes"] = 'y', ["--resizefs"] = 'r', ["--physicalextentsize"] = 's', ["--activate"] = 'a', ["--force"] = 'f' };
+        var longNames = new Dictionary<string, char> { ["--name"] = 'n', ["--size"] = 'L', ["--extents"] = 'l', ["--yes"] = 'y', ["--resizefs"] = 'r', ["--physicalextentsize"] = 's', ["--activate"] = 'a', ["--options"] = 'o', ["--noheadings"] = 'H', ["--force"] = 'f' };
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -62,7 +62,7 @@ public sealed partial class SimCommands
             "pvcreate" => PvCreate(disks, o),
             "pvremove" => PvRemove(disks, o),
             "pvmove" => PvMove(disks, o),
-            "pvs" => Pvs(disks),
+            "pvs" => Pvs(disks, o),
             "pvdisplay" => PvDisplay(disks, o),
             "vgcreate" => VgCreate(disks, o),
             "vgchange" => VgChange(disks, o),
@@ -155,18 +155,38 @@ public sealed partial class SimCommands
 
     private static IEnumerable<string> Pvs_(DiskSet disks) => disks.Signatures.Where(s => s.Value.Type == "LVM2_member").Select(s => s.Key).Order(StringComparer.Ordinal);
 
-    private Result Pvs(DiskSet disks)
+    private Result Pvs(DiskSet disks, LvmOptions o)
     {
-        var all = Pvs_(disks).ToList();
-        if (all.Count == 0) return new Result("");
-        List<string[]> rows = [["PV", "VG", "Fmt", "Attr", "PSize", "PFree"]];
-        foreach (var pv in all)
+        var chosen = Pvs_(disks).Where(p => o.Words.Count == 0 || o.Words.Any(w => disks.Short(Full(w)) == p)).ToList();
+        if (o.Words.Count > 0 && chosen.Count == 0) return Fail($"  Failed to find physical volume \"{o.Words[0]}\".", 5);
+        long Size(string pv) => disks.GroupOfPv(pv) is { } g ? disks.PvExtents(pv, g.ExtentMiB) * g.ExtentMiB * DiskSet.MiB : disks.Size(pv);
+        long Free(string pv) => disks.GroupOfPv(pv) is { } g ? FreeOn(disks, g, pv) * g.ExtentMiB * DiskSet.MiB : disks.Size(pv);
+        return LvmReport(o, "pv_name,vg_name,pv_fmt,pv_attr,pv_size,pv_free", chosen, name => name switch
         {
-            var vg = disks.GroupOfPv(pv);
-            if (vg is null) { rows.Add([DiskSet.PathOf(pv), "", "lvm2", "---", LvmSize(disks.Size(pv)), LvmSize(disks.Size(pv))]); continue; }
-            var (size, free) = (disks.PvExtents(pv, vg.ExtentMiB), FreeOn(disks, vg, pv));
-            rows.Add([DiskSet.PathOf(pv), vg.Name, "lvm2", "a--", LvmSize(size * vg.ExtentMiB * DiskSet.MiB), LvmSize(free * vg.ExtentMiB * DiskSet.MiB)]);
-        }
+            "pv_name" => ("PV", DiskSet.PathOf),
+            "vg_name" => ("VG", pv => disks.GroupOfPv(pv)?.Name ?? ""),
+            "pv_fmt" => ("Fmt", _ => "lvm2"),
+            "pv_attr" => ("Attr", pv => disks.GroupOfPv(pv) is null ? "---" : "a--"),
+            "pv_size" => ("PSize", pv => LvmSize(Size(pv))),
+            "pv_free" => ("PFree", pv => LvmSize(Free(pv))),
+            "pv_used" => ("Used", pv => LvmSize(Size(pv) - Free(pv))),
+            "pv_uuid" => ("PV UUID", pv => disks.Signatures.GetValueOrDefault(pv)?.Uuid ?? ""),
+            _ => null,
+        });
+    }
+
+    // The table of pvs, vgs and lvs. "-o NAMES" replaces the usual columns and "-o +NAMES" adds to them.
+    private static Result LvmReport<T>(LvmOptions o, string usual, List<T> lines, Func<string, (string Title, Func<T, string> Value)?> column)
+    {
+        var asked = o.Values.GetValueOrDefault('o') ?? "";
+        if (asked.Length == 0 || asked.StartsWith('+')) asked = $"{usual},{asked.TrimStart('+')}";
+        var picked = new List<(string Title, Func<T, string> Value)>();
+        foreach (var name in asked.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            if (column(name) is { } found) picked.Add(found);
+            else return Fail($"  Unrecognised field: {name}", 5);
+        if (lines.Count == 0) return new Result("");
+        List<string[]> rows = o.Flags.Contains('H') ? [] : [[.. picked.Select(c => c.Title)]];
+        rows.AddRange(lines.Select(line => picked.Select(c => c.Value(line)).ToArray()));
         return new Result(LvmTable(rows));
     }
 
@@ -333,34 +353,25 @@ public sealed partial class SimCommands
         var chosen = disks.Groups.Where(g => o.Words.Count == 0 || o.Words.Contains(g.Name)).ToList();
         if (o.Words.Count > 0 && chosen.Count == 0) return NoGroup(o.Words[0]);
 
-        // -o NAMES replaces the columns, -o +NAMES adds to them.
-        string[] usual = ["vg_name", "pv_count", "lv_count", "snap_count", "vg_attr", "vg_size", "vg_free"];
-        var asked = o.Values.GetValueOrDefault('o') ?? "";
-        var names = asked.TrimStart('+').Split(',', StringSplitOptions.RemoveEmptyEntries);
-        var columns = asked.Length == 0 ? usual : asked.StartsWith('+') ? [.. usual, .. names] : names;
         string Bytes(DiskSet.Vg g, long extents) => LvmSize(extents * g.ExtentMiB * DiskSet.MiB);
-        (string Title, Func<DiskSet.Vg, string> Value)? Column(string name) => name switch
+        // A column about physical volumes gives every one of them a line.
+        var perVolume = o.Values.GetValueOrDefault('o')?.Contains("pv_name", StringComparison.Ordinal) == true;
+        var lines = perVolume ? chosen.SelectMany(g => g.Pvs.Select(pv => (Group: g, Pv: pv))).ToList() : [.. chosen.Select(g => (Group: g, Pv: ""))];
+        return LvmReport(o, "vg_name,pv_count,lv_count,snap_count,vg_attr,vg_size,vg_free", lines, name => name switch
         {
-            "vg_name" => ("VG", g => g.Name),
-            "pv_count" => ("#PV", g => $"{g.Pvs.Count}"),
-            "lv_count" => ("#LV", g => $"{g.Lvs.Count}"),
+            "vg_name" => ("VG", l => l.Group.Name),
+            "pv_name" => ("PV", l => DiskSet.PathOf(l.Pv)),
+            "pv_count" => ("#PV", l => $"{l.Group.Pvs.Count}"),
+            "lv_count" => ("#LV", l => $"{l.Group.Lvs.Count}"),
             "snap_count" => ("#SN", _ => "0"),
             "vg_attr" => ("Attr", _ => "wz--n-"),
-            "vg_size" => ("VSize", g => Bytes(g, disks.VgExtents(g))),
-            "vg_free" => ("VFree", g => Bytes(g, disks.VgFree(g))),
-            "vg_extent_size" => ("Ext", g => Bytes(g, 1)),
-            "vg_extent_count" => ("#Ext", g => $"{disks.VgExtents(g)}"),
-            "vg_free_count" => ("Free", g => $"{disks.VgFree(g)}"),
+            "vg_size" => ("VSize", l => Bytes(l.Group, disks.VgExtents(l.Group))),
+            "vg_free" => ("VFree", l => Bytes(l.Group, disks.VgFree(l.Group))),
+            "vg_extent_size" => ("Ext", l => Bytes(l.Group, 1)),
+            "vg_extent_count" => ("#Ext", l => $"{disks.VgExtents(l.Group)}"),
+            "vg_free_count" => ("Free", l => $"{disks.VgFree(l.Group)}"),
             _ => null,
-        };
-        var picked = new List<(string Title, Func<DiskSet.Vg, string> Value)>();
-        foreach (var name in columns)
-            if (Column(name) is { } column) picked.Add(column);
-            else return Fail($"  Unrecognised field: {name}", 5);
-        if (chosen.Count == 0) return new Result("");
-        List<string[]> rows = [[.. picked.Select(c => c.Title)]];
-        rows.AddRange(chosen.Select(g => picked.Select(c => c.Value(g)).ToArray()));
-        return new Result(LvmTable(rows));
+        });
     }
 
     private Result VgDisplay(DiskSet disks, LvmOptions o)
@@ -428,10 +439,17 @@ public sealed partial class SimCommands
     {
         var chosen = Volumes(disks, o.Words).ToList();
         if (chosen.Count == 0) return o.Words.Count > 0 ? NoGroup(o.Words[0]) : new Result("");
-        List<string[]> rows = [["LV", "VG", "Attr", "LSize"]];
-        foreach (var (g, l) in chosen)
-            rows.Add([l.Name, g.Name, machine.Mounted().Any(m => m.Device == $"{g.Name}/{l.Name}") ? "-wi-ao----" : "-wi-a-----", LvmSize(l.Extents * g.ExtentMiB * DiskSet.MiB)]);
-        return new Result(LvmTable(rows));
+        return LvmReport(o, "lv_name,vg_name,lv_attr,lv_size", chosen, name => name switch
+        {
+            "lv_name" => ("LV", l => l.Item2.Name),
+            "vg_name" => ("VG", l => l.Item1.Name),
+            "lv_attr" => ("Attr", l => machine.Mounted().Any(m => m.Device == $"{l.Item1.Name}/{l.Item2.Name}") ? "-wi-ao----" : "-wi-a-----"),
+            "lv_size" => ("LSize", l => LvmSize(l.Item2.Extents * l.Item1.ExtentMiB * DiskSet.MiB)),
+            "lv_path" => ("Path", l => $"/dev/{l.Item1.Name}/{l.Item2.Name}"),
+            "seg_size_pe" => ("SSize", l => $"{l.Item2.Extents}"),
+            "vg_extent_size" => ("Ext", l => LvmSize(l.Item1.ExtentMiB * DiskSet.MiB)),
+            _ => null,
+        });
     }
 
     private Result LvDisplay(DiskSet disks, LvmOptions o)

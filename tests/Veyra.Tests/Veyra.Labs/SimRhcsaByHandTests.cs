@@ -81,4 +81,51 @@ public sealed class SimRhcsaByHandTests
             "{ crontab -u student -l; echo '3 3 * * * /usr/bin/three'; } | crontab -u student -", "crontab -u student -l")
             .Should().Be("1 1 * * * /usr/bin/one\n2 2 * * * /usr/bin/two\n3 3 * * * /usr/bin/three\n");
     }
+
+    [Fact]
+    public void The_LVM_lists_show_the_columns_asked_for()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "pvcreate /dev/vdb", "vgcreate vgdocs /dev/vdb", "lvcreate -n notes -L 512M vgdocs");
+        AsRoot(lab, "lvs --noheadings -o vg_name,lv_size /dev/vgdocs/notes").Trim().Should().Be("vgdocs 512.00m");
+        AsRoot(lab, "vgs --noheadings -o pv_name vgdocs").Trim().Should().Be("/dev/vdb");
+        AsRoot(lab, "vgs -o +pv_name").Should().Contain("#PV").And.Contain("/dev/vdb");
+        AsRoot(lab, "pvs -o pv_name,pv_used", "lvs -o size_of_it").Should().Contain("512.00m").And.Contain("Unrecognised field: size_of_it");
+    }
+
+    [Fact]
+    public void Partitions_are_made_with_fdisk_from_a_script_and_listed_with_their_paths()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "printf 'g\\nn\\n\\n\\n+300M\\nw\\n' | fdisk -W always /dev/vdb").Should().Contain("Created a new partition 1");
+        AsRoot(lab, "lsblk -bnrpo NAME,SIZE,TYPE /dev/vdb").Should().Contain("/dev/vdb1 314572800 part");
+    }
+
+    [Fact]
+    public void A_one_off_service_that_fails_says_so_until_that_is_forgotten()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "printf '#!/bin/bash\\necho no list >&2\\nexit 3\\n' > /usr/local/bin/sync-once", "chmod 755 /usr/local/bin/sync-once",
+            "printf '[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/sync-once\\n' > /etc/systemd/system/sync-once.service", "systemctl daemon-reload", "systemctl start sync-once")
+            .Should().Contain("Job for sync-once.service failed because the control process exited with error code.");
+        AsRoot(lab, "systemctl is-active sync-once", "systemctl status sync-once", "systemctl --failed").Should().Contain("failed (Result: exit-code)").And.Contain("1 loaded units listed.");
+        AsRoot(lab, "systemctl reset-failed sync-once", "systemctl is-active sync-once").Should().Be("inactive\n");
+    }
+
+    [Fact]
+    public void Labels_are_put_right_at_the_next_start_with_fixfiles()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "chcon -t tmp_t /etc/hosts", "fixfiles onboot").Should().Contain("System will relabel on next boot");
+        AsRoot(lab, "reboot");
+        AsRoot(lab, "ls -Z /etc/hosts").Should().NotContain("tmp_t");
+    }
+
+    [Fact]
+    public void Find_can_write_its_list_to_a_file()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "mkdir /srv/lists", "touch /srv/lists/a /srv/lists/b", "find /srv/lists -type f -fprint /root/found.txt").Should().BeEmpty();
+        AsRoot(lab, "sort /root/found.txt").Should().Be("/srv/lists/a\n/srv/lists/b\n");
+    }
 }

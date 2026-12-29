@@ -27,6 +27,15 @@ public sealed partial class SimCommands
                 _oneFileSystem = true;
                 return _ => true;
             }
+            // The same as -print, into a file.
+            if (option == "-fprint" && _at + 1 < _words.Count)
+            {
+                var list = shell.Full(_words[_at + 1]);
+                if (shell.Write(list, "", user, false) is { } why) return Wrong($"find: ‘{_words[_at + 1]}’: {why}");
+                _at += 2;
+                _hasAction = true;
+                return f => shell.Write(list, f.Shown + "\n", user, true) is null;
+            }
             if (option != "-ls") return null;
             _at++;
             _hasAction = true;

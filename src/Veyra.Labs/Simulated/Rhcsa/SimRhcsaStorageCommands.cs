@@ -104,6 +104,7 @@ public sealed partial class SimCommands
         var bare = flags.Contains('n') || args.Contains("--noheadings");
         var raw = flags.Contains('r') || args.Contains("--raw");
         var exact = flags.Contains('b') || args.Contains("--bytes");
+        var paths = flags.Contains('p') || args.Contains("--paths");
         var topOnly = flags.Contains('d') || args.Contains("--nodeps");
         var asked = args.FirstOrDefault(a => a.StartsWith("--output=", StringComparison.Ordinal))?[9..]
             ?? (args.FindIndex(a => a == "--output" || a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.EndsWith('o')) is var o and >= 0 ? args.ElementAtOrDefault(o + 1) ?? "" : null);
@@ -130,9 +131,11 @@ public sealed partial class SimCommands
             var version = kind switch { "ext4" => "1.0", "vfat" => "FAT32", "swap" => "1", _ => "" };
             var part = disks.All.SelectMany(d => d.Parts.Select(p => (Name: d.Name + p.Number, p.Start))).FirstOrDefault(p => p.Name == device);
             var name = shown.TrimStart(' ', '│', '├', '└', '─');
+            var tree = shown[..^name.Length];
+            if (paths) name = (type == "lvm" ? "/dev/mapper/" : "/dev/") + name;
             rows.Add([.. columns.Select(c => c switch
             {
-                "NAME" => raw ? name : shown, "KNAME" => name, "PATH" => DiskSet.PathOf(device), "MAJ:MIN" => numbers, "RM" or "RO" => "0",
+                "NAME" => raw ? name : tree + name, "KNAME" => name, "PATH" => DiskSet.PathOf(device), "MAJ:MIN" => numbers, "RM" or "RO" => "0",
                 "SIZE" => exact ? $"{bytes}" : Binary(bytes), "TYPE" => type, "MOUNTPOINT" or "MOUNTPOINTS" => mounted, "START" => part.Name is null ? "" : $"{part.Start}",
                 "FSTYPE" => kind, "FSVER" => version, "LABEL" => label, "UUID" => uuid, "FSAVAIL" => avail, _ => used,
             })]);

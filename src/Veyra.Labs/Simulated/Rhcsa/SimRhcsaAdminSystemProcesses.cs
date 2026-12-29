@@ -143,14 +143,14 @@ public sealed partial class SimMachine
         return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
     }
 
-    private void StartedService(string unit)
+    private string? StartedService(string unit)
     {
         var settings = UnitSettingsOf(unit);
         var nice = int.TryParse(settings.GetValueOrDefault("Nice"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : 0;
         var user = settings.GetValueOrDefault("User") is { Length: > 0 } named ? named : "root";
         var command = settings.GetValueOrDefault("ExecStart", "").TrimStart('-', '@', '+', '!');
         if (command.Length == 0) command = Daemons.GetValueOrDefault(unit, "");
-        if (command.Length == 0) return;
+        if (command.Length == 0) return null;
         if (Daemons.ContainsKey(unit) && !Files.ContainsKey(UnitFolder + unit))
         {
             var process = Spawn(command.Split(' '), user, nice, unit);
@@ -158,41 +158,42 @@ public sealed partial class SimMachine
             if (process.Comm == "rsyslog") process.Comm = "rsyslogd";
             (process.Kib, process.Script) = (unit == "tuned.service" ? 31200 : 9200, "");
             Keep(process);
-            return;
+            return null;
         }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var oneshot = settings.GetValueOrDefault("Type") == "oneshot";
         if (!oneshot && Shape(words, "/").Stays)
         {
             Spawn(words, user, nice, unit);
-            return;
+            return null;
         }
         // A program that does its work and ends.
-        if (!Files.ContainsKey(UnitFolder + unit)) return;
-        foreach (var key in new[] { "ExecStart" })
+        if (!Files.ContainsKey(UnitFolder + unit)) return null;
+        var (before, running) = (RunningUnit, Scheduling);
+        (RunningUnit, Scheduling) = (unit, true);
+        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
+        // /usr/bin/echo and echo are the same program here.
+        var line = SystemPath().Replace(command, "");
+        var result = shell.Run(line, user);
+        var label = words[0][(words[0].LastIndexOf('/') + 1)..];
+        foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
         {
-            var (before, running) = (RunningUnit, Scheduling);
-            (RunningUnit, Scheduling) = (unit, true);
-            var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
-            // /usr/bin/echo and echo are the same program here.
-            var line = SystemPath().Replace(command, "");
-            var result = shell.Run(line, user);
-            var label = words[0][(words[0].LastIndexOf('/') + 1)..];
-            foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
-            {
-                // As systemd reads it, "<3>" in front of a line is its priority.
-                var marked = said is ['<', >= '0' and <= '7', '>', ..];
-                Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
-            }
-            (RunningUnit, Scheduling) = (before, running);
-            if (result.Code != 0)
-            {
-                Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
-                Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
-            }
-            else Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+            // As systemd reads it, "<3>" in front of a line is its priority.
+            var marked = said is ['<', >= '0' and <= '7', '>', ..];
+            Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
         }
+        (RunningUnit, Scheduling) = (before, running);
+        if (result.Code != 0)
+        {
+            Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
+            Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
+            Put(FailedUnits + unit, "");
+            // Only a one-off service is waited for, so only then does the start itself fail.
+            if (oneshot) return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
+        }
+        else Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
         if (settings.GetValueOrDefault("RemainAfterExit") is not ("yes" or "true")) Put("/run/veyra/done/" + unit, "");
+        return null;
     }
 
     /// <summary>A one-off service is no longer active once its program has ended.</summary>

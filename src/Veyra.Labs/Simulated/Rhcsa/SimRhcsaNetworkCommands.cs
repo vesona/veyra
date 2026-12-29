@@ -392,6 +392,8 @@ public sealed partial class SimCommands
             if (parts.Length != 2 || parts[0] is not ("connection" or "ipv4" or "ipv6"))
                 return Fail($"Error: invalid <setting>.<property> '{property}'.", 2);
             var (setting, key) = (parts[0], parts[1]);
+            // An empty zone means the default zone, which every connection here is in anyway.
+            if (property == "connection.zone" && value.Length == 0) continue;
             var known = setting == "connection" ? ["id", "interface-name", "autoconnect", "autoconnect-priority"] : IpKeys;
             // nmcli takes any beginning of a name that fits one property only.
             if (!known.Contains(key) && known.Where(k => k.StartsWith(key, StringComparison.Ordinal)).ToList() is [var whole])
