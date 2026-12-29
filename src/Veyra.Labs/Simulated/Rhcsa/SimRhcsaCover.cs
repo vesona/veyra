@@ -156,6 +156,10 @@ public sealed partial class SimCommands
         return new Result(Welcome(target));
     }
 
+    // The shell of a repair target is a service of its own.
+    private string RescueServices() => machine.IsTargetActive("emergency.target") ? $"{"emergency.service",-30} loaded active running Emergency Shell\n"
+        : $"{"rescue.service",-30} loaded active running Rescue Shell\n";
+
     private string RescueTargets()
     {
         (string Name, string Description)[] targets = machine.IsTargetActive("emergency.target") ? [("emergency.target", "Emergency Mode")]

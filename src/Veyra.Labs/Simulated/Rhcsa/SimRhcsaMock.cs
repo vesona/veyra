@@ -109,6 +109,12 @@ public sealed partial class SimMachine
                     && disks.Signatures.Where(s => s.Value.Type == "LVM2_member").All(s => disks.Groups.Any(g => g.Pvs.Contains(s.Key)));
             case "rhcsa_mock_swap_in":
                 return ActiveSwap().Any(d => ReadDisks().Short(d).StartsWith(A("group") + "/", StringComparison.Ordinal));
+            case "rhcsa_mock_units_saved":
+            {
+                var active = (Files.GetValueOrDefault(A("path"))?.Content ?? "").Split('\n')
+                    .Select(l => l.TrimStart(' ', '●', '*').Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(w => w is [_, "loaded", "active", ..]).Select(w => w[0]).ToList();
+                return A("has").Split(',').All(active.Contains) && !A("lacks").Split(',').Any(active.Contains);
+            }
             case "rhcsa_mock_masked": return IsUnitMasked(A("unit"));
             case "rhcsa_mock_autoconnect": return Profile(A("name")) is { } profile && profile.GetValueOrDefault("connection.autoconnect", "yes") == A("value");
             case "rhcsa_mock_no_default_route":

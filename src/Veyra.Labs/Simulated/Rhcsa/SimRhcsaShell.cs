@@ -131,6 +131,7 @@ public sealed partial class SimCommands
         {
             var files = words.Count > 0 && words[0] == "list-unit-files";
             var lines = new StringBuilder(files ? "UNIT FILE                      STATE\n" : "UNIT                           LOAD   ACTIVE SUB     DESCRIPTION\n");
+            if (!files && machine.InRescue) lines.Append(RescueServices());
             foreach (var each in machine.UnitNamesOnDisk())
                 if (files) lines.Append($"{each,-30} {(machine.IsUnitMasked(each) ? "masked" : machine.IsUnitEnabled(each) ? "enabled" : "disabled")}\n");
                 else if (machine.IsUnitActive(each)) lines.Append($"{each,-30} loaded active running {Description(each)}\n");

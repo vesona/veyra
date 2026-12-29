@@ -145,6 +145,12 @@ public static partial class RhcsaCatalog
             // Some of the swap in use is a logical volume of this group.
             case "rhcsa_mock_swap_in":
                 return $"lsblk -nro NAME,MOUNTPOINTS | grep \"^{A("group")}-\" | grep -Fq \"[SWAP]\"";
+            // A saved list of units: these are active in it, and those are not.
+            case "rhcsa_mock_units_saved":
+            {
+                string Active(string unit) => $"grep -Eq \"^[^a-z]*{unit.Replace(".", "[.]")} +loaded +active\" {A("path")}";
+                return string.Join(" && ", [.. A("has").Split(',').Select(Active), .. A("lacks").Split(',').Select(u => "! " + Active(u))]);
+            }
             case "rhcsa_mock_masked":
                 return $"test \"$(systemctl is-enabled {A("unit")} 2>/dev/null)\" = masked";
             case "rhcsa_mock_autoconnect":
