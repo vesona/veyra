@@ -27,6 +27,8 @@ public sealed partial class SimCommands
         string? archive = null, into = null;
         var names = new List<string>();
         var excluded = new List<Regex>();
+        var strip = 0;
+        var wildcards = false;
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -40,6 +42,14 @@ public sealed partial class SimCommands
                     case "--create": mode = 'c'; break;
                     case "--list": mode = 't'; break;
                     case "--extract" or "--get": mode = 'x'; break;
+                    case "--append": mode = 'r'; break;
+                    case "--update": mode = 'u'; break;
+                    case "--delete": mode = 'D'; break;
+                    case "--wildcards": wildcards = true; break;
+                    case "--strip-components":
+                        var count = Next() ?? "";
+                        if (!int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out strip)) return Fail($"tar: {count}: Invalid number of elements{Try}", 2);
+                        break;
                     case "--verbose": verbose = true; break;
                     case "--gzip" or "--gunzip": with = Gzip; break;
                     case "--bzip2": with = Bzip2; break;
@@ -58,7 +68,7 @@ public sealed partial class SimCommands
                 for (var n = 0; n < letters.Length; n++)
                 {
                     var letter = letters[n];
-                    if (letter is 'c' or 't' or 'x') mode = letter;
+                    if (letter is 'c' or 't' or 'x' or 'r' or 'u') mode = letter;
                     else if (letter == 'v') verbose = true;
                     else if (letter == 'z') with = Gzip;
                     else if (letter == 'j') with = Bzip2;
@@ -74,7 +84,7 @@ public sealed partial class SimCommands
                         else into = value;
                         if (a[0] == '-' && n + 1 < letters.Length) break;
                     }
-                    else if (letter is 'r' or 'u' or 'A' or 'd' or 'P') return Fail($"tar: the practice server does not have -{letter}", 2);
+                    else if (letter is 'A' or 'd' or 'P') return Fail($"tar: the practice server does not have -{letter}", 2);
                     else return Fail($"tar: invalid option -- '{letter}'{Try}", 2);
                 }
             }
@@ -82,6 +92,30 @@ public sealed partial class SimCommands
         }
         if (mode == '\0') return Fail("tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options" + Try, 2);
         archive ??= "-";
+
+        if (mode is 'r' or 'u' or 'D')
+        {
+            if (with is not null) return Fail("tar: Cannot update compressed archives" + Try, 2);
+            var (old, unread) = Read(Full(archive), user);
+            if (unread is not null && (mode == 'D' || machine.Files.ContainsKey(Full(archive)))) return Fail($"tar: {archive}: Cannot open: {unread}{Stop}", 2);
+            old ??= TarHead;
+            if (SqueezedBy(old) is not null) return Fail("tar: Cannot update compressed archives" + Stop, 2);
+            if (Members(old) is not { } held || !old.StartsWith(TarHead, StringComparison.Ordinal))
+                return Fail("tar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors", 2);
+            if (mode == 'D')
+            {
+                bool Named(string member, string name) => member.TrimEnd('/') == name.TrimEnd('/') || member.StartsWith(name.TrimEnd('/') + "/", StringComparison.Ordinal);
+                var lost = names.Where(n => !held.Exists(m => Named(m.Name, n))).Select(n => $"tar: {n}: Not found in archive\n").ToList();
+                if (Write(Full(archive), Packed(held.Where(m => !names.Exists(n => Named(m.Name, n)))), user) is { } refused) return Fail($"tar: {archive}: Cannot open: {refused}{Stop}", 2);
+                return new Result("", lost.Count > 0 ? 2 : 0, string.Concat(lost) + (lost.Count > 0 ? "tar: Exiting with failure status due to previous errors\n" : ""));
+            }
+            var extra = Pack("-", into, names, verbose: false, zip: false, user);
+            if (extra.Output.Length == 0) return extra;
+            // -u adds only what is newer than the copy inside.
+            var fresh = Members(extra.Output)!.Where(m => mode == 'r' || !held.Exists(h => h.Name == m.Name && h.Modified >= m.Modified)).ToList();
+            return Write(Full(archive), Packed(held.Concat(fresh)), user) is { } denied ? Fail($"tar: {archive}: Cannot open: {denied}{Stop}", 2)
+                : new Result(verbose ? Join(fresh.Select(m => m.Name)) : "", extra.Code, extra.Error);
+        }
 
         if (mode == 'c')
         {
@@ -99,10 +133,7 @@ public sealed partial class SimCommands
             if (excluded.Count > 0)
             {
                 bool Left(string name) => !excluded.Any(e => name.TrimEnd('/').Split('/').Any(e.IsMatch) || e.IsMatch(name.TrimEnd('/')));
-                var kept = new StringBuilder(TarHead);
-                foreach (var m in Members(packed)!.Where(m => Left(m.Name)))
-                    kept.Append(CultureInfo.InvariantCulture, $"{m.Kind} {m.Mode} {m.Owner} {m.Group} {m.Modified.Ticks} {m.Content.Length} {m.Name}\n{m.Content}\n");
-                packed = kept.ToString();
+                packed = Packed(Members(packed)!.Where(m => Left(m.Name)));
                 shown = shown.Where(Left).ToList();
             }
             if (with is not null) packed = with.Magic + packed;
@@ -117,7 +148,23 @@ public sealed partial class SimCommands
         var found = SqueezedBy(read!);
         if (with is not null && found != with)
             return Fail($"{(with == Gzip ? "\ngzip: stdin: not in gzip format" : with == Bzip2 ? "bzip2: (stdin) is not a bzip2 file." : "xz: (stdin): File format not recognized")}\ntar: Child returned status {(with == Bzip2 ? 2 : 1)}{Stop}", 2);
-        return Unpack(mode, "-", found is null ? read! : read![found.Magic.Length..], into, names, verbose, zip: false, user);
+        var opened = found is null ? read! : read![found.Magic.Length..];
+        if (wildcards && Members(opened) is { } all)
+        {
+            var globs = names.Select(n => Glob(n, false)).ToList();
+            names = all.Select(m => m.Name.TrimEnd('/')).Where(n => globs.Exists(g => g.IsMatch(n))).ToList();
+            if (names.Count == 0) return new Result("");
+        }
+        return Unpack(mode, "-", opened, into, names, verbose, zip: false, user, strip);
+    }
+
+    // The members written one after the other, as Pack does it.
+    private static string Packed(IEnumerable<Member> members)
+    {
+        var text = new StringBuilder(TarHead);
+        foreach (var m in members)
+            text.Append(CultureInfo.InvariantCulture, $"{m.Kind} {m.Mode} {m.Owner} {m.Group} {m.Modified.Ticks} {m.Content.Length} {m.Name}\n{m.Content}\n");
+        return text.ToString();
     }
 
     private Result Compressor(string command, List<string> args, string stdin, string user)
@@ -224,8 +271,8 @@ public sealed partial class SimCommands
             var shown = name.StartsWith('/') ? target : target[(target.LastIndexOf('/') + 1)..];
             if (machine.Files.ContainsKey(target) && !force)
             {
-                errors.Append($"{program}: {shown} already exists;\tnot overwritten\n");
-                code = 2;
+                errors.Append(program == "bzip2" ? $"bzip2: Output file {shown} already exists.\n" : $"{program}: {shown} already exists;\tnot overwritten\n");
+                code = program == "bzip2" ? 1 : 2;
                 continue;
             }
             if (!machine.Allows(machine.Files[Parent(path)], user, 2) || Write(target, result, user) is not null)

@@ -72,13 +72,16 @@ public sealed partial class SimCommands
     internal static string[] RhcsaToolsNames =>
     [
         "ssh", "ssh-keygen", "ssh-copy-id", "scp", "sftp", "sshd", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat",
-        "namei", "vi", "vim",
+        "namei", "vi", "vim", "expr", "timeout", "unlink",
     ];
 
     private Result? RhcsaTools(string command, List<string> args, string stdin, string user)
     {
         return command switch
         {
+            "expr" => Expr(args),
+            "unlink" => Unlink(args, user),
+            "timeout" => Timeout(args, stdin, user),
             "ssh" => Ssh(args, stdin, user),
             "ssh-keygen" => SshKeygen(args, user),
             "ssh-copy-id" => SshCopyId(args, user),
