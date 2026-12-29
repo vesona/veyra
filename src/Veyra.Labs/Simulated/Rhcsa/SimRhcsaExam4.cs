@@ -44,8 +44,11 @@ public sealed partial class SimMachine
             case "rhcsa_exam4_grown":
                 return ReadDisks().FindLv($"{A("group")}/{A("volume")}") is var (vg, lv) && lv.Extents * vg.ExtentMiB - Number("from") - Number("by") is >= 0 and <= 4;
             case "rhcsa_exam4_mount_option":
+                var here = NetworkMounts().Any(m => m.Target == A("folder"));
                 Automount(A("folder") + "/.");
                 var options = Mounted().LastOrDefault(m => m.Folder == A("folder")).Options ?? NetworkMounts().FirstOrDefault(m => m.Target == A("folder")).Options;
+                // Left as it was found: another check asks whether autofs mounts it by itself.
+                if (!here) UnmountNfs(A("folder"));
                 return options?.Split(',').Contains(A("option")) == true;
             case "rhcsa_exam4_not_mounted":
                 return Mounted().All(m => m.Folder != A("folder")) && NetworkMounts().All(m => m.Target != A("folder")) && FstabEntries().All(e => e.Folder.TrimEnd('/') != A("folder"));

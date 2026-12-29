@@ -164,6 +164,7 @@ internal sealed partial class DiskSet
                     if (mapped == Mapper(vg.Name, lv.Name)) return $"{vg.Name}/{lv.Name}";
             return "";
         }
+        if (device.StartsWith("/dev/dm-", StringComparison.Ordinal)) return Volumes().Where((_, i) => device == $"/dev/dm-{i}").FirstOrDefault() ?? "";
         var name = device.StartsWith("/dev/", StringComparison.Ordinal) ? device[5..] : device;
         return Devices().Contains(name) ? name : "";
     }
@@ -173,7 +174,12 @@ internal sealed partial class DiskSet
     public static string PathOf(string name) => name.Split('/') is [var vg, var lv] ? $"/dev/mapper/{Mapper(vg, lv)}" : "/dev/" + name;
 
     public IEnumerable<string> Devices() => All.SelectMany(d => d.Parts.OrderBy(p => p.Number).Select(p => d.Name + p.Number).Prepend(d.Name))
-        .Concat(Groups.SelectMany(g => g.Lvs.Select(l => $"{g.Name}/{l.Name}")));
+        .Concat(Volumes());
+
+    private IEnumerable<string> Volumes() => Groups.SelectMany(g => g.Lvs.Select(l => $"{g.Name}/{l.Name}"));
+
+    /// <summary>The path the kernel gives a device. It knows a volume by its number: /dev/dm-0, /dev/dm-1 and on.</summary>
+    public string KernelPath(string path) => Short(path) is var name && Volumes().ToList().IndexOf(name) is var number and >= 0 ? $"/dev/dm-{number}" : path;
 
     public Part? FindPart(string name) => All.SelectMany(d => d.Parts.Select(p => (Name: d.Name + p.Number, Part: p))).FirstOrDefault(p => p.Name == name).Part;
 

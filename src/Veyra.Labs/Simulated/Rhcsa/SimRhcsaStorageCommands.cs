@@ -181,16 +181,13 @@ public sealed partial class SimCommands
         string Kind(string d) => d.StartsWith("/dev/", StringComparison.Ordinal) ? "partition" : "file";
         if (args is ["-s"] or ["--summary"])
             return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select(d => $"{d.Path,-40}{Kind(d.Path)}\t{Bytes(d.Path) / 1024 - 4}\t\t0\t\t{d.Priority}\n")));
-        // The kernel knows a volume by its number, and that is the name swapon shows.
-        var volumes = disks.Groups.SelectMany(g => g.Lvs.Select(l => DiskSet.PathOf($"{g.Name}/{l.Name}"))).ToList();
-        string Shown(string d) => volumes.IndexOf(d) is var number and >= 0 ? $"/dev/dm-{number}" : d;
         var shown = args.FirstOrDefault(a => a.StartsWith("--show=", StringComparison.Ordinal))?[7..].ToUpperInvariant().Split(',') ?? ["NAME", "TYPE", "SIZE", "USED", "PRIO"];
         if (shown.FirstOrDefault(c => c is not ("NAME" or "TYPE" or "SIZE" or "USED" or "PRIO")) is { } unknown) return Fail($"swapon: unknown column: {unknown}");
         var raw = args.Contains("--bytes");
         List<string[]> rows = args.Contains("--noheadings") ? [] : [shown];
         rows.AddRange(active.Select(d => shown.Select(c => c switch
         {
-            "NAME" => Shown(d.Path), "TYPE" => Kind(d.Path), "SIZE" => raw ? $"{Bytes(d.Path)}" : Binary(Bytes(d.Path)), "USED" => raw ? "0" : "0B", _ => $"{d.Priority}",
+            "NAME" => disks.KernelPath(d.Path), "TYPE" => Kind(d.Path), "SIZE" => raw ? $"{Bytes(d.Path)}" : Binary(Bytes(d.Path)), "USED" => raw ? "0" : "0B", _ => $"{d.Priority}",
         }).ToArray()));
         // Sizes and priority stand against the right, as swapon prints them.
         return new Result(Aligned(rows, [.. Enumerable.Range(0, shown.Length).Where(i => shown[i] is "SIZE" or "USED" or "PRIO")]));
