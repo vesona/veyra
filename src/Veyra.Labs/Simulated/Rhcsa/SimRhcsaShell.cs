@@ -142,10 +142,18 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
+        var yes = false; // one good answer is enough when is-active or is-enabled is asked about several units
         foreach (var name in names)
         {
             var path = machine.UnitFileOf(name);
-            if (path is null) { errors.Append($"Unit {name} could not be found.\n"); code = verb == "is-enabled" ? 1 : verb == "status" || verb == "is-active" ? 4 : 5; continue; }
+            // Asked about a unit that does not exist, these two answer on standard output.
+            if (path is null && (verb is "is-active" or "is-enabled"))
+            {
+                said.Append(verb == "is-active" ? "inactive\n" : "not-found\n");
+                code = 4;
+                continue;
+            }
+            if (path is null) { errors.Append($"Unit {name} could not be found.\n"); code = verb == "status" ? 4 : 5; continue; }
             var masked = machine.IsUnitMasked(name);
             switch (verb)
             {
@@ -183,11 +191,13 @@ public sealed partial class SimCommands
                 case "is-active":
                     var active = machine.IsUnitActive(name);
                     said.Append(active ? "active\n" : "inactive\n");
+                    yes |= active;
                     code = active ? 0 : 3;
                     break;
                 case "is-enabled":
                     var enabled = machine.IsUnitEnabled(name);
                     said.Append(masked ? "masked\n" : enabled ? "enabled\n" : "disabled\n");
+                    yes |= enabled && !masked;
                     code = enabled && !masked ? 0 : 1;
                     break;
                 case "cat":
@@ -203,7 +213,8 @@ public sealed partial class SimCommands
                 default: return Fail($"Unknown command verb '{verb}'.");
             }
         }
-        return new Result(said.ToString(), code, errors.ToString());
+        var quiet = (verb is "is-active" or "is-enabled") && args.Any(a => a is "-q" or "--quiet");
+        return new Result(quiet ? "" : said.ToString(), yes ? 0 : code, errors.ToString());
 
         string Description(string unit) => machine.Files.GetValueOrDefault(machine.UnitFileOf(unit) ?? "")?.Content.Split('\n')
             .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? unit;

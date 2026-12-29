@@ -29,7 +29,7 @@ public sealed partial class SimCommands
         ("Remote", [("ssh", "sign in to another server"), ("ssh-keygen", "make a key pair"), ("ssh-copy-id", "put your key on a server"), ("scp", "copy files to another server"), ("sftp", "move files to or from another server")]),
         ("Disks", [("findmnt", "what is mounted where"), ("umount", "take a filesystem off"), ("blkid", "what is on each device"), ("wipefs", "remove what is on a device"),
             ("parted", "partition a disk"), ("fdisk", "partition a disk"), ("partprobe", "reread partition tables"), ("udevadm", "wait for new devices"),
-            ("pvcreate", "prepare a volume"), ("pvs", "list physical volumes"), ("pvdisplay", "details of physical volumes"), ("pvremove", "take a physical volume off"),
+            ("pvcreate", "prepare a volume"), ("pvs", "list physical volumes"), ("pvdisplay", "details of physical volumes"), ("pvremove", "take a physical volume off"), ("pvmove", "move data off a disk of a group"),
             ("vgcreate", "make a volume group"), ("vgs", "list volume groups"), ("vgdisplay", "details of volume groups"), ("vgextend", "add to a volume group"), ("vgchange", "change a volume group"), ("vgreduce", "take from a volume group"), ("vgremove", "delete a volume group"),
             ("lvcreate", "make a logical volume"), ("lvs", "list logical volumes"), ("lvdisplay", "details of logical volumes"), ("lvextend", "grow a logical volume"), ("lvreduce", "shrink a logical volume"), ("lvremove", "delete a logical volume"),
             ("mkfs", "make a filesystem"), ("mkfs.xfs", "make an XFS filesystem"), ("mkfs.ext4", "make an ext4 filesystem"), ("mkfs.ext3", "make an ext3 filesystem"), ("mkfs.vfat", "make a VFAT filesystem"),
