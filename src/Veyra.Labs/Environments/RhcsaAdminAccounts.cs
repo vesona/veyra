@@ -79,7 +79,7 @@ public static partial class RhcsaCatalog
                 return $"{HasPassword(A("user"), A("password"))} && getent passwd {A("user")} | cut -d: -f7 | grep -qxF -f /etc/shells && "
                     + $"{{ test -z {Shadow(A("user"), 8)} || test {Shadow(A("user"), 8)} -gt \"$(( $(date +%s) / 86400 ))\" ; }}";
             case "rhcsa_accounts_logindefs":
-                return $"test \"$(awk -v k={A("key")} \"\\$1==k{{v=\\$2}} END{{print v}}\" /etc/login.defs)\" = {A("value")}";
+                return $"test \"$(awk -v k={A("key")} \"\\$1==k{{print \\$2; exit}}\" /etc/login.defs)\" = {A("value")}";
             case "rhcsa_accounts_file":
                 return Or("owner") is { } owner ? $"test -f {A("path")} && test \"$(stat -c %U {A("path")})\" = {owner}" : $"test -f {A("path")}";
             case "rhcsa_accounts_sudo":
