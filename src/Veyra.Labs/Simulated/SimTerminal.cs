@@ -180,7 +180,7 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _commands.Pending = null; _commands.EndWait(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
+            case "\x03": ClearGhost(); _commands.CancelQuestion(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
             case "\t": if (_commands.Pending is null) Complete(); break;
@@ -311,7 +311,7 @@ public sealed partial class SimTerminal : ITerminalSession
         _cut = false;
         SimCommands.Result result = new("");
         _output("\r\n");
-        Watch("", () => result = _commands.Answer(answer));
+        lock (_machine.Gate) Watch("", () => result = _commands.Answer(answer));
         _changed?.Invoke();
         Show(result);
     }

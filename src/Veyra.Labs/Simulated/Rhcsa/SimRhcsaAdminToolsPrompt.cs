@@ -25,18 +25,33 @@ public sealed partial class SimCommands
         {
             if (Pending is not { } question) return new Result("");
             Pending = null;
+            // What runs next, such as the command after a sudo password, may have a question of its own to ask.
             _toTerminal = Interactive;
-            var result = question.Answer(line);
-            _toTerminal = false;
-            _status = result.Code;
-            return result;
+            try
+            {
+                var result = question.Answer(line);
+                _status = result.Code;
+                return result;
+            }
+#pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
+            catch (Exception fault)
+#pragma warning restore CA1031
+            {
+                _status = 2;
+                return Fail(Explain("bash", fault), 2);
+            }
+            finally { _toTerminal = false; }
         }
     }
+
+    // At a prompt without a terminal window (the tasks' tests, the desktop) the next line typed answers the question.
+    private Result? Answering(string line) => Nesting == 0 && Pending is not null ? Answer(line.Trim()) : null;
 
     /// <summary>Ctrl+C at a question.</summary>
     public void CancelQuestion()
     {
         Pending = null;
+        EndWait();
         _status = 130;
     }
 }
