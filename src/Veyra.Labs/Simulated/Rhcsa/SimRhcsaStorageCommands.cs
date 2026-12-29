@@ -198,25 +198,7 @@ public sealed partial class SimCommands
 
     private Result ExamMountList(string? type)
     {
-        List<(string Source, string Folder, string Type, string Options)> all =
-        [
-            ("/dev/vda4", "/", "xfs", "rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota"),
-            ("/dev/vda2", "/boot/efi", "vfat", "rw,relatime,fmask=0077"),
-        ];
-        foreach (var m in machine.Mounted())
-            all.Add((DiskSet.PathOf(m.Device), m.Folder, m.Type, ShownOptions(m.Type, m.Options)));
-        foreach (var share in machine.NetworkMounts()) all.Add((share.Source, share.Target, share.Type, share.Options));
-        return new Result(string.Concat(all.Where(m => OfType(m.Type, type)).Select(m => $"{m.Source} on {m.Folder} type {m.Type} ({m.Options})\n")));
-    }
-
-    // The options as mount and findmnt show them: what is in force, not what only says when to mount.
-    private static string ShownOptions(string type, string given)
-    {
-        var options = given.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        var kept = options.Where(o => o is "nosuid" or "nodev" or "noexec" or "sync" or "dirsync" or "nodiratime" or "discard");
-        var own = options.Where(o => o.Split('=')[0] is "uid" or "gid" or "umask" or "fmask" or "dmask");
-        return string.Join(',', [options.LastOrDefault(o => o is "ro" or "rw") ?? "rw", .. kept,
-            options.LastOrDefault(o => o is "noatime" or "relatime" or "strictatime") ?? "relatime", .. type == "vfat" ? own : ["seclabel"]]);
+        return new Result(string.Concat(machine.MountTable().Where(m => OfType(m.Type, type)).Select(m => $"{m.Source} on {m.Folder} type {m.Type} ({m.Options})\n")));
     }
 
     // The list after -t, as in "-t xfs,ext4". It is taken out of the arguments. Null when no type is asked for.
@@ -264,6 +246,8 @@ public sealed partial class SimCommands
             }
             return new Result("", failed ? 32 : 0, errors.ToString());
         }
+        if (options?.Split(',').Contains("remount") == true && rest is [.., var mounted])
+            return machine.Remount(Full(mounted), options) is { } unchanged ? Fail(Said(unchanged), 32) : new Result("");
         if (rest is [var one])
         {
             var full = one.Contains('=') ? one : Full(one);
@@ -346,8 +330,7 @@ public sealed partial class SimCommands
         }
         var entries = fstab
             ? SimMachine.ReadFstab(machine.Files.GetValueOrDefault(table)?.Content ?? "").Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
-            : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, ShownOptions(m.Type, m.Options))),
-                .. machine.NetworkMounts().Select(m => (m.Target, m.Source, m.Type, m.Options))];
+            : [.. machine.MountTable().Select(m => (m.Folder, m.Source, m.Type, m.Options))];
         entries.RemoveAll(e => !OfType(e.Type, type));
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
         if (entries.Count == 0) return new Result("", 1);

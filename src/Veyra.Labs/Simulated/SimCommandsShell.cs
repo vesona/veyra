@@ -140,6 +140,7 @@ public sealed partial class SimCommands
     {
         if (path == "/dev/null") return null;
         path = Follow(path);
+        if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
         if (machine.Files.TryGetValue(path, out var file))
             return file.IsDirectory ? "Is a directory" : !Reachable(path, user) || !machine.Allows(file, user, 2) ? "Permission denied"
                 : file.Attributes.Contains('i') || (!append && file.Attributes.Contains('a')) ? "Operation not permitted" : null;

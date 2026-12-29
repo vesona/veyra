@@ -72,8 +72,8 @@ public sealed class SimRhcsaShareTests
         SimCommands shell = Root();
         Works(shell, "mkdir /srv/docs /data", "mkfs.xfs /dev/vdb");
         Works(shell, $"echo '{Share} /srv/docs nfs defaults 0 0' >> /etc/fstab", "echo '/dev/vdb /data xfs defaults 0 0' >> /etc/fstab");
-        Works(shell, "mount -a", "mount -a", "findmnt -n -o TARGET").Should().Be("/\n/data\n/srv/docs\n");
-        Works(shell, "umount /srv/docs /data", "mount /srv/docs", "findmnt -n -o TARGET").Should().Be("/\n/srv/docs\n");
+        Works(shell, "mount -a", "mount -a", "findmnt -n -o TARGET").Should().Be("/\n/boot/efi\n/dev/shm\n/data\n/srv/docs\n");
+        Works(shell, "umount /srv/docs /data", "mount /srv/docs", "findmnt -n -o TARGET").Should().Be("/\n/boot/efi\n/dev/shm\n/srv/docs\n");
     }
 
     [Fact]

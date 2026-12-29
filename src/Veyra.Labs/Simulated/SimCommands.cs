@@ -497,6 +497,7 @@ public sealed partial class SimCommands(SimMachine start)
             if (!machine.IsRhcsa && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
+            if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
             if (machine.Files.TryGetValue(path, out var file))
             {

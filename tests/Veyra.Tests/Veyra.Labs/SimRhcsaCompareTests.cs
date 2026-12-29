@@ -276,6 +276,63 @@ public sealed class SimRhcsaCompareTests
         shell.Run("systemctl status q").Output.Should().Contain($"Loaded: loaded ({File}; enabled; preset: disabled)");
     }
 
+    // What real Rocky answered with the options of a filesystem on a spare disk.
+    [Theory]
+    [InlineData("-o noexec,nosuid", "rw,nosuid,noexec,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("-o user", "rw,nosuid,nodev,noexec,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("-o usrquota,discard", "rw,relatime,seclabel,attr2,discard,inode64,logbufs=8,logbsize=32k,usrquota")]
+    [InlineData("-o ro,noatime", "ro,noatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("", "rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    public void Findmnt_shows_the_options_a_filesystem_was_mounted_with(string options, string shown)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run($"mkfs.xfs -q /dev/vdb; mkdir /data; mount {options} /dev/vdb /data").Code.Should().Be(0);
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().Be(shown + "\n");
+        shell.Run("mount | grep /data").Output.Should().Be($"/dev/vdb on /data type xfs ({shown})\n");
+    }
+
+    [Fact]
+    public void Remount_changes_the_options_of_what_is_mounted()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mount -o remount,rw /").Should().Be(new SimCommands.Result(""));
+        shell.Run("mount -o remount,rw /boot").Code.Should().Be(0);
+        shell.Run("mount -o remount,ro /").Error.Should().StartWith("mount: /: mount point is busy.\n");
+        shell.Run("mount -o remount,rw /tmp").Error.Should().StartWith("mount: /tmp: mount point not mounted or bad option.\n");
+        shell.Run("mount -o remount,rw /nosuch").Error.Should().StartWith("mount: /nosuch: mount point does not exist.\n");
+
+        shell.Run("mkfs.xfs -q /dev/vdb; mkdir /data; mount /dev/vdb /data; mount -o remount,noexec /data");
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().StartWith("rw,noexec,relatime,");
+        shell.Run("mount -o remount,nosuch /data").Error.Should().StartWith("mount: /data: fsconfig system call failed: xfs: Unknown parameter 'nosuch'.\n");
+        shell.Run("printf '#!/bin/bash\\necho ran\\n' > /data/s.sh; chmod +x /data/s.sh; /data/s.sh").Code.Should().Be(126);
+        // Without other options it takes those of /etc/fstab.
+        shell.Run("echo '/dev/vdb /data xfs defaults,nodev 0 0' >> /etc/fstab; mount -o remount /data");
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().StartWith("rw,nodev,relatime,");
+        shell.Run("/data/s.sh").Output.Should().Be("ran\n");
+    }
+
+    [Theory]
+    [InlineData("touch /data/new", "touch: cannot touch '/data/new': Read-only file system\n")]
+    [InlineData("touch /data/x /tmp/x", "touch: cannot touch '/data/x': Read-only file system\n")]
+    [InlineData("mkdir /data/d", "mkdir: cannot create directory ‘/data/d’: Read-only file system\n")]
+    [InlineData("rm -f /data/x", "rm: cannot remove '/data/x': Read-only file system\n")]
+    [InlineData("echo b > /data/x", "bash: /data/x: Read-only file system\n")]
+    [InlineData("echo b >> /data/new", "bash: /data/new: Read-only file system\n")]
+    [InlineData("chmod 700 /data/x", "chmod: changing permissions of '/data/x': Read-only file system\n")]
+    [InlineData("chown student /data/x", "chown: changing ownership of '/data/x': Read-only file system\n")]
+    [InlineData("cp /etc/hosts /data/", "cp: cannot create regular file '/data/hosts': Read-only file system\n")]
+    [InlineData("ln -s x /data/b", "ln: failed to create symbolic link '/data/b': Read-only file system\n")]
+    [InlineData("mv /data/x /data/y", "mv: cannot move '/data/x' to '/data/y': Read-only file system\n")]
+    public void Nothing_changes_on_a_filesystem_that_is_mounted_read_only(string line, string error)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mkfs.xfs -q /dev/vdb; mkdir /data; mount /dev/vdb /data; echo a > /data/x; mount -o remount,ro /data");
+        SimCommands.Result said = shell.Run(line);
+        said.Code.Should().Be(1);
+        said.Error.Should().Be(error);
+        shell.Run("mount -o remount,rw /data; ls /data; cat /data/x").Output.Should().Be("x\na\n");
+    }
+
     [Fact]
     public void A_target_that_does_not_exist_is_refused()
     {

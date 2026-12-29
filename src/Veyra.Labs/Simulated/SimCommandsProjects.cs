@@ -194,7 +194,8 @@ public sealed partial class SimCommands
             KeepBackup(Follow(target), Shown(target, operands[1]));
             there = machine.Files.ContainsKey(Follow(target));
         }
-        if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{operands[1]}': {why}");
+        var named = at is { IsDirectory: true } ? $"{operands[1].TrimEnd('/')}/{LastPart(operands[0])}" : operands[1];
+        if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{named}': {why}");
         if (target == "/dev/null") return new Result("");
         // A file made by dd or fallocate has a length but no kept bytes, so the copy is given its length too.
         machine.Files[Follow(target)].Size = machine.Files[source].Size;
