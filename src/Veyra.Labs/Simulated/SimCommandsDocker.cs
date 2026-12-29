@@ -458,7 +458,7 @@ public sealed partial class SimCommands
         all |= filters.Exists(f => f.Key == "status");
         var shown = Containers().Where(c => (all || c.Status == "running") && filters.GroupBy(f => f.Key).All(g => g.Any(f => f.Key == "status"
             ? c.Status == f.Value
-            : Regex.IsMatch(c.Name, f.Value.Replace("^/", "^"), RegexOptions.None, TimeSpan.FromMilliseconds(100))))).ToList();
+            : Regex.IsMatch(c.Name, f.Value.Replace("^/", "^"), RegexOptions.None, SimMachine.LongestMatch)))).ToList();
         if (format is not null)
         {
             var lines = new StringBuilder();

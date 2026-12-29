@@ -626,7 +626,7 @@ public sealed partial class SimCommands
         private bool Test(AwkNode node) => node.Kind == "regex" ? Matches(_record, node.Text) : Value(node).Truth;
 
         private static bool Matches(string text, string pattern) =>
-            Regex.IsMatch(text, PosixRegex(pattern, extended: true, out _, escapes: true) ?? throw new ArgumentException("pattern"), RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            Regex.IsMatch(text, PosixRegex(pattern, extended: true, out _, escapes: true) ?? throw new ArgumentException("pattern"), RegexOptions.None, SimMachine.LongestMatch);
 
         private int Field(AwkNode node)
         {
@@ -720,7 +720,7 @@ public sealed partial class SimCommands
                 var put = Regex.Replace(with, @"\\&|&", found => found.Value == "&" ? m.Value : "&");
                 if ((long)put.Length * made > MostOutput) throw new AwkException("awk: the simulated server stops a text this long");
                 return put;
-            }, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            }, RegexOptions.None, SimMachine.LongestMatch);
             if (made == 0) return AwkValue.Of(0);
             if (target.Kind != "field") Store(target, AwkValue.Of(changed));
             else SetField(Field(target), changed);
@@ -761,7 +761,7 @@ public sealed partial class SimCommands
             separator == " " ? [.. line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)]
             : line.Length == 0 ? []
             : separator.Length == 1 ? [.. line.Split(separator[0])]
-            : [.. Regex.Split(line, PosixRegex(separator, true, out _, escapes: true) ?? Regex.Escape(separator), RegexOptions.None, TimeSpan.FromMilliseconds(100))];
+            : [.. Regex.Split(line, PosixRegex(separator, true, out _, escapes: true) ?? Regex.Escape(separator), RegexOptions.None, SimMachine.LongestMatch)];
 
         private AwkValue Call(AwkNode node)
         {

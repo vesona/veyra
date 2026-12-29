@@ -209,7 +209,7 @@ public sealed partial class SimCommands
         }
         if (pattern is null && owner is null) return Fail($"{command}: no matching criteria specified\nTry `{command} --help' for more information.", 2);
         System.Text.RegularExpressions.Regex match;
-        try { match = new(exact ? $@"\A(?:{pattern})\z" : pattern ?? "", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(100)); }
+        try { match = new(exact ? $@"\A(?:{pattern})\z" : pattern ?? "", System.Text.RegularExpressions.RegexOptions.None, SimMachine.LongestMatch); }
         catch (ArgumentException) { return Fail($"{command}: regex error", 2); }
         var found = Processes(user).Where(p => (owner is null || p.User == owner) && match.IsMatch(full ? p.CommandLine : p.Name)).ToList();
         if (found.Count == 0) return new Result("", 1);

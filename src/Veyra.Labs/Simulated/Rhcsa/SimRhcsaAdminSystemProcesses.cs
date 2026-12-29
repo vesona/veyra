@@ -350,7 +350,7 @@ public sealed partial class SimCommands
         if (pattern is null && owners is null) return Fail($"{command}: no matching criteria specified\nTry `{command} --help' for more information.", 2);
         foreach (var owner in owners ?? [])
             if (!machine.UserExists(owner)) return Fail($"{command}: invalid user name: {owner}", 2);
-        var match = new Regex(exact ? $@"\A(?:{pattern ?? ""})\z" : pattern ?? "", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        var match = new Regex(exact ? $@"\A(?:{pattern ?? ""})\z" : pattern ?? "", RegexOptions.None, SimMachine.LongestMatch);
         var found = machine.Procs().Where(p => (owners is null || owners.Contains(p.User)) && (pattern is null || match.IsMatch(full ? p.Args : p.Comm))).ToList();
         if (newest && found.Count > 0) found = [found[^1]];
         if (oldest && found.Count > 0) found = [found[0]];

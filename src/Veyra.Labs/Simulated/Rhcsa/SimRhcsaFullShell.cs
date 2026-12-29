@@ -69,7 +69,7 @@ public sealed partial class SimCommands
     private bool NeedsFullShell(string line) => BashInput.HasHereDocument(line)
         || ChangedParameter().IsMatch(Quoted().Replace(line, "''"))
         || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || ShellOnly.Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
-        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, TimeSpan.FromMilliseconds(100))));
+        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
 
     // The command behind "if", "then", "!" and the like.
     private static string Bare(string statement)

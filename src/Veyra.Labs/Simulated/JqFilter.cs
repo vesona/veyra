@@ -577,7 +577,7 @@ public sealed partial class JqFilter
 
     private static bool Matches(string text, string pattern)
     {
-        try { return Regex.IsMatch(text, pattern, RegexOptions.None, TimeSpan.FromMilliseconds(200)); }
+        try { return Regex.IsMatch(text, pattern, RegexOptions.None, SimMachine.LongestMatch); }
         catch (ArgumentException) { throw new JqException($"Regex failure: {pattern}"); }
         catch (RegexMatchTimeoutException) { throw new JqException("this pattern takes too long to match on the simulated server"); }
     }

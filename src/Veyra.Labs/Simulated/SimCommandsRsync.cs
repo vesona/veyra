@@ -137,7 +137,7 @@ public sealed partial class SimCommands
         var trimmed = pattern.TrimEnd('/');
         var anchored = trimmed.StartsWith('/');
         var body = Regex.Escape(trimmed.TrimStart('/')).Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]");
-        return (new Regex((anchored ? "^" : "(^|/)") + body + "$", RegexOptions.None, TimeSpan.FromMilliseconds(100)), foldersOnly);
+        return (new Regex((anchored ? "^" : "(^|/)") + body + "$", RegexOptions.None, SimMachine.LongestMatch), foldersOnly);
     }
 
     private void SendFolder(string from, string to, string relative, Sync how, string user, List<(string, string)> deletions)

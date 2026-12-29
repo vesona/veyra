@@ -166,7 +166,7 @@ public sealed partial class SimCommands
     }
 
     private static bool Glob(string pattern, string text) => Regex.IsMatch(text,
-        @"\A" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        @"\A" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", RegexOptions.None, SimMachine.LongestMatch);
 
     // ---- reading the repositories ---------------------------------------------------------
 

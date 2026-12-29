@@ -215,7 +215,7 @@ public sealed partial class SimCommands
             }
             else expression.Append(c == StarMark ? ".*" : c == AnyMark ? "." : Regex.Escape(c == SetMark ? "[" : c.ToString()));
         }
-        return new(expression.Append(@"\z").ToString(), RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
+        return new(expression.Append(@"\z").ToString(), RegexOptions.Singleline, SimMachine.LongestMatch);
     }
 
     // "~" is your own home and "~name" somebody else's. A name nobody has stays as it was typed.

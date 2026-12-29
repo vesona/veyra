@@ -129,7 +129,7 @@ public sealed partial class SimCommands
             if (source is null) return Fail($"grep: {problem}", 2);
             if (request.Has('x')) source = $"^(?:{source})$";
             else if (request.Has('w')) source = $@"(?<![\w])(?:{source})(?![\w])";
-            try { tests.Add(new Regex(source, regexOptions, TimeSpan.FromMilliseconds(100))); }
+            try { tests.Add(new Regex(source, regexOptions, SimMachine.LongestMatch)); }
             catch (ArgumentException) { return Fail("grep: Invalid regular expression", 2); }
         }
         return null;

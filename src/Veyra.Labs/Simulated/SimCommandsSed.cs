@@ -216,7 +216,7 @@ public sealed partial class SimCommands
             try
             {
                 return PosixRegex(pattern, extended, out _, escapes: true) is { } source
-                    ? new Regex(source, anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, TimeSpan.FromMilliseconds(100)) : null;
+                    ? new Regex(source, anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, SimMachine.LongestMatch) : null;
             }
             catch (ArgumentException) { return null; }
         }
