@@ -18,7 +18,18 @@ public sealed partial class SimCommands
     private int[] Spent { get; init; } = [0];
     private bool _exiting, _sumFailed;
 
-    private SimCommands Child() => new(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent };
+    // A shell started from this one begins in the folder this one stands in,
+    private SimCommands Child(string? user = null)
+    {
+        var child = new SimCommands(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent, Cwd = Cwd };
+        if (!machine.IsRhcsa) return child;
+        // and with the umask set here.
+        var runs = user ?? User;
+        child._loginUser = runs;
+        child.KeepMask(runs, Umask(runs));
+        return child;
+    }
+
     private static readonly string[] Keywords = ["if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done"];
 
     // What a line or a script has run up so far.
@@ -49,9 +60,10 @@ public sealed partial class SimCommands
         if (unread is not null) return Fail($"{shell}: {file}: {unread}", 127);
         if (Nesting > MostNested) return Fail("The simulated server stops scripts that call one another this deep.", 2);
         // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
-        var home = HomeOf(user);
-        var opening = $"BASH_ARGV0={Quote(file)}; export HOME={Quote(home)} USER={Quote(user)}; set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
-        var host = new SimScriptHost(machine, Child(), user, stdin, Spent) { Script = (file, body!) };
+        // The practice server's scripts find the whole login environment, with what was exported.
+        var environment = machine.IsRhcsa ? ShellEnvironment(user, all: false) : $"export HOME={Quote(HomeOf(user))} USER={Quote(user)}; ";
+        var opening = $"BASH_ARGV0={Quote(file)}; {environment}set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
+        var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (file, body!) };
         var run = host.Run(opening + body);
         return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
 

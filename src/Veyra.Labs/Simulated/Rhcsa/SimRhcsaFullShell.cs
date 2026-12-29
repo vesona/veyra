@@ -1,11 +1,25 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace Veyra.Labs.Simulated;
 
 /// <summary>
-/// Lines the practice server's own prompt cannot read, such as a here-document or "case", run by the same bash
-/// interpreter that runs script files. What they change on the server stays; a "cd" or variable inside them does not.
+/// Lines the practice server's own prompt cannot read, such as a here-document, "case", a function or "source", run by
+/// the same bash interpreter that runs script files. The folder, variables, functions, aliases and umask they leave
+/// behind are handed back to the prompt, as they stay in a real shell.
 /// </summary>
 public sealed partial class SimCommands
 {
+    // Printed after a line, with what the shell looks like by then. No learner's output holds this character.
+    private const string StateMark = "\u001Eveyra-shell\n";
+
+    // Statements that need the whole shell although the prompt's own reader would not notice.
+    private static readonly HashSet<string> ShellOnly = new(StringComparer.Ordinal)
+        { "{", ".", "source", "let", "declare", "typeset", "readonly", "local", "mapfile", "readarray", "trap", "getopts", "shopt" };
+
+    // The definitions of the functions typed or sourced so far, and declarations a plain name and value cannot hold.
+    private string _functions = "", _declarations = "";
+
     /// <summary>What has been typed at the terminal, which "history" shows.</summary>
     internal IReadOnlyList<string> TypedLines { get; set; } = [];
 
@@ -18,19 +32,109 @@ public sealed partial class SimCommands
 
     private Result? FullShell(string line, string user)
     {
-        var needed = BashInput.HasHereDocument(line)
-            || Statements(line).Any(s => Lacking(s) is { } lacking && lacking != "functions")
-            || ChangedParameter().IsMatch(Quoted().Replace(line, "''"));
-        if (!needed || Nesting > 0) return null;
+        if (Nesting > 0 || !NeedsFullShell(line)) return null;
+        // The umask is the machine's here, not the interpreter's, so a sourced file's umask is read on its own.
+        if (Statements(line).FirstOrDefault(s => FirstWord(s) is "." or "source") is { } sourced
+            && sourced.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var file, ..]) RhSource([file], user);
 
-        var home = HomeOf(user);
-        var variables = string.Concat(_variables.Select(v => $"{v.Key}={ShellQuote(v.Value)}; "));
-        var opening = $"cd {ShellQuote(Cwd)}; export HOME={ShellQuote(home)} USER={ShellQuote(user)}; {variables}";
-        var host = new SimScriptHost(machine, Child(), user, "", Spent);
-        var run = host.Run(opening + line);
+        var before = $"cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}\n";
+        var after = $"\n{{ __code=$?; }} 2>/dev/null\nprintf '%s' {ShellQuote(StateMark)}; pwd; declare -p; echo {ShellQuote(StateMark.TrimEnd())}; declare -f; exit $__code\n";
+        var shell = Child(user);
+        shell._aliases = _aliases;
+        var host = new SimScriptHost(machine, shell, user, "", Spent);
+        var run = host.Run(before + line + after);
         _status = run.Code;
-        return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
+        if (shell._masks.TryGetValue(0, out var mask)) _masks[_logins.Count] = mask;
+
+        var output = run.Output;
+        var at = output.IndexOf(StateMark, StringComparison.Ordinal);
+        if (at >= 0)
+        {
+            TakeState(output[(at + StateMark.Length)..], user);
+            output = output[..at];
+        }
+        // At a prompt, bash names no line: only a script's messages do.
+        var error = AtPrompt().Replace(run.Error, "bash: ");
+        var mixed = host.InOrder;
+        var cut = mixed.IndexOf(StateMark, StringComparison.Ordinal);
+        return new Result(output, run.Code, error) { Mixed = run.Error.Length > 0 ? AtPrompt().Replace(cut >= 0 ? mixed[..cut] : mixed, "bash: ") : null };
+    }
+
+    private bool NeedsFullShell(string line) => BashInput.HasHereDocument(line)
+        || ChangedParameter().IsMatch(Quoted().Replace(line, "''"))
+        || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || ShellOnly.Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
+        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, TimeSpan.FromMilliseconds(100))));
+
+    // The command behind "if", "then", "!" and the like.
+    private static string Bare(string statement)
+    {
+        while (FirstWord(statement) is "if" or "elif" or "then" or "do" or "else" or "while" or "until" or "!" && statement.Length > FirstWord(statement).Length)
+            statement = statement[FirstWord(statement).Length..].Trim();
+        return statement;
+    }
+
+    /// <summary>What a shell started from this prompt, or a script, finds set: the login's environment and what was exported.</summary>
+    private string ShellEnvironment(string user, bool all = true)
+    {
+        var text = new StringBuilder();
+        foreach (var (name, value) in Environment(user))
+            if (name != "PWD" && !_variables.ContainsKey(name)) text.Append($"export {name}={ShellQuote(value)}; ");
+        foreach (var (name, value) in _variables)
+            if (_exported.Contains(name) || name == "PATH") text.Append($"export {name}={ShellQuote(value)}; ");
+            else if (all) text.Append($"{name}={ShellQuote(value)}; ");
+        return text.ToString();
+    }
+
+    // The folder, then "declare -p", then the functions, as the interpreter printed them.
+    private void TakeState(string state, string user)
+    {
+        var parts = state.Split(StateMark, 2);
+        var lines = parts[0].Split('\n', 2);
+        if (lines[0].StartsWith('/') && lines[0] != Cwd) (_previous, Cwd) = (Cwd, lines[0]);
+        _functions = parts.Length > 1 && parts[1].Trim().Length > 0 ? parts[1].TrimEnd('\n') + "\n" : "";
+
+        var login = Environment(user).ToDictionary(v => v.Name, v => v.Value, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var kept = new StringBuilder();
+        foreach (Match entry in Declared().Matches(lines.Length > 1 ? lines[1] : ""))
+        {
+            var (flags, name, value) = (entry.Groups["flags"].Value, entry.Groups["name"].Value, entry.Groups["value"].Value);
+            if (ShellsOwn().IsMatch(name)) continue;
+            if (flags.Contains('a') || flags.Contains('A') || flags.Contains('r') || flags.Contains('i') || value.StartsWith("$'", StringComparison.Ordinal))
+            {
+                kept.Append(entry.Value.TrimEnd('\n')).Append('\n');
+                if (value.StartsWith('(') || value.StartsWith("$'", StringComparison.Ordinal)) { _variables.Remove(name); continue; }
+            }
+            var plain = value.Length > 1 ? Escaped().Replace(value[1..^1], "$1") : "";
+            if (login.TryGetValue(name, out var original) && original == plain && !_variables.ContainsKey(name)) continue;
+            seen.Add(name);
+            _variables[name] = plain;
+            if (flags.Contains('x')) _exported.Add(name); else _exported.Remove(name);
+        }
+        _declarations = kept.ToString();
+        foreach (var gone in _variables.Keys.Where(n => !seen.Contains(n)).ToList())
+        {
+            _variables.Remove(gone);
+            _exported.Remove(gone);
+        }
     }
 
     private static string ShellQuote(string text) => "'" + text.Replace("'", "'\\''") + "'";
+
+    [GeneratedRegex(@"^(?:bash: )?(?:line \d+: )", RegexOptions.Multiline)]
+    private static partial Regex AtPrompt();
+
+    [GeneratedRegex(@"^([A-Za-z_][\w-]*) \(\)", RegexOptions.Multiline)]
+    private static partial Regex FunctionName();
+
+    // "declare -x NAME="value"", where the value may take several lines, or hold a list in ( ).
+    [GeneratedRegex(@"^declare -(?<flags>\S+) (?<name>\w+)(?:=(?<value>\((?:""(?:\\.|[^""\\])*""|[^""()])*\)|""(?:\\.|[^""\\])*""|\$'(?:\\.|[^'\\])*'))?\n", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex Declared();
+
+    [GeneratedRegex(@"\\([""$`\\])")]
+    private static partial Regex Escaped();
+
+    // Names the interpreter sets by itself.
+    [GeneratedRegex(@"\A(?:BASH\w*|SHELLOPTS|SHLVL|DIRSTACK|PIPESTATUS|FUNCNAME|LINENO|OLDPWD|PWD|PPID|UID|EUID|GROUPS|IFS|OPTIND|OPTERR|OPTARG|RANDOM|SRANDOM|SECONDS|EPOCH\w*|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|PS4|TERM|_|__code)\z")]
+    private static partial Regex ShellsOwn();
 }

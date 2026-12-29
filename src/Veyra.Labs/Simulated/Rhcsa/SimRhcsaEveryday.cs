@@ -10,7 +10,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "unalias", "whereis"];
 
     // What a fresh Rocky account has, from /etc/profile.d and its .bashrc.
-    private readonly SortedDictionary<string, string> _aliases = new(StringComparer.Ordinal)
+    private SortedDictionary<string, string> _aliases = new(StringComparer.Ordinal)
     {
         ["l."] = "ls -d .* --color=auto",
         ["ll"] = "ls -l --color=auto",

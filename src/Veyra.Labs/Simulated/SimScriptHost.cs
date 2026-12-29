@@ -159,6 +159,8 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     // A command the server only lacks says so. Anything else is a mistake, and reads as bash's own with its line.
     private string NotFound(string name)
     {
+        // The practice server's prompt runs its harder lines here too, where a mistake is told as at any prompt.
+        if (Script is null && _machine.IsRhcsa) return $"bash: {name}: command not found\n";
         if (Script is not { } script || SimCommands.Lacks(name)) return $"{name}: command not found on the simulated server\n";
         var lines = script.Body.Split('\n');
         var sought = name.Length > 1 && name[0] == '[' ? "[$" : name;
