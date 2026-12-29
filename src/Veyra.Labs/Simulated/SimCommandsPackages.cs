@@ -155,7 +155,7 @@ public sealed partial class SimCommands
             {
                 if (!verbose) output.Append(member.Name).Append('\n');
                 else output.Append(CultureInfo.InvariantCulture,
-                    $"{Letters(member)} {member.Owner}/{member.Group} {(member.Kind == 'f' ? member.Content.Length : 0),9} {member.Modified:yyyy-MM-dd HH:mm} {member.Name}\n");
+                    $"{Letters(member)} {TarOwnerAndSize(member.Owner + "/" + member.Group, member.Kind == 'f' ? member.Content.Length : 0)} {member.Modified:yyyy-MM-dd HH:mm} {member.Name}\n");
                 continue;
             }
             if (name.Split('/').Contains(".."))
@@ -233,4 +233,8 @@ public sealed partial class SimCommands
         }
         return Fail($"E: The simulated server has no network and no package lists, so it cannot {words[0]}. A lab VM can.", 100);
     }
+
+    // GNU tar gives the owner and the size nineteen columns between them.
+    private static string TarOwnerAndSize(string owner, int size) =>
+        owner + " " + size.ToString(CultureInfo.InvariantCulture).PadLeft(Math.Max(1, 18 - owner.Length));
 }

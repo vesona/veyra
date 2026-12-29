@@ -95,7 +95,7 @@ public sealed partial class SimCommands
         return new Result(text.ToString());
     }
 
-    private static string Centre(string text, int width) => (new string(' ', Math.Max(0, (width - text.Length) / 2)) + text).PadRight(width);
+    private static string Centre(string text, int width) => (new string(' ', Math.Max(0, (width - text.Length + 1) / 2)) + text).PadRight(width);
 
     private static List<string> Month(int year, int month, bool withYear)
     {
@@ -132,6 +132,7 @@ public sealed partial class SimCommands
         {
             output.Append(name).Append(':');
             if (AllNames.Contains(name) || PracticeServerNames.Contains(name)) output.Append(" /usr/bin/").Append(name);
+            if (machine.Files.ContainsKey("/etc/" + name)) output.Append(" /etc/").Append(name);
             foreach (var section in RhcsaManualPages.Names.Where(p => p.Word == name).Select(p => p.Section).Distinct())
                 output.Append(CultureInfo.InvariantCulture, $" /usr/share/man/man{section[0]}/{name}.{section}.gz");
             output.Append('\n');
