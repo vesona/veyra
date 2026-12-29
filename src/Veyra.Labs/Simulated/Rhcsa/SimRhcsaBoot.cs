@@ -328,7 +328,10 @@ public sealed partial class SimCommands
         var said = new StringBuilder("... the start goes on ...\n");
         if (password is not null && relabel)
         {
-            machine.Put(SimMachine.RootPasswordFile, Encoding.UTF8.GetString(Convert.FromHexString(password[4..])) + "\n", mode: "600");
+            var chosen = Encoding.UTF8.GetString(Convert.FromHexString(password[4..]));
+            machine.Put(SimMachine.RootPasswordFile, chosen + "\n", mode: "600");
+            // The new password is root's password from now on, so su and ssh take it.
+            machine.SetPassword("root", chosen);
             machine.Files.Remove(SimMachine.RootLockedFile);
             said.Append("*** Warning -- SELinux targeted policy relabel is required.\n*** Relabeling could take a very long time.\n... relabeling, then starting again ...\n");
         }
