@@ -206,6 +206,7 @@ public sealed partial class SimMachine
         return Text("/etc/bashrc") == BashrcText && Text(home + "/.bashrc") == (user == "root" ? RootBashrcText : HomeBashrcText)
             && (!login || Text("/etc/profile") == ProfileText && Text(home + "/.bash_profile") == HomeProfileText)
             && Files.All(f => !(f.Key.StartsWith("/etc/profile.d/", StringComparison.Ordinal) || f.Key.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal))
-                || f.Key == "/etc/profile.d/sh.local" && f.Value.Content == LocalProfileText || f.Value.IsDirectory || f.Key.EndsWith(".csh", StringComparison.Ordinal));
+                || f.Key == "/etc/profile.d/sh.local" && f.Value.Content == LocalProfileText || f.Value.IsDirectory
+                || f.Value.Content.StartsWith("# " + Stub, StringComparison.Ordinal) && f.Value.Content.Count(c => c == '\n') == 1 || f.Key.EndsWith(".csh", StringComparison.Ordinal));
     }
 }
