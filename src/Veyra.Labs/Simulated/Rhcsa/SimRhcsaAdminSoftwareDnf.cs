@@ -51,7 +51,7 @@ public sealed partial class SimCommands
     {
         public bool Yes, No, Quiet, NoGpg, CacheOnly, DownloadOnly, Verbose;
         public string? Destination;
-        public readonly List<string> Words = [], Only = [], Enable = [], Disable = [], Exclude = [];
+        public readonly List<string> Words = [], Only = [], Enable = [], Disable = [], Exclude = [], Unexclude = [];
         public readonly List<(string Id, string Url)> FromPath = [];
         public readonly Dictionary<string, string> Set = new(StringComparer.Ordinal);
         public readonly HashSet<string> Flags = new(StringComparer.Ordinal);
@@ -91,6 +91,10 @@ public sealed partial class SimCommands
                     if (Next() is not { } list) return $"argument {name}: expected one argument";
                     (name switch { "--enablerepo" => o.Enable, "--disablerepo" => o.Disable, "-x" or "--exclude" => o.Exclude, _ => o.Only })
                         .AddRange(list.Split(',', StringSplitOptions.RemoveEmptyEntries));
+                    break;
+                case "--disableexcludes" or "--disableexcludepkgs":
+                    if (Next() is not { } freed) return $"argument {name}: expected one argument";
+                    o.Unexclude.Add(freed);
                     break;
                 case "--repofrompath":
                     if (Next()?.Split(',', 2) is not [var id, var url]) return "argument --repofrompath: expected repo,path";
@@ -207,6 +211,10 @@ public sealed partial class SimCommands
 
     private static string CacheName(Repo repo) => $"{SimMachine.DnfCache}{repo.Id}-{SimMachine.Sha256(repo.BaseUrl + repo.Mirrors)[..16]}.solv";
 
+    /// <summary>The packages dnf must not see: those named on the line, and those in dnf's own settings.</summary>
+    private IEnumerable<string> Excluded(DnfOptions o) =>
+        o.Unexclude.Any(u => u is "all" or "main") ? o.Exclude : o.Exclude.Concat(machine.DnfExcluded());
+
     private Sources LoadSources(DnfOptions o, bool fresh = false)
     {
         var (repos, warnings) = Chosen(o);
@@ -215,8 +223,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         var errors = new StringBuilder(warnings);
         var skipped = new List<string>();
-        var excluded = o.Exclude.Concat($"{machine.DnfMain().GetValueOrDefault("exclude")} {machine.DnfMain().GetValueOrDefault("excludepkgs")}"
-            .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)).ToList();
+        var excluded = Excluded(o).ToList();
         foreach (var repo in enabled)
         {
             var cached = machine.Files.ContainsKey(CacheName(repo));
@@ -229,7 +236,7 @@ public sealed partial class SimCommands
                 skipped.Add(repo.Id);
                 continue;
             }
-            var hidden = $"{repo.Options.GetValueOrDefault("exclude")} {repo.Options.GetValueOrDefault("excludepkgs")}".Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+            var hidden = o.Unexclude.Contains("all") || o.Unexclude.Contains(repo.Id) ? [] : $"{repo.Options.GetValueOrDefault("exclude")} {repo.Options.GetValueOrDefault("excludepkgs")}".Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
             offers.AddRange(found.Where(f => !hidden.Concat(excluded).Any(p => Glob(p, f.Name))));
             if (!cached || fresh)
             {

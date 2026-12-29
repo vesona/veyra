@@ -31,7 +31,7 @@ public sealed partial class SimCommands
             ("parted", "partition a disk"), ("fdisk", "partition a disk"), ("partprobe", "reread partition tables"), ("udevadm", "wait for new devices"),
             ("pvcreate", "prepare a volume"), ("pvs", "list physical volumes"), ("pvdisplay", "details of physical volumes"), ("pvremove", "take a physical volume off"),
             ("vgcreate", "make a volume group"), ("vgs", "list volume groups"), ("vgdisplay", "details of volume groups"), ("vgextend", "add to a volume group"), ("vgreduce", "take from a volume group"), ("vgremove", "delete a volume group"),
-            ("lvcreate", "make a logical volume"), ("lvs", "list logical volumes"), ("lvdisplay", "details of logical volumes"), ("lvextend", "grow a logical volume"), ("lvreduce", "shrink a logical volume"), ("lvremove", "delete a logical volume"),
+            ("lvcreate", "make a logical volume"), ("lvs", "list logical volumes"), ("lvdisplay", "details of logical volumes"), ("lvextend", "grow a logical volume"), ("lvreduce", "shrink a logical volume"), ("lvresize", "change the size of a logical volume"), ("lvremove", "delete a logical volume"),
             ("mkfs", "make a filesystem"), ("mkfs.xfs", "make an XFS filesystem"), ("mkfs.ext4", "make an ext4 filesystem"), ("mkfs.ext3", "make an ext3 filesystem"), ("mkfs.vfat", "make a VFAT filesystem"),
             ("mkswap", "make swap space"), ("swapon", "turn swap on"), ("swapoff", "turn swap off"), ("xfs_growfs", "grow an XFS filesystem"), ("xfs_admin", "label an XFS filesystem"),
             ("resize2fs", "resize an ext filesystem"), ("e2label", "label an ext filesystem"), ("tune2fs", "settings of an ext filesystem")]),

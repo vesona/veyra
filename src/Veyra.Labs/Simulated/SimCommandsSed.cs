@@ -184,9 +184,11 @@ public sealed partial class SimCommands
                 while (i < script.Length && char.IsAsciiDigit(script[i])) i++;
                 return int.TryParse(script[start..i], NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? new(line, false, null) : null;
             }
-            if (script[i] != '/') return null;
-            i++;
-            return Until('/') is { } pattern && Compile(pattern, false) is { } regex ? new(0, false, regex) : null;
+            // "\#/srv#d": after a backslash any character takes the place of the slashes.
+            var other = script[i] == '\\' && i + 1 < script.Length;
+            if (script[i] != '/' && !other) return null;
+            i += other ? 2 : 1;
+            return Until(script[i - 1]) is { } pattern && Compile(pattern, false) is { } regex ? new(0, false, regex) : null;
         }
 
         while (true)

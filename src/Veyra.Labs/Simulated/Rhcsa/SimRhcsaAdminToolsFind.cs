@@ -15,6 +15,18 @@ public sealed partial class SimCommands
                 _at += 2;
                 return TimeTest(option, _words[_at - 1]);
             }
+            // Files whose number belongs to nobody any more.
+            if (option is "-nouser" or "-nogroup")
+            {
+                _at++;
+                return option == "-nouser" ? f => !machine.UserExists(f.File.Owner) : f => !machine.GroupExists(f.File.Group);
+            }
+            if (option is "-xdev" or "-mount")
+            {
+                _at++;
+                _oneFileSystem = true;
+                return _ => true;
+            }
             if (option != "-ls") return null;
             _at++;
             _hasAction = true;

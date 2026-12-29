@@ -45,6 +45,17 @@ public sealed partial class SimCommands
 
     private const string NoSuchUser = " does not exist or the user entry does not contain all the required fields";
 
+    // runuser is su without a password, for root alone. "-u name -- command" runs the command as it is, without a shell.
+    private Result RunUser(List<string> args, string stdin, string user)
+    {
+        if (user != "root") return Fail("runuser: may not be used by non-root users");
+        var at = args.FindIndex(a => a is "-u" or "--user");
+        if (at < 0) return RhSu(args, stdin, user);
+        if (args.ElementAtOrDefault(at + 1) is not { } name || machine.FindUser(name) is null) return Fail($"runuser: user {args.ElementAtOrDefault(at + 1)}{NoSuchUser}");
+        var command = args.Skip(at + 2).SkipWhile(a => a == "--").Select(a => "'" + a.Replace("'", "'\\''", StringComparison.Ordinal) + "'").ToList();
+        return command.Count == 0 ? Fail("runuser: no command was specified") : RhSu(["-s", "/bin/bash", "-c", string.Join(' ', command), name], stdin, user);
+    }
+
     private Result RhSu(List<string> args, string stdin, string user)
     {
         var login = false;

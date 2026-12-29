@@ -38,6 +38,9 @@ public sealed partial class SimCommands
         private bool _hasAction;
         private bool _depthFirst;
 
+        // -xdev: do not look inside what is mounted below the starting folder.
+        private bool _oneFileSystem;
+
         public Result Run(List<string> args)
         {
             var starts = args.TakeWhile(a => !(a.StartsWith('-') && a.Length > 1) && a is not ("!" or "(" or ")")).ToList();
@@ -78,7 +81,8 @@ public sealed partial class SimCommands
             }
 
             if (!_depthFirst) Visit();
-            if (file.IsDirectory && file.Link is null && depth < _maxDepth)
+            var otherFileSystem = _oneFileSystem && depth > 0 && machine.Mounted().Any(m => m.Folder == path);
+            if (file.IsDirectory && file.Link is null && depth < _maxDepth && !otherFileSystem)
             {
                 if (!machine.Allows(file, user, 4) || !machine.Allows(file, user, 1)) _errors.Append($"find: ‘{shown}’: Permission denied\n");
                 else
@@ -169,7 +173,7 @@ public sealed partial class SimCommands
                 case "-exec" or "-execdir" or "-ok": return Exec(option);
                 case "-printf": return PrintFormat();
                 case "-maxdepth" or "-mindepth" or "-name" or "-iname" or "-path" or "-wholename" or "-ipath" or "-type" or "-user" or "-group"
-                    or "-perm" or "-size" or "-mtime" or "-mmin" or "-atime" or "-amin" or "-ctime" or "-cmin" or "-newer":
+                    or "-uid" or "-gid" or "-perm" or "-size" or "-mtime" or "-mmin" or "-atime" or "-amin" or "-ctime" or "-cmin" or "-newer":
                     return WithValue(option);
                 default: return machine.IsRhcsa && PracticeTest(option) is { } more ? more : Wrong($"find: unknown predicate `{option}'");
             }
@@ -265,6 +269,7 @@ public sealed partial class SimCommands
                 "-name" or "-iname" or "-path" or "-wholename" or "-ipath" => NameTest(option, value),
                 "-type" => TypeTest(value),
                 "-user" or "-group" => OwnerTest(option == "-user", value),
+                "-uid" or "-gid" when machine.IsRhcsa => OwnerTest(option == "-uid", value),
                 "-perm" => PermissionTest(value),
                 "-size" => SizeTest(value),
                 _ => Wrong($"find: {option} is not supported on the simulated server"),
@@ -294,7 +299,8 @@ public sealed partial class SimCommands
 
         private Func<Found, bool>? OwnerTest(bool byUser, string value)
         {
-            if (byUser ? !machine.UserExists(value) : !machine.GroupExists(value))
+            if (machine.IsRhcsa && int.TryParse(value, out var id)) value = (byUser ? machine.RhcsaUsers().FirstOrDefault(u => u.Uid == id)?.Name : machine.RhcsaGroups().FirstOrDefault(g => g.Gid == id)?.Name) ?? value;
+            else if (byUser ? !machine.UserExists(value) : !machine.GroupExists(value))
                 return Wrong(byUser ? $"find: ‘{value}’ is not the name of a known user" : $"find: ‘{value}’ is not the name of an existing group");
             return f => (byUser ? f.File.Owner : f.File.Group) == value;
         }
