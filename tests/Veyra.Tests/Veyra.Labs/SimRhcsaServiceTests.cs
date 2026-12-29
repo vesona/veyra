@@ -146,4 +146,11 @@ public sealed class SimRhcsaServiceTests
 
         shell.Run("cat /tmp/runs; date +%H:%M").Output.Should().Be("10:20\n12:00\n");
     }
+
+    [Fact]
+    public void Lsattr_lists_the_top_folder()
+    {
+        SimCommands shell = Root("/usr/bin/true");
+        shell.Run("lsattr /").Output.Should().Contain(" /etc\n");
+    }
 }

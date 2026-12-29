@@ -242,7 +242,7 @@ public sealed partial class SimCommands
             if (!machine.Files.TryGetValue(path, out var file)) { errors.Append($"lsattr: No such file or directory while trying to stat {name}\n"); continue; }
             if (!file.IsDirectory || itself) { Line(file, name); continue; }
             var under = path.TrimEnd('/') + "/";
-            foreach (var (child, inner) in machine.Files.Where(f => f.Key.StartsWith(under, StringComparison.Ordinal) && f.Key.IndexOf('/', under.Length) < 0)
+            foreach (var (child, inner) in machine.Files.Where(f => f.Key.Length > under.Length && f.Key.StartsWith(under, StringComparison.Ordinal) && f.Key.IndexOf('/', under.Length) < 0)
                 .OrderBy(f => f.Key, StringComparer.Ordinal))
                 if (hidden || child[under.Length] != '.') Line(inner, name.TrimEnd('/') + "/" + child[under.Length..]);
         }
