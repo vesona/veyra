@@ -31,7 +31,6 @@ public sealed partial class SimMachine
     internal static TimeSpan ZoneOffset(string zone, DateTimeOffset at) =>
         zone is "UTC" or "Etc/UTC" || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? TimeSpan.Zero : found.GetUtcOffset(at);
 
-    internal string Text(string path) => Files.GetValueOrDefault(path)?.Content ?? "";
 
     private void SetUpSystem()
     {

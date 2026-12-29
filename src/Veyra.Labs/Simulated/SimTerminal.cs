@@ -111,6 +111,7 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             (_columns, _rows) = (columns, rows);
             _editor?.Draw();
+            _vim?.Draw();
         }
     }
 
@@ -132,7 +133,8 @@ public sealed partial class SimTerminal : ITerminalSession
                 // Pasted text can use CRLF; treat it as one Enter.
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
-                if (_editor is not null) _editor.Key(key);
+                if (_vim is not null) _vim.Key(key);
+                else if (_editor is not null) _editor.Key(key);
                 else Key(key);
             }
         }
@@ -222,6 +224,7 @@ public sealed partial class SimTerminal : ITerminalSession
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
+        if (_machine.IsRhcsa && OpenVim(rest, sudo)) return;
         if ((rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
             || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
@@ -236,7 +239,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (line)
         {
             case "exit" or "logout" when _commands.Leave():
-                _output("logout\r\n" + Prompt());
+                _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
                 return;
             case "exit" or "logout":
                 _done = true;

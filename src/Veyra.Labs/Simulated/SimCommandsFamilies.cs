@@ -200,6 +200,7 @@ public sealed partial class SimCommands
             if (file.IsDirectory && !recursive) return Fail($"rm: cannot remove '{name}': Is a directory");
             if (path == "/") return Fail("rm: it is dangerous to operate recursively on '/'");
             if (!Reachable(path, user) || !machine.Allows(machine.Files[Parent(path)], user, 2)) return Fail($"rm: cannot remove '{name}': Permission denied");
+            if (Stuck(path, user)) return Fail($"rm: cannot remove '{name}': Operation not permitted");
             var inside = machine.Files.Keys.Where(k => k.StartsWith(path + "/", StringComparison.Ordinal)).ToList();
             // Emptying a folder needs the right to change each folder something is taken out of.
             if (inside.Any(k => !machine.Allows(machine.Files[Parent(k)], user, 2))) return Fail($"rm: cannot remove '{name}': Permission denied");

@@ -123,8 +123,10 @@ public sealed partial class SimCommands
     {
         // On a terminal ls fills columns down an 80-character screen; into a pipe or a file it writes one name a line.
         // -F marks what each name is: a folder, a link or a program.
-        string Marked((string Name, string Path) e) => !has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
-            : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : "");
+        // ls -i, which only the practice server has so far, puts the inode number first.
+        string Number((string Name, string Path) e) => has('i') && machine.IsRhcsa ? $"{machine.InodeOf(machine.Files[e.Path])} " : "";
+        string Marked((string Name, string Path) e) => Number(e) + (!has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
+            : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : ""));
         if (!has('l')) return entries.Count == 0 ? "" : has('1') || !_toTerminal ? Join(entries.Select(Marked)) : Columns(entries.Select(Marked).ToList(), 80);
         var text = new StringBuilder();
         var rows = entries.Select(e => (e.Name, e.Path, File: machine.Files[e.Path])).ToList();
@@ -137,7 +139,7 @@ public sealed partial class SimCommands
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append($"{Symbolic(file)} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

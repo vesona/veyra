@@ -32,7 +32,7 @@ public sealed partial class SimMachine
     /// <summary>Root's password on the practice server, and the learner's.</summary>
     internal const string RhcsaRootPassword = "redhat", RhcsaLearnerPassword = "student";
 
-    private string Text(string path) => Files.GetValueOrDefault(path)?.Content ?? "";
+    internal string Text(string path) => Files.GetValueOrDefault(path)?.Content ?? "";
 
     private static IEnumerable<string[]> Fields(string text) =>
         text.Split('\n').Where(l => l.Length > 0 && l[0] != '#').Select(l => l.Split(':'));
