@@ -289,7 +289,8 @@ public sealed partial class SimMachine
                 Put("/etc/extra1.conf", "x\n");
                 Put("/etc/hostname", "checkhost\n");
                 Rename("checkhost");
-                Files.Remove("/root/sysreport.txt");
+                // An old report is in the way, so a script that only adds to it does not pass.
+                Put("/root/sysreport.txt", "old report\n");
                 RunAs("/usr/local/bin/sysreport", "root");
                 var shells = TextLines("/etc/passwd").Count(l => l.EndsWith("bash", StringComparison.Ordinal));
                 var confs = Files.Keys.Count(k => k.StartsWith("/etc/", StringComparison.Ordinal) && k.IndexOf('/', 5) < 0 && k.EndsWith(".conf", StringComparison.Ordinal) && !Files[k].IsDirectory);
