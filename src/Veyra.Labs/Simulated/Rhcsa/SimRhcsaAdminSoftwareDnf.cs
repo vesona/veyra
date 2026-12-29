@@ -175,8 +175,19 @@ public sealed partial class SimCommands
         }
     }
 
-    private static bool Glob(string pattern, string text) => Regex.IsMatch(text,
-        @"\A" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+    /// <summary>Asked for every package, so it is matched directly: a pattern with a time limit could fail on a busy computer.</summary>
+    private static bool Glob(string pattern, string text)
+    {
+        int p = 0, t = 0, star = -1, from = 0;
+        while (t < text.Length)
+        {
+            if (p < pattern.Length && pattern[p] == '*') { star = p++; from = t; }
+            else if (p < pattern.Length && (pattern[p] == '?' || pattern[p] == text[t])) { p++; t++; }
+            else if (star >= 0) { p = star + 1; t = ++from; } // the star takes one letter more
+            else return false;
+        }
+        return pattern.AsSpan(p).TrimEnd('*').IsEmpty;
+    }
 
     // ---- reading the repositories ---------------------------------------------------------
 
