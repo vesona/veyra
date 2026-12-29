@@ -75,6 +75,7 @@ internal static class ActivityCatalog
             new DiscoveryCommandsActivity("benign.discovery.commands", CausalLabel.BenignSuspicious),
             new StaleMobileCredentialsActivity(),
             new HelpdeskUnlockActivity(),
+            new HomeOfficeDayActivity(),
             new DnsBeaconActivity("adversary.command-and-control.dns-beacon", CausalLabel.Malicious),
             new DnsBeaconActivity("benign.software.update-check", CausalLabel.BenignSuspicious),
             new ServiceInstallActivity("adversary.persistence.service", CausalLabel.Malicious),
@@ -430,6 +431,44 @@ internal sealed class HelpdeskUnlockActivity : Activity
         }
 
         return Result(context, last, "success", ("unlockAttempts", Number(total)), ("helpdeskAccount", helpdesk.SamAccountName));
+    }
+}
+
+/// <summary>
+/// The employee who works from home does so on this day, over the exposed remote desktop port. Without this step it is
+/// chance whether they do on any day.
+/// </summary>
+internal sealed class HomeOfficeDayActivity : Activity
+{
+    public override string Id => "benign.remote-work.rdp";
+
+    public override CausalLabel Label => CausalLabel.BenignSuspicious;
+
+    public override ImmutableArray<string> Parameters { get; } = ["sessionLength"];
+
+    public override ImmutableArray<string> Required { get; } = ["sessionLength"];
+
+    public override string ActorKind => "account";
+
+    public override ImmutableArray<string> Produces { get; } = [SourceIdsText.WindowsSecurity, SourceIdsText.WindowsTerminalServices, SourceIdsText.Firewall];
+
+    public override StepResult Plan(ActivityContext context)
+    {
+        WorldModel world = context.Plan.World;
+        WorldAccount account = context.Plan.Binding(context.Step.Actor).Account ?? throw new InvalidOperationException("The actor must be an account.");
+        if (account.SamAccountName != world.RemoteWorkerAccount)
+        {
+            throw new InvalidOperationException("The actor must be the employee who works from home: select it with worksFromHome: true.");
+        }
+
+        TimeSpan length = Seconds(context.Args.Dist("sessionLength", Distribution.Fixed(4 * 3600)).Sample(context.Random));
+        (DateOnly day, _, _) = world.TimeZone.ToLocal(context.Start);
+        world.RemoteWorkerHomeDay = day;
+        context.Schedule(
+            context.Start,
+            new RdpConnectAction(world.RemoteDesktopHost.Id, account.SamAccountName, CredentialGuess.Correct, world.RemoteWorkerAddress, "HOME-PC", ViaInternet: true, length, DisconnectOnly: true),
+            context.NewCause());
+        return Result(context, context.Start + length, "success", ("account", account.SamAccountName), ("sourceAddress", world.RemoteWorkerAddress));
     }
 }
 

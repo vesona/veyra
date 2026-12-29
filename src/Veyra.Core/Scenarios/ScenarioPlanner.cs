@@ -16,7 +16,7 @@ internal static class SelectorSchema
 {
     public static readonly ImmutableArray<string> HostPaths = ["role", "roles", "name", "address", "owner", "os.product"];
 
-    public static readonly ImmutableArray<string> AccountPaths = ["kind", "enabled", "owner", "owner.department", "department", "administrator", "hasStaleMobileDevice", "password.strength", "entitlements"];
+    public static readonly ImmutableArray<string> AccountPaths = ["kind", "enabled", "owner", "owner.department", "department", "administrator", "hasStaleMobileDevice", "worksFromHome", "password.strength", "entitlements"];
 
     public static readonly ImmutableArray<string> Operators = ["eq", "in", "not", "exists", "contains", "gte", "lte"];
 }
@@ -355,6 +355,7 @@ internal static class ScenarioPlanner
             "owner.department" or "department" => [account.Department],
             "administrator" => [account.IsAdministrator ? "true" : "false"],
             "hasStaleMobileDevice" => [account.HasStaleMobileDevice ? "true" : "false"],
+            "worksFromHome" => [account.SamAccountName == world.RemoteWorkerAccount ? "true" : "false"],
             "password.strength" => [account.Password == PasswordPattern.SeasonYear ? "KnownWeak" : "Strong"],
             "entitlements" => ["SeRemoteInteractiveLogonRight"],
             _ => [],
