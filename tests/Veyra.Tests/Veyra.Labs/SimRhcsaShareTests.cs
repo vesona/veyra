@@ -97,4 +97,15 @@ public sealed class SimRhcsaShareTests
         shell.Run($"mount {Share} /srv/docs").Error.Should().Be("mount: /srv/docs: must be superuser to use mount.\n");
         shell.Run("umount /srv/docs").Error.Should().Be("umount: /srv/docs: must be superuser to unmount.\n");
     }
+
+    [Fact]
+    public void An_autofs_share_shows_in_the_lists_once_a_command_names_its_folder()
+    {
+        SimCommands shell = Root();
+        Works(shell, "dnf -q -y install autofs", "echo '/remote /etc/auto.remote' > /etc/auto.master.d/remote.autofs", $"echo 'docs -rw {Share}' > /etc/auto.remote");
+        shell.Run("systemctl enable --now autofs").Code.Should().Be(0);
+        shell.Run("findmnt -t nfs4").Code.Should().Be(1);
+        Works(shell, "df /remote/docs").Should().Contain(Share);
+        Works(shell, "findmnt -t nfs4 -n -o TARGET").Should().Be("/remote/docs\n");
+    }
 }

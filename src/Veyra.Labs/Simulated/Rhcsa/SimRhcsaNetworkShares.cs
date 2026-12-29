@@ -21,8 +21,7 @@ public sealed partial class SimMachine
     {
         if (Files.ContainsKey(AutofsBinary)) return;
         Put(AutofsBinary, "", mode: "755");
-        Put("/etc/auto.master", "# The master map: a mount point, and the map that fills it.\n/misc\t/etc/auto.misc\n+dir:/etc/auto.master.d\n+auto.master\n");
-        Put("/etc/auto.misc", "# Entries here are relative to /misc.\ncd\t-fstype=iso9660,ro,nosuid,nodev\t:/dev/cdrom\n");
+        foreach (var map in (string[])["/etc/auto.master", "/etc/auto.misc"]) Put(map, PackageTexts[map]);
         Put("/etc/auto.master.d/.keep", "");
         Files.Remove("/etc/auto.master.d/.keep");
         DefineUnit("autofs.service", "Automounts filesystems on demand");

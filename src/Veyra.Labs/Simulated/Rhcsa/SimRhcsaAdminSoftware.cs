@@ -99,6 +99,14 @@ public sealed partial class SimMachine
 
     private const string Stub = "veyra-package-file: ";
 
+    // What stands in the settings files that the simulation reads. Every other file of a package only names its package.
+    private static readonly Dictionary<string, string> PackageTexts = new(StringComparer.Ordinal)
+    {
+        ["/etc/httpd/conf/httpd.conf"] = "ServerRoot \"/etc/httpd\"\nListen 80\nDocumentRoot \"/var/www/html\"\n",
+        ["/etc/auto.master"] = "# The master map: a mount point, and the map that fills it.\n/misc\t/etc/auto.misc\n+dir:/etc/auto.master.d\n+auto.master\n",
+        ["/etc/auto.misc"] = "# Entries here are relative to /misc.\ncd\t-fstype=iso9660,ro,nosuid,nodev\t:/dev/cdrom\n",
+    };
+
     /// <summary>Puts a package's files where they belong. A file that is already there is left as it is.</summary>
     internal void UnpackFiles(Package package)
     {
@@ -118,8 +126,7 @@ public sealed partial class SimMachine
                 Put(path + "/.keep", "");
                 Files.Remove(path + "/.keep");
             }
-            else if (path == "/etc/httpd/conf/httpd.conf")
-                Put(path, $"# {Stub}{package.Name}\nServerRoot \"/etc/httpd\"\nListen 80\nDocumentRoot \"/var/www/html\"\n");
+            else if (PackageTexts.TryGetValue(path, out var text)) Put(path, $"# {Stub}{package.Name}\n{text}");
             else Put(path, $"{Stub}{package.Name}\n", mode: path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal) ? "755" : "644");
         }
     }
