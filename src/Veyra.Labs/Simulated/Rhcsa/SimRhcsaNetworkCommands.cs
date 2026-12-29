@@ -10,7 +10,7 @@ public sealed partial class SimCommands
 {
     internal static readonly string[] RhcsaNetworkNames =
     [
-        "nmcli", "ip", "ping", "hostnamectl", "hostname", "getent", "firewall-cmd", "ssh", "ssh-keygen", "ssh-copy-id", "scp", "sftp", "curl", "ss",
+        "nmcli", "ip", "ping", "hostnamectl", "hostname", "getent", "firewall-cmd", "curl", "ss",
         "mount", "umount", "findmnt", "showmount", "automount",
     ];
 
@@ -26,7 +26,6 @@ public sealed partial class SimCommands
             "hostnamectl" => Hostnamectl(args, user),
             "getent" when args is ["hosts" or "ahosts" or "ahostsv4", .. var names] && names.Count > 0 => GetentHosts(args[0], names),
             "firewall-cmd" => Firewalld(args, user),
-            "ssh" or "ssh-keygen" or "ssh-copy-id" or "scp" or "sftp" => SshFamily(command, args, stdin, user),
             "curl" => CurlCommand(args),
             "ss" or "netstat" => Sockets(args, user),
             "mount" or "umount" or "findmnt" or "showmount" or "df" => ShareCommand(command, args, user),

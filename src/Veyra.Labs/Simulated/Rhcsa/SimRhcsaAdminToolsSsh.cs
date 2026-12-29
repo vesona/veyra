@@ -56,12 +56,18 @@ public sealed partial class SimCommands
             .FirstOrDefault(w => w.Length > 1 && w.Contains(name));
         var known = line is null ? [name] : line.ToList();
         var first = FirstMachine;
+        // Any other name the server can look up, by DNS or the hosts file, or a plain address.
+        if (machine.Lookup(name) is { } found)
+        {
+            if (machine.OwnAddresses().Contains(found.Address)) return machine;
+            if (machine.PeerAt(found.Address) is { } peer) return peer;
+        }
         foreach (var each in first.Peers.Values.Prepend(first).Prepend(machine))
             if (known.Any(k => k == each.Name || k == each.Name + ".lab.example.com")) return each;
         return null;
     }
 
-    private string AddressOf(SimMachine of) => of.Name == "serverb" ? "192.168.122.11" : "192.168.122.10";
+    private string AddressOf(SimMachine of) => of.Name == "serverb" ? "172.25.250.11" : "172.25.250.10";
 
     /// <summary>A shell of its own on a machine, as one user, in their home folder.</summary>
     private SimCommands On(SimMachine target, string user)
@@ -110,6 +116,12 @@ public sealed partial class SimCommands
 
         var target = FindHost(host);
         if (target is null) return Lost($"ssh: Could not resolve hostname {host}: Name or service not known");
+        // Between two machines the way there has to exist, and the other side's firewall has to let it in.
+        if (!ReferenceEquals(target, machine))
+        {
+            if (machine.SourceTo(AddressOf(target)) is not { } source) return Lost($"ssh: connect to host {host} port {port}: Network is unreachable");
+            if (target.SshListens(port) && !target.FirewallLets(source, port)) return Lost($"ssh: connect to host {host} port {port}: No route to host");
+        }
         if (!target.SshListens(port)) return Lost($"ssh: connect to host {host} port {port}: Connection refused");
 
         var hostKey = (target.Files.GetValueOrDefault("/etc/ssh/ssh_host_ed25519_key.pub")?.Content ?? "").Split(' ') is [var type, var blob, ..] ? $"{type} {blob}" : "ssh-ed25519 none";

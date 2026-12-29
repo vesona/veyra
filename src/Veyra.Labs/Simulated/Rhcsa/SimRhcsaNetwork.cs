@@ -35,24 +35,19 @@ public sealed partial class SimMachine
         Put("/etc/hosts", "127.0.0.1   localhost localhost.localdomain\n::1         localhost localhost.localdomain\n");
         Put("/etc/nsswitch.conf", "passwd:     files\ngroup:      files\nhosts:      files dns myhostname\n");
         SetUpFirewall();
-        SetUpSsh();
-        Peers[PeerName] = MakePeer();
+        SetUpSshServer();
+        // serverb itself has no other machine behind it.
+        if (!Files.ContainsKey(PeerMarker)) Peers[PeerName] = MakePeer();
     }
 
     // serverb: the other machine, for SSH, file copies and shares. It runs, and its own settings do not change.
     private SimMachine MakePeer()
     {
         var peer = new SimMachine(Clock);
+        peer.Put(PeerMarker, "");
+        peer.SetUpRhcsa();
         peer.Rename(PeerName);
-        peer.Put(RhcsaMarker, "Simulated RHCSA practice server\n");
-        peer.Put("/etc/os-release", Files["/etc/os-release"].Content);
-        peer.Put("/etc/hostname", "serverb.lab.example\n");
-        peer.Put("/etc/hosts", Files["/etc/hosts"].Content);
-        peer.Put(LabDns, Files[LabDns].Content);
-        peer.DefineUnit("sshd.service", "OpenSSH server daemon", enabled: true);
-        peer.DefineUnit("NetworkManager.service", "Network Manager", enabled: true);
-        peer.SetUpFirewall();
-        peer.SetUpSsh();
+        peer.Put("/etc/hostname", "serverb\n");
         peer.SaveProfile(new(StringComparer.Ordinal)
         {
             ["connection.id"] = "enp1s0", ["connection.interface-name"] = "enp1s0",
@@ -84,7 +79,6 @@ public sealed partial class SimMachine
         "firewalld.service" => LoadFirewall(),
         "autofs.service" => StartAutofs(),
         "httpd.service" => StartingHttpd(),
-        "sshd.service" => StartingSshd(),
         _ => null,
     };
 
@@ -256,22 +250,22 @@ public sealed partial class SimMachine
             + string.Concat(servers.Select(s => $"nameserver {s}\n")));
     }
 
-    private IEnumerable<string[]> Words(string path) => (Files.GetValueOrDefault(path)?.Content ?? "").Split('\n')
+    private IEnumerable<string[]> ConfigWords(string path) => (Files.GetValueOrDefault(path)?.Content ?? "").Split('\n')
         .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Where(w => w.Length > 1);
 
     /// <summary>The address a name stands for: /etc/hosts first, then the DNS server, then the machine's own name.</summary>
     internal (string Address, string Name)? Lookup(string name)
     {
         if (IPAddress.TryParse(name, out _)) return (name, name);
-        foreach (var words in Words("/etc/hosts"))
+        foreach (var words in ConfigWords("/etc/hosts"))
             if (words.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)) return (words[0], words[1]);
-        var resolv = Words("/etc/resolv.conf").ToList();
+        var resolv = ConfigWords("/etc/resolv.conf").ToList();
         // The lab has one DNS server, which answers only when the machine can reach it.
         if (resolv.Any(w => w is ["nameserver", "172.25.250.254", ..]) && SourceTo("172.25.250.254") is not null)
         {
             var domains = resolv.Where(w => w[0] == "search").SelectMany(w => w.Skip(1)).ToList();
             foreach (var full in name.Contains('.') ? [name] : domains.Select(d => $"{name}.{d}").ToList())
-                if (Words(LabDns).FirstOrDefault(w => w[0].Equals(full, StringComparison.OrdinalIgnoreCase)) is { } record) return (record[1], record[0]);
+                if (ConfigWords(LabDns).FirstOrDefault(w => w[0].Equals(full, StringComparison.OrdinalIgnoreCase)) is { } record) return (record[1], record[0]);
         }
         var own = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() ?? Name;
         return name == own || name == Name ? (OwnAddresses().FirstOrDefault() ?? "127.0.0.2", own) : null;
@@ -318,8 +312,8 @@ public sealed partial class SimMachine
         "rhcsa_network_static" => ActiveOn(args["device"]) is { } a && a.GetValueOrDefault(args.GetValueOrDefault("family", "ipv4") + ".method") == "manual",
         "rhcsa_network_gateway" => ActiveOn(args["device"]) is { } g
             && (g.GetValueOrDefault("ipv4.gateway") == args["gateway"] || g.GetValueOrDefault("ipv6.gateway") == args["gateway"]),
-        "rhcsa_network_dns" => Words("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
-        "rhcsa_network_search" => Words("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])),
+        "rhcsa_network_dns" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
+        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])),
         "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
         "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],
         "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"],

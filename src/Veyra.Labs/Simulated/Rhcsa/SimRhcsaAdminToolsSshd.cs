@@ -106,6 +106,17 @@ public sealed partial class SimMachine
             return "Job for sshd.service failed because the control process exited with error code.\n"
                 + "See \"systemctl status sshd.service\" and \"journalctl -xeu sshd.service\" for details.";
         }
+        var ports = settings.GetValueOrDefault("port", "22").Split(' ').Where(p =>
+        {
+            var denied = false;
+            SelinuxBind("sshd", int.Parse(p, System.Globalization.CultureInfo.InvariantCulture), ref denied);
+            if (denied) Log("sshd[1201]", $"error: Bind to port {p} on 0.0.0.0 failed: Permission denied.");
+            return !denied;
+        }).ToList();
+        if (ports.Count == 0)
+            return "Job for sshd.service failed because the control process exited with error code.\n"
+                + "See \"systemctl status sshd.service\" and \"journalctl -xeu sshd.service\" for details.";
+        settings["port"] = string.Join(' ', ports);
         Put(SshdRunning, string.Concat(settings.Select(s => $"{s.Key}\t{s.Value}\n")), "root", "root", "600");
         return null;
     }

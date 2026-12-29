@@ -16,8 +16,8 @@ public sealed partial class SimMachine
         Files["/root"].Mode = Octal("550");
         // The second machine is set up as this one is, without a third.
         if (Files.ContainsKey(PeerMarker)) return;
-        AddHostName("192.168.122.10", "servera");
-        AddHostName("192.168.122.11", "serverb");
+        AddHostName("172.25.250.10", "servera");
+        AddHostName("172.25.250.11", "serverb");
         if (!Peers.TryGetValue("serverb", out var other))
         {
             other = new SimMachine(Clock);
@@ -28,7 +28,7 @@ public sealed partial class SimMachine
             Peers["serverb"] = other;
         }
         other.SetUpSshServer();
-        other.AddHostName("192.168.122.10", "servera");
+        other.AddHostName("172.25.250.10", "servera");
         other.SetPassword(Learner, "student");
         other.SetPassword("root", "redhat");
         other.StopUnit("sshd.service");
