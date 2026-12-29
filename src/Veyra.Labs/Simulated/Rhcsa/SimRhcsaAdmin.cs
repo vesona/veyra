@@ -33,9 +33,9 @@ public sealed partial class SimMachine
         StoppedTools(unit);
     }
 
-    private bool ApplyAdminTask(StepSpec step) => ApplyAccountsTask(step) || ApplySoftwareTask(step) || ApplySystemTask(step) || ApplySelinuxTask(step) || ApplyToolsTask(step) || ApplyCombinedTask(step) || ApplyBrokenTask(step);
+    private bool ApplyAdminTask(StepSpec step) => ApplyAccountsTask(step) || ApplySoftwareTask(step) || ApplySystemTask(step) || ApplySelinuxTask(step) || ApplyToolsTask(step) || ApplyCombinedTask(step) || ApplyDepthTask(step) || ApplyBrokenTask(step);
 
-    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => AccountsHolds(type, args) ?? SoftwareHolds(type, args) ?? SystemHolds(type, args) ?? SelinuxHolds(type, args) ?? ToolsHolds(type, args) ?? CombinedHolds(type, args) ?? FirstHolds(type, args) ?? BrokenHolds(type, args);
+    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => AccountsHolds(type, args) ?? SoftwareHolds(type, args) ?? SystemHolds(type, args) ?? SelinuxHolds(type, args) ?? ToolsHolds(type, args) ?? CombinedHolds(type, args) ?? DepthHolds(type, args) ?? FirstHolds(type, args) ?? BrokenHolds(type, args);
 }
 
 public sealed partial class SimCommands
