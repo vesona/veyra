@@ -192,4 +192,33 @@ public sealed class SimRhcsaCompareTests
         shown.Split("rm: remove write-protected regular file '/etc/hosts'?").Should().HaveCount(2);
         shown.Should().Contain("rm: cannot remove '/etc/hosts': Permission denied").And.Contain("\r\nnext\r\n");
     }
+
+    [Theory]
+    [InlineData("echo 'Lisen 82' >> /etc/httpd/conf/httpd.conf", "Invalid command 'Lisen', perhaps misspelled")]
+    [InlineData("sed -i 's,^DocumentRoot.*,DocumentRoot \"/srv/none\",' /etc/httpd/conf/httpd.conf", "DocumentRoot '/srv/none' is not a directory, or is not readable")]
+    [InlineData("sed -i '0,/<.Directory>/{/<.Directory>/d}' /etc/httpd/conf/httpd.conf", "<Directory> was not closed.")]
+    [InlineData("echo 'Listen eighty' > /etc/httpd/conf.d/port.conf", "Port must be specified")]
+    public void A_web_server_with_a_wrong_file_does_not_start(string mistake, string said)
+    {
+        string shown = AsRoot("dnf -y install httpd", "systemctl start httpd; httpd -t", mistake, "systemctl reload httpd; systemctl is-active httpd", "httpd -t; echo \"code $?\"",
+            "systemctl restart httpd; echo \"ended $?\"", "systemctl is-active httpd", "journalctl -u httpd --no-pager | tail -n 8");
+        shown.Should().Contain("Syntax OK").And.Contain("Job for httpd.service failed.\r\n").And.Contain("\r\nactive\r\n").And.Contain("code 1")
+            .And.Contain("Job for httpd.service failed because the control process exited with error code.").And.Contain("ended 1").And.Contain("\r\nfailed\r\n");
+        shown.Split(said).Length.Should().BeGreaterThan(2, "httpd -t and the journal both name the mistake");
+    }
+
+    [Fact]
+    public void Tuned_adm_starts_its_service_when_a_profile_is_chosen()
+    {
+        string shown = AsRoot("systemctl disable --now tuned", "tuned-adm profile powersave; tuned-adm active", "systemctl is-enabled tuned", "tuned-adm profile | head -n 1");
+        shown.Should().Contain("TuneD (re)started.").And.Contain("Current active profile: powersave").And.Contain("\r\ndisabled\r\n").And.Contain("Available profiles:");
+    }
+
+    [Fact]
+    public void A_target_that_does_not_exist_is_refused()
+    {
+        string shown = AsRoot("systemctl set-default nosuch", "systemctl isolate nosuch; echo \"code $?\"", "systemctl get-default");
+        shown.Should().Contain("Failed to set default target: Unit nosuch.target does not exist").And.Contain("Operation refused, unit may not be isolated.").And.Contain("code 4")
+            .And.Contain("\r\nmulti-user.target");
+    }
 }

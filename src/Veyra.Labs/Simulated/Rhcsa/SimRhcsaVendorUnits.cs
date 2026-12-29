@@ -6,6 +6,58 @@ public sealed partial class SimMachine
     // without the long lists of sandbox settings. "systemctl cat" shows them, and systemctl reads Type= and ExecReload=.
     private static readonly Dictionary<string, string> VendorUnitText = new(StringComparer.Ordinal)
     {
+        ["httpd.service"] = """
+            # See httpd.service(8) for more information on using the httpd service.
+
+            # Modifying this file in-place is not recommended, because changes
+            # will be overwritten during package upgrades.  To customize the
+            # behaviour, run "systemctl edit httpd" to create an override unit.
+
+            # For example, to pass additional options (such as -D definitions) to
+            # the httpd binary at startup, create an override unit (as is done by
+            # systemctl edit) and enter the following:
+
+            #	[Service]
+            #	Environment=OPTIONS=-DMY_DEFINE
+
+            [Unit]
+            Description=The Apache HTTP Server
+            Wants=httpd-init.service
+            After=network.target remote-fs.target nss-lookup.target httpd-init.service
+            Documentation=man:httpd.service(8)
+
+            [Service]
+            Type=notify
+            Environment=LANG=C
+
+            ExecStart=/usr/sbin/httpd $OPTIONS -DFOREGROUND
+            ExecReload=/usr/sbin/httpd $OPTIONS -k graceful
+            # Send SIGWINCH for graceful stop
+            KillSignal=SIGWINCH
+            KillMode=mixed
+            DevicePolicy=closed
+            KeyringMode=private
+            LockPersonality=yes
+            MemoryDenyWriteExecute=yes
+            OOMPolicy=continue
+            PrivateDevices=yes
+            PrivateTmp=true
+            ProtectClock=yes
+            ProtectControlGroups=yes
+            ProtectHome=read-only
+            ProtectHostname=yes
+            ProtectKernelLogs=yes
+            ProtectKernelModules=yes
+            ProtectKernelTunables=yes
+            ProtectSystem=yes
+            RestrictNamespaces=yes
+            RestrictRealtime=yes
+            RestrictSUIDSGID=yes
+            SystemCallArchitectures=native
+
+            [Install]
+            WantedBy=multi-user.target
+            """,
         ["sshd.service"] = """
             [Unit]
             Description=OpenSSH server daemon

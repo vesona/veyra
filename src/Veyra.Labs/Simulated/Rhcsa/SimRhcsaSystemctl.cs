@@ -76,7 +76,11 @@ public sealed partial class SimCommands
         if (!trusted) return AskPolkit(verb, args, names, now, user, options.ContainsKey("no-ask-password"));
         switch (verb)
         {
-            case "isolate" or "set-default": return TargetVerb(words, user);
+            case "isolate" or "set-default":
+                var target = asked[0].Contains('.') ? asked[0] : asked[0] + ".target";
+                if (IsTarget(target, out _) || target == "default.target") return TargetVerb(words, user);
+                return verb == "set-default" ? Fail($"Failed to set default target: Unit {target} does not exist")
+                    : Fail($"Failed to start {target}: Operation refused, unit may not be isolated.\nSee system logs and 'systemctl status {target}' for details.", 4);
             case "daemon-reload": machine.ReadUnitsAgain(); return new Result("");
             case "daemon-reexec": return new Result("");
             case "enable" or "disable" or "reenable" or "mask" or "unmask": return InstallUnits(verb, names, now);
@@ -373,7 +377,11 @@ public sealed partial class SimCommands
                 if (verb == "reload" && !on) { errors.Append($"{name} is not active, cannot reload.\n"); code = 1; continue; }
                 if (reloads && on)
                 {
-                    if (machine.ReloadUnit(name) is { } bad) { errors.Append(bad + "\n"); code = 1; }
+                    if (machine.ReloadUnit(name) is { } bad)
+                    {
+                        errors.Append(bad.Replace(" because the control process exited with error code.", ".", StringComparison.Ordinal) + "\n");
+                        code = 1;
+                    }
                     continue;
                 }
             }

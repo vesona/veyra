@@ -225,6 +225,7 @@ public sealed partial class SimCommands
         var running = machine.IsUnitActive("tuned.service");
         var preset = machine.Text(SimMachine.TunedActive).Trim();
         var current = running ? machine.Text("/run/veyra/tuned").Trim() : "";
+        const string TunedVerbs = "{list,active,off,profile,profile_info,recommend,verify,auto_profile,profile_mode,instance_acquire_devices,get_instances,instance_get_devices}";
         const string down = "Cannot talk to TuneD daemon via DBus. Is TuneD daemon running?";
         Result Use(string profiles, string mode)
         {
@@ -237,7 +238,8 @@ public sealed partial class SimCommands
         switch (verb)
         {
             case "active":
-                if (!running) return new Result($"It seems that tuned daemon is not running, preset profile is not activated.\nPreset profile: {preset}\n");
+                if (!running && preset.Length == 0) return Fail(down + "\nNo current active profile.");
+                if (!running) return new Result($"It seems that tuned daemon is not running, preset profile is not activated.\nPreset profile: {preset}\n", 0, down + "\n");
                 return current.Length == 0 ? Fail("No current active profile.") : new Result($"Current active profile: {current}\n");
             case "list":
                 return new Result("Available profiles:\n" + Join(TunedKnown().Select(p => $"- {p.Name,-27} - {p.Summary}"))
@@ -251,16 +253,20 @@ public sealed partial class SimCommands
                     : new Result($"Profile name:\n{info.Name}\n\nProfile summary:\n{info.Summary}\n\nProfile description:\n\n");
             case "profile":
                 var names = args.SkipWhile(a => a != "profile").Skip(1).ToList();
-                if (names.Count == 0) return new Result("No profile selected.\n", 1);
+                if (names.Count == 0) return Tuned(["list"], user);
                 if (names.FirstOrDefault(n => TunedKnown().All(p => p.Name != n)) is { } unknown)
                     return Fail($"Unable to switch profile: Requested profile '{unknown}' doesn't exist.");
-                return running ? Use(string.Join(' ', names), "manual") : Fail(down);
+                if (running || user != "root") return running ? Use(string.Join(' ', names), "manual") : Fail(down);
+                // tuned-adm starts the service itself. That does not make it start at the next boot.
+                Use(string.Join(' ', names), "manual");
+                return machine.StartUnit("tuned.service") is null ? new Result("TuneD (re)started.\n", 0, down + "\nTrying to (re)start tuned...\n") : Fail(down + "\nTrying to (re)start tuned...\nTuneD (re)start failed, check TuneD logs for details.");
             case "off": return running ? Use("", "manual") : Fail(down);
             case "auto_profile": return running ? Use(recommended, "auto") : Fail(down);
             case "verify":
                 return !running ? Fail(down) : new Result("Verification succeeded, current system settings match the preset profile.\nSee TuneD log file ('/var/log/tuned/tuned.log') for details.\n");
             default:
-                return Fail("usage: tuned-adm [-h] {active,off,profile,list,recommend,verify,auto_profile,profile_mode,profile_info} ...", 2);
+                return Fail($"usage: tuned-adm [-h] [--version] [--debug] [--async] [--timeout TIMEOUT] [--loglevel LOGLEVEL]\n                 {TunedVerbs} ...\n"
+                    + $"tuned-adm: error: argument {TunedVerbs}: invalid choice: '{verb}' (choose from {string.Join(", ", TunedVerbs.Trim('{', '}').Split(',').Select(v => $"'{v}'"))})", 2);
         }
     }
 }

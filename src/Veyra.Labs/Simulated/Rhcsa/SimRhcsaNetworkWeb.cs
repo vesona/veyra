@@ -34,7 +34,12 @@ public sealed partial class SimMachine
     {
         const string Failed = "Job for httpd.service failed because the control process exited with error code.\n"
             + "See \"systemctl status httpd.service\" and \"journalctl -xeu httpd.service\" for details.";
-        if (!Files.ContainsKey(WebConf)) return Failed;
+        if (HttpdFault() is { } fault)
+        {
+            var process = $"httpd[{NextPid()}]";
+            foreach (var line in fault.Split('\n')) Note(process, line, 3, "httpd.service");
+            return Failed;
+        }
         var ports = HttpdSettings("Listen").Select(v => int.TryParse(v[(v.LastIndexOf(':') + 1)..].Split(' ')[0], out var p) ? p : 0).Distinct().ToList();
         if (ports.Count == 0 || ports.Contains(0))
         {
