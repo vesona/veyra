@@ -7,42 +7,11 @@ namespace Veyra.Labs.Simulated;
 // essential tools, permissions, links, archives, shell scripts and vim
 public sealed partial class SimMachine
 {
-    private const string PeerMarker = "/var/lib/veyralab/peer";
-
     private void SetUpTools()
     {
-        SetUpSshServer();
         SetUpDocuments();
         if (!Files.ContainsKey("/root")) Put("/root/.bash_profile", "# .bash_profile\n");
         Files["/root"].Mode = Octal("550");
-        // The second machine is set up as this one is, without a third.
-        if (Files.ContainsKey(PeerMarker)) return;
-        AddHostName("192.168.122.10", "servera");
-        AddHostName("192.168.122.11", "serverb");
-        if (!Peers.TryGetValue("serverb", out var other))
-        {
-            other = new SimMachine(Clock);
-            other.Put(PeerMarker, "");
-            other.SetUpRhcsa();
-            other.Rename("serverb");
-            other.Put("/etc/hostname", "serverb\n");
-            Peers["serverb"] = other;
-        }
-        other.SetUpSshServer();
-        other.AddHostName("192.168.122.10", "servera");
-        other.SetPassword(Learner, "student");
-        other.SetPassword("root", "redhat");
-        other.StopUnit("sshd.service");
-        other.StartUnit("sshd.service");
-        SetPassword(Learner, "student");
-        SetPassword("root", "redhat");
-    }
-
-    private void AddHostName(string address, string name)
-    {
-        var hosts = Files.GetValueOrDefault("/etc/hosts")?.Content ?? "127.0.0.1 localhost\n";
-        if (hosts.Split('\n').Any(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Contains(name) && !l.StartsWith("127.", StringComparison.Ordinal))) return;
-        Put("/etc/hosts", hosts.TrimEnd('\n') + $"\n{address} {name}.lab.example.com {name}\n");
     }
 
     /// <summary>A file's inode number, the next free one the first time it is asked for.</summary>
@@ -63,7 +32,7 @@ public sealed partial class SimMachine
     }
 
     private void BootTools() { }
-    private string? StartingTools(string unit) => unit == "sshd.service" ? StartingSshd() : null;
+    private string? StartingTools(string unit) => null;
     private void StoppedTools(string unit) { }
 }
 
@@ -72,7 +41,7 @@ public sealed partial class SimCommands
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaToolsNames =>
     [
-        "ssh", "ssh-keygen", "ssh-copy-id", "scp", "sftp", "sshd", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat",
+        "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat",
         "apropos", "whatis", "man", "namei", "vi", "vim",
     ];
 
@@ -81,13 +50,7 @@ public sealed partial class SimCommands
         if (args is ["--help"] && HelpFromManual(command) is { } help) return help;
         return command switch
         {
-            "ssh" => Ssh(args, stdin, user),
-            "ssh-keygen" => SshKeygen(args, user),
-            "ssh-copy-id" => SshCopyId(args, user),
             "ssh-add" or "ssh-agent" => Fail($"{command}: the practice server does not have an ssh agent. ssh asks for the passphrase each time.", 127),
-            "scp" => Scp(args, user),
-            "sftp" => Sftp(args, user),
-            "sshd" => SshdCommand(args, user),
             "rsync" when args.Any(IsRemote) => RemoteRsync(args, user),
             "tar" => PracticeTar(args, stdin, user),
             "star" => Fail("bash: star: command not found", 127),

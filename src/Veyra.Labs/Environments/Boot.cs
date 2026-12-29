@@ -33,7 +33,8 @@ public static partial class OperationCatalog
     public const string BootDataDisk = "boot_data_disk", BootTarget = "boot_target";
 
     /// <summary>Whether a step has no script for a real VM, because it could leave one out of reach.</summary>
-    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget or RouteNetwork;
+    // The practice tasks are graded after a restart, which only the simulated server can do for them.
+    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget or RouteNetwork || op.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal);
 
     private static bool ValidateBoot(StepSpec step)
     {

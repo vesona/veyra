@@ -102,6 +102,7 @@ public sealed partial class SimMachine
     /// <summary>Puts a package's files where they belong. A file that is already there is left as it is.</summary>
     internal void UnpackFiles(Package package)
     {
+        SetUpServer(package.Name);
         foreach (var path in package.Files.Concat(ConfigFilesOf(package.Name)).Distinct())
         {
             // The repository files and keys are the setup's own: a package never brings them back.
@@ -122,6 +123,29 @@ public sealed partial class SimMachine
                 Put(path, $"# {Stub}{package.Name}\nServerRoot \"/etc/httpd\"\nListen 80\nDocumentRoot \"/var/www/html\"\n");
             else Put(path, $"{Stub}{package.Name}\n", mode: path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal) ? "755" : "644");
         }
+    }
+
+    // The web server and the automounter really work here, so the network's own versions of their files go in first.
+    // Each is marked as the package's, so that removing the package takes it away again.
+    private void SetUpServer(string package)
+    {
+        string unit, marked;
+        if (package is "httpd" or "httpd-core" && !Files.ContainsKey(WebConf))
+        {
+            InstallHttpd();
+            (unit, marked) = ("httpd", "httpd-core");
+            Mark(WebConf, marked);
+        }
+        else if (package == "autofs" && !Files.ContainsKey(AutofsBinary))
+        {
+            InstallAutofs();
+            (unit, marked) = ("autofs", "autofs");
+            Mark(AutofsBinary, marked);
+        }
+        else return;
+        Mark($"{VendorUnits}{unit}.service", unit);
+
+        void Mark(string path, string owner) => Files[path].Content = $"# {Stub}{owner}\n" + Files[path].Content;
     }
 
     internal void RemoveFiles(Package package)

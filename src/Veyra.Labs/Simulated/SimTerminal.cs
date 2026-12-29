@@ -86,11 +86,19 @@ public sealed partial class SimTerminal : ITerminalSession
         return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
     }
 
-    private int PromptWidth() => _commands.Pending is { } asking ? asking.Prompt.Length : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
+    private int PromptWidth() => _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
 
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
     private string RhcsaPrompt()
     {
+        // In the boot menu and the recovery shells there is no login to name.
+        switch (_commands.Machine.BootStage.Split(' ')[0])
+        {
+            case "grub" or "grub-edit": return "> ";
+            case "rd-ask": return "";
+            case "rd": return "sh-5.2# ";
+            case "init": return "bash-5.2# ";
+        }
         var cwd = ShortCwd();
         var here = cwd is "~" or "/" ? cwd : cwd[(cwd.LastIndexOf('/') + 1)..];
         return $"[{_commands.User}@{_commands.Machine.Name} {here}]{(_commands.User == "root" ? '#' : '$')} ";
@@ -100,6 +108,7 @@ public sealed partial class SimTerminal : ITerminalSession
     {
         if (_commands.Pending is { } asking) return asking.Prompt;
         if (_atLines is not null) return "at> ";
+        if (_commands.ProgramPrompt is { } program) return program;
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
         return $"\x1b[1;32m{SimMachine.Learner}@{_machine.Name}\x1b[0m:\x1b[1;34m{cwd}\x1b[0m$ ";
@@ -161,7 +170,7 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _commands.Pending = null; _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
+            case "\x03": ClearGhost(); _commands.Pending = null; _commands.EndWait(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
             case "\t": if (_commands.Pending is null) Complete(); break;
@@ -212,6 +221,15 @@ public sealed partial class SimTerminal : ITerminalSession
             _output("That line is longer than 1000 characters, so none of it was run.\r\n" + Prompt());
             return;
         }
+        if (_commands.ProgramPrompt is not null)
+        {
+            // What a waiting program is told is not a shell command: no history, and an empty line counts.
+            SimCommands.Result told = new("");
+            Watch(line, () => told = _commands.Run(line));
+            _changed?.Invoke();
+            _output((told.Output + told.Error).Replace("\n", "\r\n") + Prompt());
+            return;
+        }
         if (line.Length > 0) _history.Add(line);
         _historyAt = _history.Count;
         if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
@@ -219,13 +237,13 @@ public sealed partial class SimTerminal : ITerminalSession
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var sudo = words.Length > 0 && words[0] == "sudo";
         var rest = words.Skip(sudo ? 1 : 0).ToArray();
-        if (rest is ["crontab", "-e"])
+        if (!_commands.InRecovery && rest is ["crontab", "-e"])
         {
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
-        if (_machine.IsRhcsa && OpenVim(rest, sudo)) return;
-        if ((rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
+        if (!_commands.InRecovery && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
+        if (!_commands.InRecovery && (rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
             || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
             var user = sudo ? "root" : _commands.User;
@@ -236,7 +254,7 @@ public sealed partial class SimTerminal : ITerminalSession
             _editor.Draw();
             return;
         }
-        switch (line)
+        switch (_commands.InRecovery ? "" : line)
         {
             case "exit" or "logout" when _commands.Leave():
                 _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());

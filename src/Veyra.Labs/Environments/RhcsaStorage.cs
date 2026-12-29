@@ -1,8 +1,67 @@
 namespace Veyra.Labs.Environments;
 
+/// <summary>
+/// Storage tasks on a real Rocky machine with two spare disks, /dev/vdb and /dev/vdc. A check runs after a restart.
+/// </summary>
 public static partial class RhcsaCatalog
 {
-    // Scripts for a real Rocky machine. Null when the name is not one of this area's.
-    private static string? StorageScript(string op, IReadOnlyDictionary<string, string> args) => null;
-    private static string? StorageCheck(string type, IReadOnlyDictionary<string, string> args) => null;
+    private static string? StorageScript(string op, IReadOnlyDictionary<string, string> a) => op switch
+    {
+        "rhcsa_storage_volume" => Script(
+            $"wipefs -a /dev/{a["disk"]}",
+            $"parted -s /dev/{a["disk"]} mklabel gpt mkpart lvm 1MiB {int.Parse(a["pvmib"]) + 1}MiB set 1 lvm on",
+            "udevadm settle",
+            $"vgcreate -y {a["group"]} /dev/{a["disk"]}1",
+            $"lvcreate -y -W y -n {a["volume"]} -L {a["mib"]}M {a["group"]}",
+            $"mkfs.{a["fs"]} /dev/{a["group"]}/{a["volume"]}",
+            $"mkdir -p {a["folder"]}",
+            $"echo '/dev/mapper/{a["group"]}-{a["volume"]} {a["folder"]} {a["fs"]} defaults 0 0' >> /etc/fstab",
+            "systemctl daemon-reload",
+            $"mount {a["folder"]}",
+            $"echo 'Keep this file. It was here before you started.' > {a["folder"]}/{a["file"]}"),
+        "rhcsa_storage_bad_fstab" => Script(
+            $"mkdir -p {a["folder"]}",
+            $"echo 'UUID={a["uuid"]} {a["folder"]} xfs defaults 0 0' >> /etc/fstab"),
+        _ => null,
+    };
+
+    private static string? StorageCheck(string type, IReadOnlyDictionary<string, string> a)
+    {
+        if (!type.StartsWith("rhcsa_storage_", StringComparison.Ordinal)) return null;
+        string Between(string bytes) => $"b=$({bytes}); [ -n \"$b\" ] && [ \"$b\" -ge $(({a["min"]} * 1048576)) ] && [ \"$b\" -le $(({a["max"]} * 1048576)) ]";
+        var volume = a.ContainsKey("group") && a.ContainsKey("volume") ? $"{a["group"]}/{a["volume"]}" : "";
+        var line = a.ContainsKey("folder") ? $"findmnt --fstab -no SOURCE {a["folder"]}" : "";
+        return type switch
+        {
+            "rhcsa_storage_gpt" => $"[ \"$(lsblk -dno PTTYPE /dev/{a["disk"]})\" = gpt ]",
+            "rhcsa_storage_partition" =>
+                $"lsblk -bnro SIZE,PARTTYPE,TYPE /dev/{a["disk"]} | {{ while read -r size kind what; do [ \"$what\" = part ] || continue; "
+                + $"case {a["type"]}:$kind in swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
+                + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
+            "rhcsa_storage_vg" => $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
+            "rhcsa_storage_lv" => Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
+            "rhcsa_storage_lv_extents" =>
+                $"[ $(( $(lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \") / $(vgs --noheadings --nosuffix --units b -o vg_extent_size {a["group"]} | tr -d \" \") )) -eq {a["extents"]} ]",
+            "rhcsa_storage_mounted" =>
+                $"[ \"$(findmnt -no FSTYPE {a["folder"]} | tail -n1)\" = {a["fs"]} ]"
+                + (a.TryGetValue("device", out var device) ? $" && [ \"$(readlink -f $(findmnt -no SOURCE {a["folder"]} | tail -n1))\" = \"$(readlink -f /dev/{device})\" ]" : "")
+                + (a.TryGetValue("on", out var disk) ? $" && findmnt -no SOURCE {a["folder"]} | grep -q ^/dev/{disk}" : "")
+                + $" && {line} >/dev/null"
+                + (a.TryGetValue("by", out var by) ? $" && {line} | grep -q ^{by.ToUpperInvariant()}=" : "")
+                + (a.TryGetValue("label", out var label) ? $" && [ \"$(lsblk -no LABEL $(findmnt -no SOURCE {a["folder"]}))\" = {label} ]" : ""),
+            "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]",
+            "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
+            "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/) s+=\\$2 } END { print s+0 }\""),
+            // Things a task asked to remove: each must still be gone after the restart.
+            "rhcsa_storage_no_mount" => $"! findmnt -n {a["folder"]} >/dev/null && ! findmnt --fstab -n {a["folder"]} >/dev/null",
+            "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",
+            "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]}",
+            "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
+            "rhcsa_storage_boots" => "findmnt --verify >/dev/null 2>&1 && ! systemctl is-active --quiet emergency.target",
+            _ => null,
+        };
+    }
+
+    // One line for each step, stopping at the first that fails.
+    private static string Script(params string[] lines) => "set -e\n" + string.Join('\n', lines) + "\n";
 }

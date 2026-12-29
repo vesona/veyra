@@ -140,9 +140,7 @@ public sealed partial class SimMachine
 
     private void Account(string name)
     {
-        Groups.TryAdd(name, []);
-        UserShells[name] = "/bin/bash";
-        Folder("/home/" + name, name, "700");
+        AddRhcsaUser(name);
     }
 
     // ---- grading -------------------------------------------------------------------------------
@@ -252,7 +250,7 @@ public sealed partial class SimMachine
                 return TextLines("/root/answer.txt") is [var answer] && answer.Trim() is "namei" or "namei(1)";
             case RhcsaCatalog.KeyLogin:
                 return Peers.TryGetValue(args["host"], out var there) && Restarted(there)
-                    && RunAs($"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {args["user"]}@{args["host"]} hostname", Learner).Output.Trim() == args["host"];
+                    && SshHolds("rhcsa_network_key_login", new Dictionary<string, string> { ["user"] = Learner, ["to"] = args["user"], ["host"] = args["host"] }) == true;
             case RhcsaCatalog.SentReports:
                 if (!Peers.TryGetValue("serverb", out var far)) return false;
                 return FilesUnder("/srv/reports").All(f => far.Files.TryGetValue($"/home/{Learner}/reports/{f.Key["/srv/reports/".Length..]}", out var c)
@@ -262,13 +260,13 @@ public sealed partial class SimMachine
                     && from.Plain("/srv/stock/inventory.txt") is { } stock && got.Content == stock.Content;
             case RhcsaCatalog.RootSshOff:
                 if (!Peers.TryGetValue("serverb", out var off) || !Restarted(off) || !off.IsUnitActive("sshd.service")) return false;
-                return off.Sshd("permitrootlogin", "root", "prohibit-password") == "no" || off.Sshd("denyusers", "root", "").Split(' ').Contains("root");
+                return off.SshdConfigError() is null && off.SshdSetting("permitrootlogin", "prohibit-password") == "no" || off.SshdSetting("denyusers", "").Split(' ').Contains("root");
             case RhcsaCatalog.StudentSsh:
-                if (!Peers.TryGetValue("serverb", out var still) || !Restarted(still) || !still.SshListens(22)) return false;
-                var allowed = still.Sshd("allowusers", Learner, "");
+                if (!Peers.TryGetValue("serverb", out var still) || !Restarted(still) || !still.Listens("sshd", 22)) return false;
+                var allowed = still.SshdSetting("allowusers", "");
                 return (allowed.Length == 0 || allowed.Split(' ').Any(n => n.Split('@')[0] == Learner))
-                    && !still.Sshd("denyusers", Learner, "").Split(' ').Contains(Learner)
-                    && (still.Sshd("passwordauthentication", Learner, "yes") == "yes" || still.Sshd("pubkeyauthentication", Learner, "yes") == "yes");
+                    && !still.SshdSetting("denyusers", "").Split(' ').Contains(Learner)
+                    && (still.SshdSetting("passwordauthentication", "yes") == "yes" || still.SshdSetting("pubkeyauthentication", "yes") == "yes");
             case RhcsaCatalog.PathTypes:
                 return Runnable("/usr/local/bin/pathinfo")
                     && new[] { ("/etc", "directory"), ("/etc/hostname", "file"), ("/no/such/thing", "missing"), ("/var/log", "directory") }
