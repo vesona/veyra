@@ -50,20 +50,21 @@ public sealed partial class SimMachine
     {
         if (!type.StartsWith("rhcsa_selinux_", StringComparison.Ordinal)) return null;
         string Arg(string name) => args[name];
-        string Shell(string line) => new SimCommands(this).Run(line).Output;
         switch (type)
         {
             case "rhcsa_selinux_mode":
                 return SelinuxEnforcing == (Arg("mode") == "enforcing") && SelinuxConfigMode == Arg("mode");
             case "rhcsa_selinux_page":
-                bool Served() => Shell($"curl -s http://localhost:{Arg("port")}/{args.GetValueOrDefault("page", "")}").Contains("veyra-ok", StringComparison.Ordinal);
+                // As it is now, and after a relabel: chcon alone does not survive one. Both on a copy, since a check only reads.
+                var copy = new SimMachine(Clock);
+                copy.Import(Export());
+                bool Served() => new SimCommands(copy).Run($"curl -s http://localhost:{Arg("port")}/{args.GetValueOrDefault("page", "")}")
+                    .Output.Contains("veyra-ok", StringComparison.Ordinal);
                 if (!Served()) return false;
-                Relabel(Arg("root"));
+                foreach (var (path, _) in copy.Under(Arg("root")).ToList()) copy.Restore(path);
                 return Served();
             case "rhcsa_selinux_type":
-                if (!Files.ContainsKey(Arg("path")) || TypeOf(Arg("path")) != Arg("type")) return false;
-                Relabel(Arg("path"));
-                return TypeOf(Arg("path")) == Arg("type");
+                return Files.ContainsKey(Arg("path")) && TypeOf(Arg("path")) == Arg("type") && ExpectedType(Arg("path")) == Arg("type");
             case "rhcsa_selinux_port":
                 return Arg("type").Split(',').Contains(PortType(int.Parse(Arg("port")), Arg("proto")));
             case "rhcsa_selinux_sshd":
@@ -97,10 +98,5 @@ public sealed partial class SimMachine
             config.Content = System.Text.RegularExpressions.Regex.Replace(config.Content, @"(?m)^Listen .*$", $"Listen {port}");
         EnableUnit("httpd.service", true);
         StartUnit("httpd.service");
-    }
-
-    private void Relabel(string root)
-    {
-        foreach (var (path, _) in Under(root).ToList()) Restore(path);
     }
 }

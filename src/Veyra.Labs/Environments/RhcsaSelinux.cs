@@ -2,7 +2,7 @@ namespace Veyra.Labs.Environments;
 
 /// <summary>
 /// SELinux tasks on a real Rocky machine that has httpd, firewalld and policycoreutils-python-utils. A check runs after
-/// a restart, and relabels what it looks at first, so a label that only chcon gave does not pass.
+/// a restart, only reads, and asks what a relabel would change, so a label that only chcon gave does not pass.
 /// </summary>
 public static partial class RhcsaCatalog
 {
@@ -41,10 +41,9 @@ public static partial class RhcsaCatalog
         return type switch
         {
             "rhcsa_selinux_mode" => $"[ \"$(getenforce | tr A-Z a-z)\" = {a["mode"]} ] && grep -q \"^SELINUX={a["mode"]}[[:space:]]*$\" /etc/selinux/config",
-            "rhcsa_selinux_page" => $"curl -s -m 10 http://localhost:{a["port"]}/{a.GetValueOrDefault("page", "")} | grep -q veyra-ok && restorecon -R {a["root"]}"
-                + $" && curl -s -m 10 http://localhost:{a["port"]}/{a.GetValueOrDefault("page", "")} | grep -q veyra-ok",
-            "rhcsa_selinux_type" => $"[ \"$(stat -c %C {a["path"]} | cut -d: -f3)\" = {a["type"]} ] && restorecon -R {a["path"]}"
-                + $" && [ \"$(stat -c %C {a["path"]} | cut -d: -f3)\" = {a["type"]} ]",
+            // Served now, and a relabel (restorecon -n only says what it would do) would change nothing under the root.
+            "rhcsa_selinux_page" => $"curl -s -m 10 http://localhost:{a["port"]}/{a.GetValueOrDefault("page", "")} | grep -q veyra-ok && [ -z \"$(restorecon -Rnv {a["root"]})\" ]",
+            "rhcsa_selinux_type" => $"[ \"$(stat -c %C {a["path"]} | cut -d: -f3)\" = {a["type"]} ] && [ \"$(matchpathcon -n {a["path"]} | cut -d: -f3)\" = {a["type"]} ]",
             "rhcsa_selinux_port" => $"semanage port -l | grep -E \"^({a["type"].Replace(",", "|")}) +{a["proto"]} \" | grep -Eq \"[ ,]{a["port"]}(,|$)\"",
             "rhcsa_selinux_sshd" => $"ss -tlnp | grep -q \":{a["port"]} .*sshd\"",
             "rhcsa_selinux_unit" => $"systemctl is-enabled --quiet {a["unit"]} && systemctl is-active --quiet {a["unit"]}",
