@@ -20,8 +20,24 @@ public sealed partial class SimCommands(SimMachine start)
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
-    // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => UbuntuCommands.Value;
+
+    // Worked out when first asked, since the lists live in several files whose static fields start in no set order.
+    private static readonly Lazy<string[]> UbuntuCommands = new(ListUbuntuCommands);
+    private static readonly Lazy<string[]> PracticeServerCommands = new(ListPracticeServerCommands);
+
+    private static string[] ListUbuntuCommands() => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+
+    private static string[] ListPracticeServerCommands() => [.. AllNames.Concat(PracticeServerNames).Except(UbuntuOnlyNames).Distinct().Order(StringComparer.Ordinal)];
+
+    // What Ubuntu has and Rocky Linux, and so the practice server, has not.
+    private static readonly string[] UbuntuOnlyNames = ["apt", "apt-get", "dpkg", "ufw", "netplan", "addgroup", "delgroup", "deluser"];
+
+    /// <summary>Every command one server has, in order.</summary>
+    internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
+
+    /// <summary>Whether a server has a command. A package the learner installs is not looked at.</summary>
+    internal static bool Has(SimMachine machine, string command) => Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
     internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(RhcsaGapNames).Concat(["apropos", "mandb", "whatis"]);

@@ -152,7 +152,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 
     private CommandLookupResult Lookup(string name) =>
         name.Contains('/') ? new CommandLookupResult.Found(name)
-        : name is "bash" or "sh" || SimCommands.AllNames.Contains(name) || _machine.IsRhcsa && SimCommands.PracticeServerNames.Contains(name) ? new CommandLookupResult.Found("/usr/bin/" + name)
+        : name is "bash" or "sh" || SimCommands.Has(_machine, name) ? new CommandLookupResult.Found("/usr/bin/" + name)
         : new CommandLookupResult.Missing();
 
     /// <summary>The script's name and its lines, for the messages that name them as bash does.</summary>

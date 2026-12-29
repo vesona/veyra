@@ -142,7 +142,7 @@ public sealed partial class SimCommands
         foreach (var name in args.Where(a => !a.StartsWith('-')))
         {
             output.Append(name).Append(':');
-            if (AllNames.Contains(name) || PracticeServerNames.Contains(name)) output.Append(" /usr/bin/").Append(name);
+            if (Has(machine, name)) output.Append(" /usr/bin/").Append(name);
             if (machine.Files.ContainsKey("/etc/" + name)) output.Append(" /etc/").Append(name);
             foreach (var section in RhcsaManualPages.Names.Where(p => p.Word == name).Select(p => p.Section).Distinct())
                 output.Append(CultureInfo.InvariantCulture, $" /usr/share/man/man{section[0]}/{name}.{section}.gz");

@@ -594,9 +594,7 @@ public sealed partial class SimCommands
     private string? Program(string name, string user)
     {
         if (name is "useradd" or "usermod" or "userdel" or "groupadd" or "nft") return "/usr/sbin/" + name;
-        if (name is "python3" or "bash" or "sh" or "sleep" || (!Builtins.Contains(name)
-                && Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Contains(name)
-                || machine.IsRhcsa && PracticeServerNames.Contains(name)))
+        if (name is "python3" or "bash" or "sh" or "sleep" || (!Builtins.Contains(name) && Has(machine, name)))
             return "/usr/bin/" + name;
         foreach (var path in name.Contains('/') ? [Full(name)] : new[] { "/usr/local/bin/" + name })
             if (machine.Files.TryGetValue(path, out var file) && !file.IsDirectory && (file.Mode & 0b001_001_001) != 0 && machine.Allows(file, user, 1))

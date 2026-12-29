@@ -32,7 +32,6 @@ public sealed partial class SimCommands
         "source" or "." => RhSource(args, user),
         "visudo" => RhVisudo(args, user),
         "vipw" or "vigr" => RhVipw(command, args, user),
-        "addgroup" or "deluser" or "delgroup" => Fail($"bash: {command}: command not found", 127),
         "newgrp" or "pwck" or "grpck" or "chfn" or "lastlog" => Fail($"{command}: the simulated server does not have this command"),
         _ => null,
     };

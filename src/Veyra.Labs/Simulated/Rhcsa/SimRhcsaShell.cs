@@ -72,29 +72,17 @@ public sealed partial class SimCommands
         {
             "systemctl" => RhcsaSystemctl(args, user),
             "uname" => new Result(args.Contains("-r") ? "6.12.0-124.el10.x86_64\n" : args.Contains("-a") ? $"Linux {machine.Name} 6.12.0-124.el10.x86_64 #1 SMP x86_64 GNU/Linux\n" : "Linux\n"),
-            "apt" or "apt-get" or "dpkg" or "ufw" or "netplan" => Fail($"bash: {command}: command not found", 127),
+            _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),
             _ => null,
         };
 
     private Result? Session(string command, List<string> args, string user)
     {
-        var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
         switch (command)
         {
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
                 return new Result("logout\n" + LeftNote());
-            case "sudo" when args is ["-i"] or ["-s"] or ["su"] or ["su", "-"] or ["su", "-", "root"] or ["bash"]:
-                if (user == "root") return new Result("");
-                if (locked || !machine.MaySudo(user, "/usr/bin/bash")) return Fail($"{user} is not in the sudoers file.");
-                if (Nesting == 0) Enter(machine, "root");
-                return new Result("");
-            case "su" when !args.Any(a => a is "-c" or "--command"):
-                var name = args.FirstOrDefault(a => a is not ("-" or "-l" or "--login")) ?? "root";
-                if (!machine.UserExists(name)) return Fail($"su: user {name} does not exist or the user entry does not contain all the required fields");
-                if (name == "root" && user != "root" && locked) return Fail("Password: \nsu: Authentication failure");
-                if (Nesting == 0) Enter(machine, name);
-                return new Result(user == "root" ? "" : "Password: \n");
             case "reboot" or "poweroff" or "shutdown" or "halt":
                 return Restart(command, user);
             case "systemctl" when args is ["reboot"] or ["poweroff"]:
