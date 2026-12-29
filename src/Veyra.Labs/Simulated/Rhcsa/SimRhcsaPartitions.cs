@@ -107,7 +107,7 @@ public sealed partial class SimCommands
                     var (flag, on) = (words[i + 2], words[i + 3]);
                     i += 3;
                     if (marked is null) { output.Append("Error: Partition doesn't exist.\n"); failed = true; break; }
-                    if (flag is not ("lvm" or "swap")) { output.Append($"Error: the simulated parted sets the lvm and swap flags only.\n"); failed = true; break; }
+                    if (flag is not ("lvm" or "swap" or "msftdata")) { output.Append($"Error: the simulated parted sets the lvm, swap and msftdata flags only.\n"); failed = true; break; }
                     marked.Type = on == "on" ? flag : "linux";
                     machine.WriteDisks(disks);
                     break;
@@ -219,9 +219,9 @@ public sealed partial class SimCommands
         foreach (var p in disk.Parts.OrderBy(p => p.Number))
         {
             string[] numbers = [p.Start.ToString(CultureInfo.InvariantCulture), p.End.ToString(CultureInfo.InvariantCulture), p.Sectors.ToString(CultureInfo.InvariantCulture), Binary(p.Bytes)];
-            var type = p.Type switch { "swap" => gpt ? "Linux swap" : "Linux swap / Solaris", "lvm" => "Linux LVM", _ => gpt ? "Linux filesystem" : "Linux" };
+            var type = p.Type switch { "swap" => gpt ? "Linux swap" : "Linux swap / Solaris", "lvm" => "Linux LVM", "msftdata" => gpt ? "Microsoft basic data" : "W95 FAT32", _ => gpt ? "Linux filesystem" : "Linux" };
             rows.Add(gpt ? [DiskSet.PathOf(disk.Name) + p.Number, .. numbers, type]
-                : [DiskSet.PathOf(disk.Name) + p.Number, "", .. numbers, p.Type switch { "swap" => "82", "lvm" => "8e", _ => "83" }, type]);
+                : [DiskSet.PathOf(disk.Name) + p.Number, "", .. numbers, p.Type switch { "swap" => "82", "lvm" => "8e", "msftdata" => "b", _ => "83" }, type]);
         }
         return text.Append('\n').Append(Table(rows)).ToString();
     }
@@ -286,7 +286,7 @@ public sealed partial class SimCommands
                 });
                 case "t": return Pick("", p => Ask(Chosen.Table == "gpt" ? "Partition type or alias (type L to list all): " : "Hex code or alias (type L to list all): ", code =>
                 {
-                    var type = code.ToLowerInvariant() switch { "swap" or "19" when Chosen.Table == "gpt" => "swap", "swap" or "82" => "swap", "lvm" or "8e" => "lvm", "lvm " or "44" when Chosen.Table == "gpt" => "lvm", "linux" or "20" or "83" => "linux", _ => "" };
+                    var type = code.ToLowerInvariant() switch { "swap" or "19" when Chosen.Table == "gpt" => "swap", "swap" or "82" => "swap", "lvm" or "8e" => "lvm", "lvm " or "44" when Chosen.Table == "gpt" => "lvm", "linux" or "20" or "83" => "linux", "11" when Chosen.Table == "gpt" => "msftdata", "b" or "c" or "0b" or "0c" => "msftdata", _ => "" };
                     if (type.Length == 0) return $"Failed to parse type '{code}'\n\n";
                     var was = TypeName(p.Type);
                     p.Type = type;
@@ -300,7 +300,7 @@ public sealed partial class SimCommands
             }
         }
 
-        private string TypeName(string type) => type switch { "swap" => Chosen.Table == "gpt" ? "Linux swap" : "Linux swap / Solaris", "lvm" => "Linux LVM", _ => Chosen.Table == "gpt" ? "Linux filesystem" : "Linux" };
+        private string TypeName(string type) => type switch { "swap" => Chosen.Table == "gpt" ? "Linux swap" : "Linux swap / Solaris", "lvm" => "Linux LVM", "msftdata" => Chosen.Table == "gpt" ? "Microsoft basic data" : "W95 FAT32", _ => Chosen.Table == "gpt" ? "Linux filesystem" : "Linux" };
 
         private string Pick(string unused, Func<DiskSet.Part, string> then)
         {

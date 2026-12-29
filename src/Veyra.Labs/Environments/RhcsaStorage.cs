@@ -36,7 +36,7 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_gpt" => $"[ \"$(lsblk -dno PTTYPE /dev/{a["disk"]})\" = gpt ]",
             "rhcsa_storage_partition" =>
                 $"lsblk -bnro SIZE,PARTTYPE,TYPE /dev/{a["disk"]} | {{ while read -r size kind what; do [ \"$what\" = part ] || continue; "
-                + $"case {a["type"]}:$kind in swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
+                + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
             "rhcsa_storage_vg" => $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
             "rhcsa_storage_lv" => Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
@@ -47,11 +47,12 @@ public static partial class RhcsaCatalog
                 + (a.TryGetValue("device", out var device) ? $" && [ \"$(readlink -f $(findmnt -no SOURCE {a["folder"]} | tail -n1))\" = \"$(readlink -f /dev/{device})\" ]" : "")
                 + (a.TryGetValue("on", out var disk) ? $" && findmnt -no SOURCE {a["folder"]} | grep -q ^/dev/{disk}" : "")
                 + $" && {line} >/dev/null"
-                + (a.TryGetValue("by", out var by) ? $" && {line} | grep -q ^{by.ToUpperInvariant()}=" : "")
+                + (a.TryGetValue("by", out var by) ? $" && {line} | grep -qE \"^({by.ToUpperInvariant()}=|/dev/disk/by-{by}/)\"" : "")
                 + (a.TryGetValue("label", out var label) ? $" && [ \"$(lsblk -no LABEL $(findmnt -no SOURCE {a["folder"]}))\" = {label} ]" : ""),
             "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]",
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
-            "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/) s+=\\$2 } END { print s+0 }\""),
+            "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/" + (a.TryGetValue("on", out var holder) ? $" && d ~ /{holder}/" : "") + ") s+=\\$2 } END { print s+0 }\""),
+            "rhcsa_storage_swap_kept" => "[ -n \"$(swapon --show=NAME --noheadings)\" ]",
             // Things a task asked to remove: each must still be gone after the restart.
             "rhcsa_storage_no_mount" => $"! findmnt -n {a["folder"]} >/dev/null && ! findmnt --fstab -n {a["folder"]} >/dev/null",
             "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",

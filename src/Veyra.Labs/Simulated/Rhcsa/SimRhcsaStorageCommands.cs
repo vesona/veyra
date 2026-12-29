@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaStorageNames =
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3",
-        "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
+        "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
         "pvcreate", "pvs", "pvdisplay", "pvremove", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
         "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvremove",
     ];
@@ -51,7 +51,7 @@ public sealed partial class SimCommands
             "wipefs" => Wipefs(args),
             "partprobe" => new Result(""),
             "xfs_growfs" or "resize2fs" => GrowCommand(command, args),
-            "xfs_admin" or "e2label" or "tune2fs" => Relabel(command, args),
+            "xfs_admin" or "e2label" or "tune2fs" or "fatlabel" => Relabel(command, args),
             "parted" => Parted(args),
             "fdisk" => Fdisk(args, stdin),
             _ => Lvm(command, args, stdin),
@@ -529,13 +529,13 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var named = args.LastOrDefault() ?? "";
         string? label = null;
-        if (command == "e2label") (named, label) = args is [var d, var l] ? (d, l) : (named, null);
+        if (command is "e2label" or "fatlabel") (named, label) = args is [var d, var l] ? (d, l) : (named, null);
         else if (args is ["-L", var given, _]) label = given;
         var device = disks.Short(Full(named));
         var sig = disks.Signatures.GetValueOrDefault(device);
-        if (sig is null || (command == "xfs_admin" ? sig.Type != "xfs" : sig.Type is not ("ext4" or "ext3")))
-            return Fail($"{command}: {named} is not a valid {(command == "xfs_admin" ? "XFS" : "ext4")} filesystem");
-        if (command == "e2label" && label is null) return new Result(sig.Label + "\n");
+        if (sig is null || (command == "xfs_admin" ? sig.Type != "xfs" : command == "fatlabel" ? sig.Type != "vfat" : sig.Type is not ("ext4" or "ext3")))
+            return Fail($"{command}: {named} is not a valid {(command == "xfs_admin" ? "XFS" : command == "fatlabel" ? "FAT" : "ext4")} filesystem");
+        if (command is "e2label" or "fatlabel" && label is null) return new Result(sig.Label + "\n");
         if (label is null) return Fail($"{command}: the practice server supports -L LABEL DEVICE here");
         if (machine.Mounted().Any(m => m.Device == device) && command == "xfs_admin") return Fail("xfs_admin: cannot change the label of a mounted filesystem", 1);
         sig.Label = label;

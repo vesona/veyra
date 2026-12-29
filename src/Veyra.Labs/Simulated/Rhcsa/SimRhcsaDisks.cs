@@ -158,9 +158,17 @@ internal sealed class DiskSet
             return Signatures.FirstOrDefault(s => s.Value.Uuid == uuid && s.Value.Type != "LVM2_member").Key ?? "";
         }
         if (spec.StartsWith("LABEL=", StringComparison.Ordinal))
-            return Signatures.FirstOrDefault(s => s.Value.Label == spec[6..].Trim('"') && s.Value.Label.Length > 0).Key ?? "";
+            return Labelled(spec[6..].Trim('"'));
+        if (spec.StartsWith("/dev/disk/by-label/", StringComparison.Ordinal)) return Labelled(spec["/dev/disk/by-label/".Length..]);
+        if (spec.StartsWith("PARTLABEL=", StringComparison.Ordinal) || spec.StartsWith("/dev/disk/by-partlabel/", StringComparison.Ordinal))
+        {
+            var name = spec[(spec.LastIndexOfAny(['=', '/']) + 1)..].Trim('"');
+            return All.SelectMany(d => d.Parts.Where(p => p.Name == name && name.Length > 0).Select(p => d.Name + p.Number)).FirstOrDefault() ?? "";
+        }
         return Short(spec);
     }
+
+    private string Labelled(string label) => Signatures.FirstOrDefault(s => s.Value.Label == label && label.Length > 0).Key ?? "";
 
     public Vg? GroupOfPv(string name) => Groups.FirstOrDefault(g => g.Pvs.Contains(name));
 

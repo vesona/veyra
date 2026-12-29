@@ -119,13 +119,28 @@ public sealed partial class SimMachine
     /// <summary>Whether an entry is for the system disk, which the simulation never takes apart.</summary>
     internal static bool SystemEntry(FstabEntry e) => e.Folder is "/" or "/boot" || e.Spec is $"UUID={SwapUuid}" or SystemSwap;
 
+    // What mount takes in the options column. A real server stops at boot on a misspelt one, so this one does too.
+    private static readonly HashSet<string> MountOptions = new(StringComparer.Ordinal)
+    {
+        "defaults", "ro", "rw", "exec", "noexec", "suid", "nosuid", "dev", "nodev", "sync", "async", "dirsync", "auto", "noauto",
+        "user", "nouser", "users", "owner", "group", "atime", "noatime", "relatime", "strictatime", "diratime", "nodiratime",
+        "nofail", "_netdev", "discard", "inode64", "nouuid", "noquota", "usrquota", "grpquota", "prjquota", "quota", "acl",
+        "user_xattr", "flush", "sw",
+    };
+
+    private static readonly string[] ValuedOptions =
+        ["pri", "uid", "gid", "umask", "fmask", "dmask", "shortname", "codepage", "iocharset", "data", "errors", "logbufs", "logbsize", "context", "comment"];
+
+    private static bool KnownOptions(FstabEntry entry) => entry.Options.Split(',').All(o => MountOptions.Contains(o)
+        || o.StartsWith("x-", StringComparison.Ordinal) || o.IndexOf('=') is var at and > 0 && ValuedOptions.Contains(o[..at]));
+
     /// <summary>Why a filesystem entry cannot be mounted, or null when it can or has been.</summary>
     internal string? MountEntry(FstabEntry entry)
     {
         var disks = ReadDisks();
         var device = disks.Resolve(entry.Spec);
         if (device.Length == 0) return $"mount: {entry.Folder}: can't find {entry.Spec}.";
-        if (!disks.Signatures.TryGetValue(device, out var sig) || sig.Type is "swap" or "LVM2_member" || (entry.Type != "auto" && entry.Type != sig.Type))
+        if (!disks.Signatures.TryGetValue(device, out var sig) || sig.Type is "swap" or "LVM2_member" || !KnownOptions(entry) || (entry.Type != "auto" && entry.Type != sig.Type))
             return $"mount: {entry.Folder}: wrong fs type, bad option, bad superblock on {DiskSet.PathOf(device)}, missing codepage or helper program, or other error.";
         if (Files.GetValueOrDefault(entry.Folder) is not { IsDirectory: true }) return $"mount: {entry.Folder}: mount point does not exist.";
         if (Mounted().Any(m => m.Device == device && m.Folder == entry.Folder)) return null;
@@ -147,10 +162,11 @@ public sealed partial class SimMachine
         }
         SaveMounts([]);
         NameDevices(ReadDisks());
-        SaveSwap([SystemSwap]);
+        // The system's own swap comes back only while fstab still names it.
+        SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
         {
-            var error = entry.Type == "swap" ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec) : MountEntry(entry);
+            var error = entry.Type != "swap" ? MountEntry(entry) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
             if (error is null || entry.Has("nofail")) continue;
             Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
             Log("mount", error);
@@ -248,7 +264,7 @@ public sealed partial class SimMachine
             case "rhcsa_storage_gpt": return disks.FindDisk(args["disk"])?.Table == "gpt";
             // A partition of the asked size and type on the disk.
             case "rhcsa_storage_partition":
-                return disks.FindDisk(args["disk"])?.Parts.Any(p => p.Type == args["type"] && Between(p.Bytes)) ?? false;
+                return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_vg":
                 return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent"));
             case "rhcsa_storage_lv":
@@ -261,7 +277,7 @@ public sealed partial class SimMachine
                 if (args.TryGetValue("device", out var wanted) && mounted.Device != wanted) return false;
                 if (args.TryGetValue("on", out var disk) && !mounted.Device.StartsWith(disk, StringComparison.Ordinal)) return false;
                 var line = FstabEntries().LastOrDefault(e => e.Folder == args["folder"]);
-                return line is not null && (!args.TryGetValue("by", out var by) || line.Spec.StartsWith(by.ToUpperInvariant() + "=", StringComparison.Ordinal))
+                return line is not null && (!args.TryGetValue("by", out var by) || line.Spec.StartsWith(by.ToUpperInvariant() + "=", StringComparison.Ordinal) || line.Spec.StartsWith($"/dev/disk/by-{by}/", StringComparison.Ordinal))
                     && (!args.TryGetValue("label", out var label) || disks.Signatures.GetValueOrDefault(mounted.Device)?.Label == label);
             // The filesystem itself, not only the volume under it, is at least this large.
             case "rhcsa_storage_fs_size":
@@ -270,7 +286,8 @@ public sealed partial class SimMachine
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
-                return Between(ActiveSwap().Where(d => d != SystemSwap).Sum(d => disks.Size(disks.Short(d))));
+                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || disks.Short(d).StartsWith(holder, StringComparison.Ordinal))).Sum(d => disks.Size(disks.Short(d))));
+            case "rhcsa_storage_swap_kept": return ActiveSwap().Contains(SystemSwap);
             case "rhcsa_storage_no_mount":
                 return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);
             case "rhcsa_storage_no_vg": return disks.Groups.All(g => g.Name != args["group"]);
