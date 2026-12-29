@@ -12,18 +12,6 @@ public sealed partial class SimCommands
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaSoftwareNames => ["createrepo_c", "dnf", "flatpak", "rpm", "tree", "yum"];
 
-    // At a prompt without a terminal window (the tasks' tests, the desktop) the next line typed answers the question.
-    private Result? Answering(string line)
-    {
-        if (Nesting != 0 || Pending is not { } asking) return null;
-        Pending = null;
-        _toTerminal = Interactive;
-        var result = asking.Answer(line.Trim());
-        _toTerminal = false;
-        _status = result.Code;
-        return result;
-    }
-
     // With an answer piped in it is taken from there, at a terminal the question waits, and otherwise the default counts.
     private Result Ask(string before, string question, string stdin, Func<string, Result> then)
     {
