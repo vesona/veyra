@@ -20,20 +20,38 @@ public sealed partial class SimCommands
 
     private Result Membership(string command, List<string> args, string user)
     {
-        string? person = null, group = null;
-        var add = true;
         if (command == "usermod") return UserMod(args, user);
-        if (command == "gpasswd" && args is ["-a" or "-d", var p3, var g3]) (person, group, add) = (p3, g3, args[0] == "-a");
-        if (person is null || group is null)
-            return Fail("usage: gpasswd -a|-d USER GROUP");
+        const string usage = "usage: gpasswd -a|-d USER GROUP, or gpasswd -M USER,... GROUP";
+        if (args is not [var option, var who, var group]) return Fail(usage, 2);
+        if (option is not ("-a" or "--add" or "-d" or "--delete" or "-M" or "--members")) return Fail(usage, 2);
         if (user != "root") return Fail($"{command}: Permission denied.");
-        if (!machine.Groups.TryGetValue(person, out var groups)) return Fail($"{command}: user '{person}' does not exist", 6);
-        if (!machine.GroupExists(group)) return Fail($"{command}: group '{group}' does not exist", 6);
+        if (!machine.GroupExists(group)) return Fail($"{command}: group '{group}' does not exist in /etc/group", 3);
+
+        if (option is "-M" or "--members")
+        {
+            var members = who.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (members.FirstOrDefault(m => !machine.UserExists(m)) is { } nobody) return Fail($"{command}: user '{nobody}' does not exist", 3);
+            // A group with no member left is still a group.
+            machine.NamedGroups.Add(group);
+            foreach (var others in machine.Groups.Values) others.Remove(group);
+            foreach (var member in members) GroupsHeld(member).Add(group);
+            return new Result("");
+        }
+
+        var add = option is "-a" or "--add";
+        if (!machine.UserExists(who)) return Fail($"{command}: user '{who}' does not exist", 3);
         // gpasswd says what it does, and says it before it finds out that there was nothing to remove.
-        var said = command == "gpasswd" ? $"{(add ? "Adding" : "Removing")} user {person} {(add ? "to" : "from")} group {group}\n" : "";
-        if (add) groups.Add(group);
-        else if (!groups.Remove(group)) return new Result(said, 3, $"gpasswd: user '{person}' is not a member of '{group}'\n");
+        var said = $"{(add ? "Adding" : "Removing")} user {who} {(add ? "to" : "from")} group {group}\n";
+        if (add) GroupsHeld(who).Add(group);
+        else if (!GroupsHeld(who).Remove(group)) return new Result(said, 3, $"gpasswd: user '{who}' is not a member of '{group}'\n");
+        else if (!machine.GroupExists(group)) machine.NamedGroups.Add(group);
         return new Result(said);
+
+        HashSet<string> GroupsHeld(string person)
+        {
+            if (!machine.Groups.TryGetValue(person, out var groups)) machine.Groups[person] = groups = [];
+            return groups;
+        }
     }
 
     private Result Passwd(List<string> args, string user)
@@ -242,6 +260,8 @@ public sealed partial class SimCommands
                 return new Result("");
             case "enable" or "disable":
                 if (!timer) return Fail("The unit files have no installation config. The timer is what gets enabled.");
+                // As systemd does, enable and disable reload the units.
+                machine.ReloadUnits();
                 machine.TimerEnabled = verb == "enable";
                 if (flags.Contains("--now")) machine.TimerActive = machine.TimerEnabled;
                 return new Result(machine.TimerEnabled

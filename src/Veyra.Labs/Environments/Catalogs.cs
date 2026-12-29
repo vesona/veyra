@@ -203,8 +203,15 @@ public static partial class CheckCatalog
                 return new($"curl -s -o /dev/null -w '%{{http_code}}' --max-time 5 http://127.0.0.1:{port}/health", o => o.Trim() == "200");
             case "service_user":
                 return new($"systemctl show -p User --value {LabService.Unit}", o => o.Trim() == LabService.User);
+            // Closing the settings file or the folder around it keeps the token from other accounts.
             case "config_private":
-                return new($"stat -c %a {LabService.ConfigPath}", o => o.Trim() is { Length: >= 3 } m && m[^1] == '0');
+                var around = LabService.ConfigPath[..LabService.ConfigPath.LastIndexOf('/')];
+                return new($"stat -c %a {LabService.ConfigPath} {around}", o => o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    is { Length: 2 } modes && modes.Any(m => m.Length >= 3 && m[^1] == '0'));
+            // Repairing local names must not take DNS away from the server.
+            case "dns_kept":
+                return new("grep '^hosts:' /etc/nsswitch.conf", o => o.Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                    .Any(w => w is "dns" or "resolve"));
             // A program that anyone may write to is a way for them to run code as the service.
             case "program_guarded":
                 return new($"stat -c %a {LabService.ProgramPath}", o => o.Trim() is { Length: >= 3 } m && m[^1] is '0' or '1' or '4' or '5');

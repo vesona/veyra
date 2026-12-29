@@ -14,6 +14,11 @@ public sealed partial class SimCommands
         public readonly List<string> Sent = [], Skipped = [];
         public readonly StringBuilder Errors = new();
         public long Total;
+        public bool Backup;
+        public string? BackupDir, Suffix;
+        // The destination folder, which a --backup-dir keeps the shape of.
+        public string Root = "";
+        public string Ending => Suffix ?? (BackupDir is null ? "~" : "");
 
         public bool Leaves(string relative, bool folder) => Excluded.Any(e => (folder || !e.FoldersOnly) && e.Pattern.IsMatch(relative));
     }
@@ -35,6 +40,9 @@ public sealed partial class SimCommands
                 else if (name == "--dry-run") how.Dry = true;
                 else if (name == "--verbose") how.Verbose = true;
                 else if (name == "--update") how.Update = true;
+                else if (name == "--backup") how.Backup = true;
+                else if (name == "--backup-dir" && (value ?? (i + 1 < args.Count ? args[++i] : null)) is { Length: > 0 } folder) (how.BackupDir, how.Backup) = (folder, true);
+                else if (name == "--suffix" && (value ?? (i + 1 < args.Count ? args[++i] : null)) is { } suffix) how.Suffix = suffix;
                 else if (name == "--mkpath") how.MakePath = true;
                 else if (name == "--recursive") how.Recursive = true;
                 else if (name == "--archive") how.Recursive = how.Links = how.Perms = how.Times = how.Owners = true;
@@ -52,6 +60,7 @@ public sealed partial class SimCommands
                 else if (letter == 'n') how.Dry = true;
                 else if (letter == 'v') how.Verbose = true;
                 else if (letter == 'u') how.Update = true;
+                else if (letter == 'b') how.Backup = true;
                 else if (letter is not ('z' or 'h' or 'q' or 'D')) return NoRsync($"-{letter}");
             }
         }
@@ -79,6 +88,9 @@ public sealed partial class SimCommands
             }
         }
 
+        how.Root = oneFile ? Parent(into) : into;
+        // A relative --backup-dir is inside the destination.
+        if (how.BackupDir is { } kept) how.BackupDir = kept.StartsWith('/') ? Full(kept) : Full(how.Root.TrimEnd('/') + "/" + kept);
         var deletions = new List<(string From, string To)>();
         foreach (var name in sources)
         {
@@ -107,7 +119,7 @@ public sealed partial class SimCommands
         if (how.Verbose)
         {
             output.Append("sending incremental file list\n");
-            foreach (var line in deleted) output.Append("deleting ").Append(line).Append('\n');
+            foreach (var line in deleted) output.Append(line.StartsWith("cannot ", StringComparison.Ordinal) ? "" : "deleting ").Append(line).Append('\n');
             foreach (var line in how.Sent) output.Append(line).Append('\n');
             output.Append(CultureInfo.InvariantCulture, $"\ntotal size is {how.Total}{(how.Dry ? " (DRY RUN)" : "")}\n");
         }
@@ -116,7 +128,7 @@ public sealed partial class SimCommands
         return new Result(output.ToString(), 23, how.Errors.ToString());
     }
 
-    private static Result NoRsync(string option) => Fail($"rsync: the simulated server does not have {option}. It has -a, -r, -v, -n, -u, -z, --delete and --exclude.", 1);
+    private static Result NoRsync(string option) => Fail($"rsync: the simulated server does not have {option}. It has -a, -r, -v, -n, -u, -z, -b, --backup-dir, --suffix, --delete and --exclude.", 1);
 
     // A pattern with no "/" in it matches a name anywhere. A leading "/" ties it to the top of what is sent.
     private static (Regex, bool) Excluding(string pattern)
@@ -181,6 +193,11 @@ public sealed partial class SimCommands
         }
         how.Sent.Add(shown);
         if (how.Dry) return;
+        if (!fresh && how.Backup && !target!.IsDirectory)
+        {
+            if (!SetAside(to, how, user)) return;
+            fresh = true;
+        }
         if (Write(to, content!, user) is { } why) { how.Errors.Append($"rsync: [receiver] mkstemp \"{to}\" failed: {why}\n"); return; }
         Attributes(source, to, how, user, fresh);
     }
@@ -196,6 +213,22 @@ public sealed partial class SimCommands
         target.Group = source.Group;
     }
 
+    // --backup renames what would be overwritten or deleted, beside it or into the --backup-dir.
+    private bool SetAside(string path, Sync how, string user)
+    {
+        var kept = how.BackupDir is { } folder ? folder.TrimEnd('/') + "/" + path[how.Root.Length..].TrimStart('/') + how.Ending : path + how.Ending;
+        if (kept == path) return true;
+        if (MakeDirectory(["-p", Parent(kept)], user) is { Code: not 0 } || !machine.Allows(machine.Files[Parent(path)], user, 2)
+            || !machine.Allows(machine.Files[Parent(kept)], user, 2) || Stuck(path, user))
+        {
+            how.Errors.Append($"rsync: [receiver] rename \"{path}\" -> \"{kept}\": Permission denied (13)\n");
+            return false;
+        }
+        machine.Files[kept] = machine.Files[path];
+        machine.Files.Remove(path);
+        return true;
+    }
+
     // What the destination holds and the source does not. What is excluded stays, unless --delete-excluded.
     private void Prune(string from, string to, int top, Sync how, string user, List<string> deleted)
     {
@@ -208,6 +241,27 @@ public sealed partial class SimCommands
             var excluded = how.Leaves(relative, folder);
             if (excluded && !how.DeleteExcluded) continue;
             if (!excluded && machine.Files.ContainsKey(from.TrimEnd('/') + "/" + name)) continue;
+            if (how.Backup)
+            {
+                // Backups already made are left alone.
+                if (child == how.BackupDir || (how.BackupDir is null && !folder && how.Ending.Length > 0 && name.EndsWith(how.Ending, StringComparison.Ordinal))) continue;
+                if (folder)
+                {
+                    Prune(from.TrimEnd('/') + "/" + name, child, top, how, user, deleted);
+                    if (Children(child).Any()) deleted.Add($"cannot delete non-empty directory: {relative}");
+                    else
+                    {
+                        deleted.Add(relative + "/");
+                        if (!how.Dry) machine.Files.Remove(child);
+                    }
+                }
+                else
+                {
+                    deleted.Add(relative);
+                    if (!how.Dry) SetAside(child, how, user);
+                }
+                continue;
+            }
             deleted.Add(relative + (folder ? "/" : ""));
             if (!how.Dry && Remove([child], user, true, true) is { Code: not 0 } failed) how.Errors.Append(failed.Error);
         }

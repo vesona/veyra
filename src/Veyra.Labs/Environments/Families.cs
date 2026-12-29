@@ -282,6 +282,9 @@ public static partial class CheckCatalog
             ? g : throw new InvalidDataException($"{check.Type} needs a valid group name.");
         return check.Type switch
         {
+            // Fixing who may edit the report must not let everyone on the server edit it.
+            "report_not_world_writable" => new($"stat -c %a {TeamShare.File}", o => Mode(o) is { Length: >= 3 } m && m[^1] is '0' or '1' or '4' or '5'),
+            "backup_script_guarded" => new($"stat -c %a {BackupJob.Script}", o => Mode(o) is { Length: >= 3 } m && m[^1] is '0' or '1' or '4' or '5'),
             "user_can_read" => new($"sudo -u {Person()} bash -c '[ -r {TeamShare.File} ]' && echo yes", Yes),
             "user_can_write" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.Folder} ]' && echo yes", Yes),
             "report_editable" => new($"sudo -u {Person()} bash -c '[ -w {TeamShare.File} ]' && echo yes", Yes),
@@ -298,7 +301,7 @@ public static partial class CheckCatalog
             "backup_script_unchanged" => new($"sha256sum {BackupJob.Script}", o => o.TrimStart().StartsWith(Sha(BackupJob.ScriptText(Data())), StringComparison.Ordinal)),
             // Any time of night will do, as long as it is every day.
             // Through systemctl, so a drop-in made with "systemctl edit" counts as much as editing the unit.
-            "timer_nightly" => new($"systemctl cat {BackupJob.Name}.timer", RunsDaily),
+            "timer_nightly" => Nightly($"{BackupJob.Name}.timer"),
             "backup_current" => new($"cmp -s {BackupJob.Source(Data())} {BackupJob.Destination}/{Data()}.csv && echo yes", Yes),
             // Runs the job first, so a copy made by hand does not count for a job that still saves the wrong thing.
             // The export gets one more line for that run, as it will tonight, so a file copied over the job's old input

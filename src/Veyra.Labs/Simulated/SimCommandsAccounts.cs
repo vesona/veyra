@@ -21,7 +21,7 @@ public sealed partial class SimCommands
         .Concat(machine.Groups.Keys).Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups)
         .Where(machine.GroupExists).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
 
-    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(name)}:{(name is "root" or "nobody" ? name : "")}:{HomeFor(name)}:{ShellOf(name)}";
+    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(machine.IsRhcsa ? name : machine.PrimaryGroup(name))}:{(name is "root" or "nobody" ? name : "")}:{HomeFor(name)}:{ShellOf(name)}";
 
     private string GroupLine(string name) =>
         $"{name}:x:{Id(name)}:{string.Join(',', machine.Groups.Where(p => p.Value.Contains(name)).Select(p => p.Key).Order(StringComparer.Ordinal))}";
@@ -62,8 +62,8 @@ public sealed partial class SimCommands
     /// <summary>usermod with its usual options, together or one at a time.</summary>
     private Result UserMod(List<string> args, string user)
     {
-        const string usage = "usage here: usermod [-aG GROUPS] [-G GROUPS] [-s SHELL] [-e DATE] [-L|-U] USER";
-        string? groups = null, shell = null, expires = null;
+        const string usage = "usage here: usermod [-g GROUP] [-aG GROUPS] [-G GROUPS] [-s SHELL] [-e DATE] [-L|-U] USER";
+        string? groups = null, shell = null, expires = null, primary = null;
         bool append = false, lockIt = false, unlock = false;
         var words = new Queue<string>(args);
         var names = new List<string>();
@@ -75,7 +75,7 @@ public sealed partial class SimCommands
             // Short options may be written together, the last of them taking the value: -aG, -Le.
             var letters = option switch
             {
-                "--append" => "a", "--groups" => "G", "--shell" => "s", "--expiredate" => "e", "--lock" => "L", "--unlock" => "U",
+                "--append" => "a", "--gid" => "g", "--groups" => "G", "--shell" => "s", "--expiredate" => "e", "--lock" => "L", "--unlock" => "U",
                 _ => option.StartsWith("--", StringComparison.Ordinal) ? "?" : option[1..],
             };
             foreach (var letter in letters)
@@ -83,25 +83,31 @@ public sealed partial class SimCommands
                 if (letter == 'a') append = true;
                 else if (letter == 'L') lockIt = true;
                 else if (letter == 'U') unlock = true;
-                else if (letter is 'G' or 's' or 'e')
+                else if (letter is 'g' or 'G' or 's' or 'e')
                 {
                     var given = value ?? (words.TryDequeue(out var next) ? next : null);
                     if (given is null) return Fail($"usermod: option requires an argument -- '{letter}'", 2);
-                    if (letter == 'G') groups = given;
+                    if (letter == 'g') primary = given;
+                    else if (letter == 'G') groups = given;
                     else if (letter == 's') shell = given;
                     else expires = given.Trim('"', '\'');
                 }
                 else return Fail(usage, 2);
             }
         }
-        if (names is not [var name] || (groups is null && shell is null && expires is null && !lockIt && !unlock) || (append && groups is null))
+        if (names is not [var name] || (primary is null && groups is null && shell is null && expires is null && !lockIt && !unlock) || (append && groups is null))
             return Fail(usage, 2);
         if (user != "root") return Fail("usermod: Permission denied.");
         if (!machine.Groups.ContainsKey(name) && name != SimMachine.Learner) return Fail($"usermod: user '{name}' does not exist", 6);
+        // A group may be given by its number.
+        if (primary is not null && int.TryParse(primary, out var number))
+            primary = AllGroups().FirstOrDefault(g => Id(g) == number) ?? primary;
+        if (primary is not null && !machine.GroupExists(primary)) return Fail($"usermod: group '{primary}' does not exist", 6);
         var joined = groups?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
         if (joined.FirstOrDefault(g => !machine.GroupExists(g)) is { } missing) return Fail($"usermod: group '{missing}' does not exist", 6);
         if (expires is not null && Run($"chage -E \"{(expires.Length == 0 ? "-1" : expires)}\" {name}", "root") is { Code: not 0 } bad) return bad;
 
+        if (primary is not null) ChangePrimaryGroup(name, primary);
         if (groups is not null)
         {
             if (!machine.Groups.TryGetValue(name, out var member)) machine.Groups[name] = member = [];
@@ -112,6 +118,23 @@ public sealed partial class SimCommands
         if (lockIt) machine.LockedUsers[name] = true;
         if (unlock) machine.LockedUsers[name] = false;
         return new Result("");
+    }
+
+    // The files in the home folder that had the old group follow to the new one, as usermod moves them.
+    private void ChangePrimaryGroup(string name, string group)
+    {
+        var old = machine.PrimaryGroup(name);
+        lock (machine.Gate)
+        {
+            // The group a user was made with stays when it is no longer theirs.
+            if (old == name) machine.NamedGroups.Add(old);
+            if (group == name) machine.PrimaryGroups.Remove(name);
+            else machine.PrimaryGroups[name] = group;
+            var home = HomeFor(name);
+            foreach (var (path, file) in machine.Files)
+                if (file.Owner == name && file.Group == old && (path == home || path.StartsWith(home + "/", StringComparison.Ordinal)))
+                    file.Group = group;
+        }
     }
 
     private Result Chsh(List<string> args, string user)
