@@ -21,8 +21,10 @@ public sealed partial class SimCommands(SimMachine start)
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
     // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames)
-        .Concat(RhcsaStorageNames).Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+
+    // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
+    internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames);
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 
@@ -85,6 +87,7 @@ public sealed partial class SimCommands(SimMachine start)
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;
+        if (machine.IsRhcsa && StartJob(line, user) is { } job) return job;
 
         var output = new StringBuilder();
         var errors = new StringBuilder();

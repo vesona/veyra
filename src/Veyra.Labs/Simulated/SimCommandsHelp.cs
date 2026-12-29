@@ -71,9 +71,9 @@ public sealed partial class SimCommands
     }
 
     // A name added elsewhere and not put in a group yet is still listed.
-    private static IEnumerable<(string Title, (string Name, string Does)[] Commands)> Groups()
+    private IEnumerable<(string Title, (string Name, string Does)[] Commands)> Groups()
     {
-        var other = AllNames.Except(HelpGroups.SelectMany(g => g.Commands).Select(c => c.Name)).Select(n => (n, "")).ToArray();
+        var other = (machine.IsRhcsa ? AllNames.Concat(PracticeServerNames).Distinct() : AllNames).Except(HelpGroups.SelectMany(g => g.Commands).Select(c => c.Name)).Select(n => (n, "")).ToArray();
         return other.Length == 0 ? HelpGroups : HelpGroups.Append(("Other", other));
     }
 

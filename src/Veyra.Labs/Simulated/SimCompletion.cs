@@ -31,7 +31,8 @@ public sealed partial class SimTerminal
         }
 
         IEnumerable<string> found;
-        if (words.Count == 0 && !word.Contains('/')) found = word.Length == 0 ? [] : Commands;
+        if (words.Count == 0 && !word.Contains('/')) found = word.Length == 0 ? []
+            : _commands.Machine.IsRhcsa ? Commands.Concat(SimCommands.PracticeServerNames).Distinct().Order(StringComparer.Ordinal) : Commands;
         else if (words is ["systemctl"]) found = Verbs;
         else if (words is ["systemctl", ..] && !word.StartsWith('-') || words is [.., "-u"] && words[0] == "journalctl") found = UnitNames();
         else found = Paths(word, sudo);

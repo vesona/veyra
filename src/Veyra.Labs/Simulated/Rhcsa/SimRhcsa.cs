@@ -141,6 +141,7 @@ public sealed partial class SimMachine
         }
         Put(ActiveUnits + name, "");
         Log("systemd[1]", $"Started {name}.");
+        StartedSystem(name);
         return null;
     }
 

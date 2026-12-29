@@ -98,6 +98,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private string Prompt()
     {
+        if (_atLines is not null) return "at> ";
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
         return $"\x1b[1;32m{SimMachine.Learner}@{_machine.Name}\x1b[0m:\x1b[1;34m{cwd}\x1b[0m$ ";
@@ -141,6 +142,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private void Key(string key)
     {
+        if (RhcsaKey(key)) return;
         switch (key)
         {
             case "\r" or "\n": Submit(); break;
@@ -205,6 +207,7 @@ public sealed partial class SimTerminal : ITerminalSession
         }
         if (line.Length > 0) _history.Add(line);
         _historyAt = _history.Count;
+        if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
 
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var sudo = words.Length > 0 && words[0] == "sudo";
