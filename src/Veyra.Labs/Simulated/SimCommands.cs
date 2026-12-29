@@ -60,7 +60,7 @@ public sealed partial class SimCommands(SimMachine start)
             try
             {
                 SyncAccountFiles();
-                return Interpret(line, user, input);
+                return Answering(line) ?? Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
             catch (Exception fault)
@@ -284,6 +284,7 @@ public sealed partial class SimCommands(SimMachine start)
     {
         if (command is "python3" or "python" or "sh" or "bash")
             return Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126);
+        if (machine.IsRhcsa && machine.InstalledOnly(command) is { } package) return Fail($"{command}: the {package} package is installed, but the simulated server cannot run {command}", 126);
         // A real server has some of these, so "not found" alone would teach the wrong thing.
         return Fail(NotSimulated.Contains(command)
             ? $"{command}: the simulated server does not have this command"
