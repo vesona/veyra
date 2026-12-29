@@ -184,7 +184,7 @@ internal sealed class WindowsSecuritySensor : WindowsChannelSensor, ISensor
                     "TicketOptions", "0x40810010",
                     "Status", "0x0",
                     "TicketEncryptionType", "0x12",
-                    "PreAuthType", "15",
+                    "PreAuthType", "2",
                     "IpAddress", ip,
                     "IpPort", a.SourcePort.ToString(CultureInfo.InvariantCulture),
                     "CertIssuerName", string.Empty,
@@ -250,7 +250,7 @@ internal sealed class WindowsSecuritySensor : WindowsChannelSensor, ISensor
             "TargetOutboundDomainName", "-",
             "VirtualAccount", "%%1843",
             "TargetLinkedLogonId", "0x0",
-            "ElevatedToken", a.IsPrivileged && a.LogonType != 3 ? "%%1842" : "%%1843");
+            "ElevatedToken", a.IsPrivileged ? "%%1842" : "%%1843");
     }
 
     private System.Collections.Immutable.ImmutableArray<System.Collections.Generic.KeyValuePair<string, string>> FailureFields(AuthenticationAttempted a)
@@ -317,8 +317,8 @@ internal sealed class WindowsSecuritySensor : WindowsChannelSensor, ISensor
     {
         Emit(observation, context, 4688, 2, 13312, AuditSuccess, Fields(
             "SubjectUserSid", p.UserSid,
-            "SubjectUserName", p.UserName,
-            "SubjectDomainName", _world.NetBiosDomain,
+            "SubjectUserName", p.UserName[(p.UserName.IndexOf('\\') + 1)..],
+            "SubjectDomainName", p.UserName.IndexOf('\\') is > 0 and var slash ? p.UserName[..slash] : _world.NetBiosDomain,
             "SubjectLogonId", Hex.Lower(p.LogonId),
             "NewProcessId", Hex.Lower(p.ProcessId),
             "NewProcessName", p.Image,
