@@ -177,6 +177,10 @@ public sealed partial class SimCommands
         var bad = string.Concat(machine.SudoFiles().SelectMany(p => machine.SudoMistakes(p, machine.Files[p].Content)).Select(m => m + "\n"));
         var command = rest.Count > 0 ? rest[0] : "/bin/bash";
         if (rest.Count > 0 && command is "cd") return Fail("sudo: cd: command not found\nsudo: \"cd\" is a shell built-in command, it cannot be run directly.");
+        // sudo looks only in its secure_path, which has no /usr/local/bin on Rocky 10.
+        if (rest.Count > 0 && !command.Contains('/') && machine.Files.ContainsKey("/usr/local/bin/" + command)
+            && !machine.Files.ContainsKey("/usr/bin/" + command) && machine.Files.GetValueOrDefault("/etc/sudoers")?.Content.Contains("secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n", StringComparison.Ordinal) == true)
+            return Fail($"sudo: {command}: command not found");
         var path = command.Contains('/') ? Full(command) : (SbinPrograms.Contains(command) ? "/sbin/" : "/bin/") + command;
         var line = string.Join(' ', new[] { path }.Concat(rest.Skip(1)));
         var grants = machine.SudoGrants(user);

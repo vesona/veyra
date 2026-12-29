@@ -65,7 +65,7 @@ public sealed partial class SimMachine
                 bool In(string user, string group) => RunAs($"id -nG {user}", "root").Output.Split([' ', '\n']).Contains(group);
                 return Try().SequenceEqual(["newkim: created", "student: exists", "newlou: created"])
                     && Try().SequenceEqual(["newkim: exists", "student: exists", "newlou: exists"])
-                    && In("newkim", "crew9") && In("newlou", "deck9") && !In("student", "crew9");
+                    && In("newkim", "crew9") && RunAs("id -gn newkim", "root").Output.Trim() != "crew9" && In("newlou", "deck9") && !In("student", "crew9");
             case RhcsaCatalog.AccountsUsage:
                 return Runnable(script) && RunAs(script, "root") is { Code: 2 } usage && usage.Output.Trim().Length == 0
                     && usage.Error.Contains("usage: make-accounts FILE", StringComparison.OrdinalIgnoreCase);

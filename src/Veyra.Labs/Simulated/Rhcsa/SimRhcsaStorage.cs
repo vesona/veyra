@@ -283,6 +283,9 @@ public sealed partial class SimMachine
         var disks = ReadDisks();
         long Number(string key) => long.Parse(args[key], CultureInfo.InvariantCulture);
         bool Between(long bytes) => bytes >= Number("min") * DiskSet.MiB && bytes <= Number("max") * DiskSet.MiB;
+        // When the task says which disk a volume group is to use.
+        bool OnDisk() => !args.TryGetValue("disk", out var disk)
+            || disks.Groups.Any(g => g.Name == args["group"] && g.Pvs.All(pv => pv.StartsWith(disk, StringComparison.Ordinal)));
         var mounted = args.ContainsKey("folder") ? Mounted().LastOrDefault(m => m.Folder == args["folder"]) : default;
         switch (type)
         {
@@ -291,9 +294,9 @@ public sealed partial class SimMachine
             case "rhcsa_storage_partition":
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_vg":
-                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent"));
+                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent")) && OnDisk();
             case "rhcsa_storage_lv":
-                return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB);
+                return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB) && OnDisk();
             case "rhcsa_storage_lv_extents":
                 return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (_, counted) && counted.Extents == Number("extents");
             // Mounted after a restart, of the right type and, when asked, on the right volume and named in fstab as asked.

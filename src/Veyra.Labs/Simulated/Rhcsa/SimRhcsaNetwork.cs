@@ -308,7 +308,8 @@ public sealed partial class SimMachine
                 if (HostLabel(args["name"].Split('.')[0])) Name = args["name"].Split('.')[0];
                 return true;
             case "rhcsa_network_hosts":
-                Files["/etc/hosts"].Content += $"{args["address"]} {args["name"]}\n";
+                Files["/etc/hosts"].Content = string.Concat(Files["/etc/hosts"].Content.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(line => !line.Split((char[])[' ', '\t']).Contains(args["name"])).Append($"{args["address"]} {args["name"]}").Select(line => line + "\n"));
                 return true;
             case "rhcsa_network_dns_record":
                 var peer = Peers[PeerName];

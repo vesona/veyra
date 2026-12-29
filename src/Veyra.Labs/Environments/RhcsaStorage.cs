@@ -38,8 +38,8 @@ public static partial class RhcsaCatalog
                 $"lsblk -bnro SIZE,PARTTYPE,TYPE /dev/{a["disk"]} | {{ while read -r size kind what; do [ \"$what\" = part ] || continue; "
                 + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
-            "rhcsa_storage_vg" => $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
-            "rhcsa_storage_lv" => Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
+            "rhcsa_storage_vg" => OnDisk(a) + $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
+            "rhcsa_storage_lv" => OnDisk(a) + Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
             "rhcsa_storage_lv_extents" =>
                 $"[ $(( $(lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \") / $(vgs --noheadings --nosuffix --units b -o vg_extent_size {a["group"]} | tr -d \" \") )) -eq {a["extents"]} ]",
             "rhcsa_storage_mounted" =>
@@ -63,6 +63,10 @@ public static partial class RhcsaCatalog
             _ => null,
         };
     }
+
+    // When the task says which disk a volume group is to use.
+    private static string OnDisk(IReadOnlyDictionary<string, string> a) =>
+        a.TryGetValue("disk", out var disk) ? $"[ \"$(vgs --noheadings -o pv_name {a["group"]} | grep -vc /dev/{disk})\" = 0 ] && " : "";
 
     // One line for each step, stopping at the first that fails.
     private static string Script(params string[] lines) => "set -e\n" + string.Join('\n', lines) + "\n";

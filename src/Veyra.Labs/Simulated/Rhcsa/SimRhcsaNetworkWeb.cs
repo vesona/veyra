@@ -94,7 +94,7 @@ public sealed partial class SimMachine
         if (type != "rhcsa_network_web") return null;
         var port = int.Parse(args.GetValueOrDefault("port", "80"), CultureInfo.InvariantCulture);
         var from = args.GetValueOrDefault("from", "172.25.250.11");
-        return Listens("httpd", port) && FirewallLets(from, port) && HttpPage("/") is (200, var body) && body.Contains(args.GetValueOrDefault("page", ""), StringComparison.Ordinal);
+        return Listens("httpd", port) && FirewallLets(from, port) && HttpPage("/" + args.GetValueOrDefault("file", "")) is (200, var body) && body.Contains(args.GetValueOrDefault("page", ""), StringComparison.Ordinal);
     }
 }
 

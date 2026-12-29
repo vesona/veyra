@@ -5,7 +5,7 @@ public static partial class RhcsaCatalog
 {
     // What the backup job of the broken-backup task runs, and the units that start it each day.
     internal static string BackupScript(string source, string folder) =>
-        $"#!/bin/bash\ntar -czf {folder}/web.tar.gz {source}\nlogger -t backup-web web-backup-complete\n";
+        $"#!/bin/bash\ntar -czf {folder}/web.tar.gz {source} || exit 1\nlogger -t backup-web web-backup-complete\n";
 
     // The service was written with the script's name spelt wrong.
     internal static string BackupService(string user, string script) =>
@@ -50,7 +50,7 @@ public static partial class RhcsaCatalog
     private static string? BrokenCheck(string type, IReadOnlyDictionary<string, string> args) => type switch
     {
         AccountsMade => """
-            s=/usr/local/bin/make-accounts; test -x $s && printf "%s\n" newkim:crew9 student:crew9 newlou:deck9 > /var/tmp/crew && one=$($s /var/tmp/crew 2>/dev/null); two=$($s /var/tmp/crew 2>/dev/null); kim=$(id -nG newkim 2>/dev/null); lou=$(id -nG newlou 2>/dev/null); old=$(id -nG student); userdel -r newkim >/dev/null 2>&1; userdel -r newlou >/dev/null 2>&1; groupdel crew9 2>/dev/null; groupdel deck9 2>/dev/null; test "$one" = "$(printf "%s\n" "newkim: created" "student: exists" "newlou: created")" && test "$two" = "$(printf "%s\n" "newkim: exists" "student: exists" "newlou: exists")" && echo " $kim " | grep -q " crew9 " && echo " $lou " | grep -q " deck9 " && ! echo " $old " | grep -q " crew9 "
+            s=/usr/local/bin/make-accounts; test -x $s && printf "%s\n" newkim:crew9 student:crew9 newlou:deck9 > /var/tmp/crew && one=$($s /var/tmp/crew 2>/dev/null); two=$($s /var/tmp/crew 2>/dev/null); kim=$(id -nG newkim 2>/dev/null); lou=$(id -nG newlou 2>/dev/null); old=$(id -nG student); first=$(id -gn newkim 2>/dev/null); userdel -r newkim >/dev/null 2>&1; userdel -r newlou >/dev/null 2>&1; groupdel crew9 2>/dev/null; groupdel deck9 2>/dev/null; test "$one" = "$(printf "%s\n" "newkim: created" "student: exists" "newlou: created")" && test "$two" = "$(printf "%s\n" "newkim: exists" "student: exists" "newlou: exists")" && echo " $kim " | grep -q " crew9 " && test "$first" != crew9 && echo " $lou " | grep -q " deck9 " && ! echo " $old " | grep -q " crew9 "
             """,
         AccountsUsage => """
             out=$(/usr/local/bin/make-accounts 2>/dev/null </dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/make-accounts 2>&1 >/dev/null </dev/null | grep -qi "usage: make-accounts FILE"
