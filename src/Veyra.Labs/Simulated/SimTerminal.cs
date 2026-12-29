@@ -91,6 +91,7 @@ public sealed partial class SimTerminal : ITerminalSession
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
     private string RhcsaPrompt()
     {
+        if (_commands.Question is { } asked) return asked;
         var cwd = ShortCwd();
         var here = cwd is "~" or "/" ? cwd : cwd[(cwd.LastIndexOf('/') + 1)..];
         return $"[{_commands.User}@{_commands.Machine.Name} {here}]{(_commands.User == "root" ? '#' : '$')} ";
@@ -156,7 +157,7 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
+            case "\x03": ClearGhost(); _commands.CancelQuestion(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
             case "\t": Complete(); break;
