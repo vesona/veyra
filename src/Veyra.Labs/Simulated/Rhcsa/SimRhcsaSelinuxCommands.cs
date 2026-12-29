@@ -24,7 +24,6 @@ public sealed partial class SimCommands
         "matchpathcon" => MatchPathCon(args),
         "semanage" => Semanage(args, user),
         "ausearch" => AuSearch(args, user),
-        "man" => SelinuxManual(args),
         "id" when args is ["-Z"] => new Result("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n"),
         "ps" when args.Any(a => a.Contains('Z')) => PsContexts(),
         _ => null,
