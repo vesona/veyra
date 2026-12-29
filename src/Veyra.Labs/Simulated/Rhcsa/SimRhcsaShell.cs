@@ -123,6 +123,20 @@ public sealed partial class SimCommands
 
     private Result RhcsaSystemctl(List<string> args, string user)
     {
+        // "systemctl kill -s USR1 name", or --signal=USR1. Without one it is TERM.
+        var signal = 15;
+        if (args.Contains("kill"))
+        {
+            var at = args.FindIndex(a => a is "-s" or "--signal" || a.StartsWith("--signal=", StringComparison.Ordinal));
+            if (at >= 0)
+            {
+                var joined = args[at].Contains('=');
+                var given = joined ? args[at][(args[at].IndexOf('=') + 1)..] : args.ElementAtOrDefault(at + 1) ?? "";
+                if (SignalNumber(given) is not { } named) return Fail($"Failed to parse signal string \"{given}\".");
+                signal = named;
+                args = [.. args[..at], .. args[Math.Min(args.Count, at + (joined ? 1 : 2))..]];
+            }
+        }
         // "--state failed" and "--state=failed" ask the same as "--failed".
         var failedOnly = args.Contains("--failed") || args.Contains("--state=failed") || args.IndexOf("--state") is var state and >= 0 && args.ElementAtOrDefault(state + 1) == "failed";
         var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] != "--state")).ToList();
@@ -224,6 +238,10 @@ public sealed partial class SimCommands
                         + (masked ? $"masked (Reason: Unit {name} is masked.)" : $"loaded ({path}; {(machine.IsUnitEnabled(name) ? "enabled" : "disabled")}; preset: disabled)")
                         + $"\n     Active: {(on ? "active (running)" : failure is null ? "inactive (dead)" : $"failed (Result: {failure})")}\n");
                     if (!on) code = 3;
+                    break;
+                case "kill":
+                    foreach (var process in machine.Procs().Where(p => p.Unit == name).ToList())
+                        if (Deliver(process, signal, user, new StringBuilder()) is { } refused) { errors.Append($"Failed to kill unit {name}: {refused}\n"); code = 1; }
                     break;
                 default: return Fail($"Unknown command verb '{verb}'.");
             }

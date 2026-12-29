@@ -259,6 +259,8 @@ public sealed partial class SimCommands(SimMachine start)
                 var recursive = flags.Any(f => f.Contains('r') || f.Contains('R'));
                 return Told(command, flags, operands, () => Remove(operands, user, force, recursive));
             case "rmdir": return RemoveFolder(rest, user);
+            case "cp" or "mv" when machine.IsRhcsa && FolderFirst(rest) is { } turned:
+                return Execute([command, .. turned], stdin, user);
             case "cp":
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
