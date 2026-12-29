@@ -85,7 +85,9 @@ public sealed partial class SimMachine
                 return found.Count > 0 && found.All(p => p.Nice.ToString(CultureInfo.InvariantCulture) == Arg("nice"));
             case "rhcsa_system_nice_report":
                 return Text(Arg("path")).Split('\n').Any(l => l.Contains($"new priority {Arg("nice")}", StringComparison.Ordinal)
-                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal));
+                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal)
+                    // "ps -o pid,ni": the process number and its niceness.
+                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var pid, var ni] && int.TryParse(pid, out _) && ni == Arg("nice"));
             case "rhcsa_system_tuned":
                 return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
@@ -93,7 +95,10 @@ public sealed partial class SimMachine
             case "rhcsa_system_cron_line":
                 return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
             case "rhcsa_system_at":
-                bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time") && commands.Contains(Arg("path"), StringComparison.Ordinal);
+                // "at -f script" and "at < script" queue the script's own lines, not its path.
+                var body = Text(Arg("path")).Trim();
+                bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time")
+                    && (commands.Contains(Arg("path"), StringComparison.Ordinal) || body.Length > 0 && commands.Contains(body, StringComparison.Ordinal));
                 return IsUnitActive("atd.service") && IsUnitEnabled("atd.service")
                     && (AtJobs().Any(j => Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
                         || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));

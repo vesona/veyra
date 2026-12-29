@@ -29,6 +29,13 @@ public static partial class RhcsaCatalog
         }
     }
 
+    // Whether the last rule that names this command, or ALL, was given with NOPASSWD. In the list that sudo prints,
+    // a tag holds for the commands after it on the same line.
+    private static string NoPassword(string user, string command) =>
+        $"sudo -l -U {user} | awk -v cmd=\"{command}\" -v usr=/usr \"/^    [(]/ {{ sub(/^    [(][^)]*[)] /, x); free=0; n=split(\\$0, a, /, /); "
+        + "for (i=1;i<=n;i++) { c=a[i]; while (match(c, /^[A-Z_]+: /)) { t=substr(c,1,RLENGTH); if (t ~ /^NOPASSWD/) free=1; else if (t ~ /^PASSWD/) free=0; c=substr(c,RLENGTH+1) } "
+        + "no=sub(/^!/, x, c); if (c ~ /^\\/s?bin\\//) c=usr c; if (c==cmd || c ~ /^ALL$/) { last=free; denied=no; hit=1 } } } END { exit !(hit && last && !denied) }\"";
+
     // Whether the stored hash is that of the password, asked of the system's own crypt.
     private static string HasPassword(string user, string password) =>
         $"python3 -W ignore -c \"import crypt,spwd,sys; h=spwd.getspnam(sys.argv[1]).sp_pwdp; sys.exit(crypt.crypt(sys.argv[2],h)!=h)\" {user} {password}";
@@ -80,10 +87,16 @@ public static partial class RhcsaCatalog
                 var list = $"sudo -l -U {A("user")}";
                 var allowed = $"{list} {Spaced(A("command"))} >/dev/null 2>&1";
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
-                    : allowed + Or("nopasswd") switch { "yes" => $" && {list} | grep -q NOPASSWD:", "no" => $" && ! {list} | grep -q NOPASSWD:", _ => "" };
+                    : allowed + Or("nopasswd") switch { "yes" => $" && {NoPassword(A("user"), Spaced(A("command")))}", "no" => $" && ! {NoPassword(A("user"), Spaced(A("command")))}", _ => "" };
+            }
+            case "rhcsa_accounts_sudo_group":
+            {
+                const string probe = "veyraprobe";
+                return $"getent group {A("group")} >/dev/null && {{ id {probe} >/dev/null 2>&1 || useradd -M -G {A("group")} {probe}; "
+                    + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
             }
             case "rhcsa_accounts_sudoers":
-                return "visudo -c >/dev/null 2>&1";
+                return "visudo -c >/dev/null 2>&1" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
             case "rhcsa_accounts_umask":
                 return $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
             default:

@@ -84,12 +84,24 @@ public sealed partial class SimMachine
             {
                 if (FindUser(A("user")) is null) return false;
                 var command = A("command").Replace('+', ' ');
-                var allowed = SudoDecision(A("user"), command) is { Denied: false };
+                var rule = SudoDecision(A("user"), command);
+                var allowed = rule is { Denied: false };
                 if (Or("allowed") == "no") return !allowed;
-                var free = SudoGrants(A("user")).Any(g => g.NoPassword && !g.Denied);
-                return allowed && Or("nopasswd") switch { "yes" => free, "no" => !free, _ => true };
+                // Whether a password is asked is that of the rule which decides about this command.
+                return allowed && Or("nopasswd") switch { "yes" => rule!.NoPassword, "no" => !rule!.NoPassword, _ => true };
+            }
+            case "rhcsa_accounts_sudo_group":
+            {
+                // A member nobody named: the rule has to be the group's, not one for a single person.
+                const string Probe = "veyraprobe";
+                if (FindGroup(A("group")) is not { } shared) return false;
+                SaveGroup(shared with { Members = [.. shared.Members, Probe] });
+                var decided = SudoDecision(Probe, A("command").Replace('+', ' '));
+                SaveGroup(shared);
+                return decided is { Denied: false, NoPassword: true };
             }
             case "rhcsa_accounts_sudoers":
+                if (Or("main") == "unchanged" && Text(SudoersPath) != ShippedSudoers) return false;
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
                     && Files[p].Mode == Octal("440") && Files[p].Owner == "root");
             case "rhcsa_accounts_umask":
