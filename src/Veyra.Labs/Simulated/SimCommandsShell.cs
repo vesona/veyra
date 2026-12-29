@@ -68,6 +68,7 @@ public sealed partial class SimCommands
             // The redirection belongs to the calling shell, so sudo does not elevate it, and it is opened before the command runs.
             var append = op.EndsWith(">>", StringComparison.Ordinal);
             if (CannotWrite(path, user, append) is { } refused) return Fail($"bash: {name}: {refused}");
+            if (_noclobber && !append && path != "/dev/null" && machine.Files.ContainsKey(Follow(path))) return Fail($"bash: {name}: cannot overwrite existing file");
             opened.Add((path, append));
             var target = new Stream(Sink.File, path, append);
             if (op.StartsWith('&')) output = error = target;
