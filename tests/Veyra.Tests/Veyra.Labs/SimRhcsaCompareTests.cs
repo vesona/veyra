@@ -27,6 +27,16 @@ public sealed class SimRhcsaCompareTests
         return shown.ToString();
     }
 
+    // A root shell on a fresh practice server, for tests that read the exit code and the errors.
+    private static SimCommands OnPracticeServer()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        return shell;
+    }
+
     [Fact]
     public void A_script_runs_in_the_folder_it_was_started_from()
     {
@@ -217,10 +227,7 @@ public sealed class SimRhcsaCompareTests
     [Fact]
     public void Nmcli_shows_the_fields_that_were_asked_for_in_that_order()
     {
-        SimulatedLab lab = new();
-        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
-        SimCommands shell = new(lab.Machine);
-        shell.Run("sudo -i");
+        SimCommands shell = OnPracticeServer();
         shell.Run("nmcli con add type ethernet con-name lab2 ifname enp2s0 ipv4.method manual ipv4.addresses 192.168.50.20/24").Code.Should().Be(0);
         shell.Run("nmcli con mod lab2 connection.autoconnect no ipv6.method manual ipv6.addresses fd00::10/64");
         shell.Run("nmcli -f NAME,AUTOCONNECT con show | grep lab2").Output.Should().MatchRegex(@"\Alab2 +no +\n\z");
@@ -230,6 +237,43 @@ public sealed class SimRhcsaCompareTests
         SimCommands.Result wrong = shell.Run("nmcli -f NAME,NOSUCH con show");
         wrong.Code.Should().Be(2);
         wrong.Error.Should().StartWith("Error: invalid field 'NOSUCH'; allowed fields: NAME,UUID,");
+    }
+
+    // What real Rocky answered to the examples of the lessons.
+    [Theory]
+    [InlineData("cp -d l new; readlink new", 0, "f\n", "")]
+    [InlineData("cp -P l new; readlink new", 0, "f\n", "")]
+    [InlineData("cp -a dl new; readlink new", 0, "d\n", "")]
+    [InlineData("cp -rL l new; readlink new", 1, "", "")]
+    [InlineData("cp l new; cat new", 0, "hi\n", "")]
+    [InlineData("ls b", 0, "b\n", "")]
+    [InlineData("ls b/", 2, "", "ls: cannot access 'b/': No such file or directory\n")]
+    [InlineData("ls -ld b/", 2, "", "ls: cannot access 'b/': No such file or directory\n")]
+    [InlineData("ls -L b", 2, "", "ls: cannot access 'b': No such file or directory\n")]
+    [InlineData("ls f/", 2, "", "ls: cannot access 'f/': Not a directory\n")]
+    [InlineData("cat f/", 1, "", "cat: f/: Not a directory\n")]
+    [InlineData("sha1sum f", 0, "55ca6286e3e4f4fba5d0448333fa99fc5a404a73  f\n", "")]
+    [InlineData("sha1sum f > s; echo x >> f; sha1sum -c s", 1, "f: FAILED\n", "sha1sum: WARNING: 1 computed checksum did NOT match\n")]
+    public void Links_and_checksums_answer_as_on_real_rocky(string line, int code, string output, string error)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mkdir /root/p; cd /root/p; echo hi > f; mkdir d; ln -s f l; ln -s d dl; ln -s nowhere b");
+        SimCommands.Result said = shell.Run(line);
+        said.Code.Should().Be(code);
+        said.Output.Should().Be(output);
+        said.Error.Should().Be(error);
+    }
+
+    [Fact]
+    public void A_unit_in_the_local_folder_works_like_any_other()
+    {
+        SimCommands shell = OnPracticeServer();
+        const string File = "/usr/local/lib/systemd/system/q.service";
+        shell.Run($"mkdir -p /usr/local/lib/systemd/system; printf '[Unit]\\nDescription=Q\\n[Service]\\nExecStart=/usr/bin/sleep 900\\n[Install]\\nWantedBy=multi-user.target\\n' > {File}; systemctl daemon-reload");
+        shell.Run("systemctl enable --now q").Error.Should().Be($"Created symlink '/etc/systemd/system/multi-user.target.wants/q.service' → '{File}'.\n");
+        shell.Run("systemctl is-active q").Output.Should().Be("active\n");
+        shell.Run("systemctl cat q").Output.Should().StartWith($"# {File}\n[Unit]\n");
+        shell.Run("systemctl status q").Output.Should().Contain($"Loaded: loaded ({File}; enabled; preset: disabled)");
     }
 
     [Fact]

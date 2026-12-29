@@ -276,7 +276,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "cp":
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
+                var links = Has("L", "--dereference") ? false : Has("rRadP", "--recursive", "--archive", "--no-dereference");
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin));
                 var copied = Told(command, flags, operands, () => Copy(operands, user, how));
                 // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
                 if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
@@ -526,6 +527,8 @@ public sealed partial class SimCommands(SimMachine start)
         foreach (var path in paths)
         {
             var (content, error) = path == "-" ? (stdin, null) : Read(Full(path), user);
+            // Full takes the "/" off, but "file/" asks for a folder.
+            if (error is null && path.EndsWith('/')) error = "Not a directory";
             if (error is null) output.Append(content);
             else errors.Append($"{tool}: {path}: {error}\n");
         }

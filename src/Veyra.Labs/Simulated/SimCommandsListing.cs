@@ -77,8 +77,15 @@ public sealed partial class SimCommands
             }
             // A link to a folder is listed as the folder, unless -l asks about the link itself.
             var followed = Follow(path);
-            // "link/" is the folder behind the link, also for ls -ld.
-            if (name.EndsWith('/') && machine.Files.TryGetValue(followed, out var behind) && behind.IsDirectory) path = followed;
+            // "link/" is the folder behind the link, also for ls -ld, and -L asks about what is behind any link.
+            var behindLink = name.EndsWith('/') || Has('L') || flags.Contains("--dereference");
+            if (behindLink && WhyNotBehind(name, followed) is { } why)
+            {
+                errors.Append($"ls: cannot access '{name}': {why}\n");
+                code = 2;
+                continue;
+            }
+            if (behindLink) path = followed;
             if (!self && machine.Files.TryGetValue(followed, out var real) && real.IsDirectory && (machine.Files[path].Link is null || !Has('l')))
                 folders.Add((name, followed));
             else files.Add((name, path));
@@ -110,6 +117,11 @@ public sealed partial class SimCommands
         }
         return new Result(text.ToString(), code, errors.ToString());
     }
+
+    /// <summary>Why a link cannot be followed to the end, or why a name with "/" behind it is no folder. Null when all is well.</summary>
+    private string? WhyNotBehind(string name, string followed) =>
+        !machine.Files.TryGetValue(followed, out var there) || there.Link is not null ? "No such file or directory"
+        : name.EndsWith('/') && !there.IsDirectory ? "Not a directory" : null;
 
     /// <summary>The order ls -t, -S and -r ask for; names are already in order.</summary>
     private List<(string Name, string Path)> Ordered(List<(string Name, string Path)> entries, Func<char, bool> has)

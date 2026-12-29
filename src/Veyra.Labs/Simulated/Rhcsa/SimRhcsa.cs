@@ -12,6 +12,8 @@ public sealed partial class SimMachine
 {
     internal const string RhcsaMarker = "/etc/veyra-rhcsa";
     internal const string VendorUnits = "/usr/lib/systemd/system/";
+    /// <summary>For programs an administrator installs without a package. systemd reads it before the vendor's folder.</summary>
+    internal const string LocalUnits = "/usr/local/lib/systemd/system/";
     internal const string ActiveUnits = "/run/veyra/active/";
 
     /// <summary>Present while the machine has not started properly. It holds why: "emergency", or a stage of an area's own.</summary>
@@ -167,12 +169,13 @@ public sealed partial class SimMachine
 
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys
         .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0)
+            || (p.StartsWith(LocalUnits, StringComparison.Ordinal) && p.IndexOf('/', LocalUnits.Length) < 0 && !Files[p].IsDirectory)
             || (p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.IndexOf('/', UnitFolder.Length) < 0 && Files[p].Link is null && !Files[p].IsDirectory))
         .Select(p => p[(p.LastIndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal);
 
     /// <summary>The unit's file, the administrator's own before the system's. Null when there is no such unit.</summary>
     internal string? UnitFileOf(string name) =>
-        Files.ContainsKey(UnitFolder + name) ? UnitFolder + name : Files.ContainsKey(VendorUnits + name) ? VendorUnits + name : null;
+        new[] { UnitFolder, LocalUnits, VendorUnits }.Select(folder => folder + name).FirstOrDefault(Files.ContainsKey);
 
     /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
     internal const string RuntimeUnits = "/run/systemd/system/";

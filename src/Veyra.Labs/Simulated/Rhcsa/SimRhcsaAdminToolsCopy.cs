@@ -118,7 +118,7 @@ public sealed partial class SimCommands
         var remotes = operands.Where(IsRemote).ToList();
         var target = operands[^1];
         var sources = operands[..^1];
-        if (remotes.Count == 0) return Copy(operands, user, new CopyHow(how.Recursive, how.Preserve, new Replacing(Replace.Yes, false)));
+        if (remotes.Count == 0) return Copy(operands, user, new CopyHow(how.Recursive, how.Preserve, how.Recursive, new Replacing(Replace.Yes, false)));
         var push = IsRemote(target);
         if (push && sources.Any(IsRemote)) return Fail("scp: the practice server cannot copy from one remote machine straight to another");
         var spec = remotes[0][..remotes[0].IndexOf(':')];
