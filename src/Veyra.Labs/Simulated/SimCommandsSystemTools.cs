@@ -549,10 +549,10 @@ public sealed partial class SimCommands
     /// <summary>A moment written by a format such as %F %T, for date, awk's strftime and the like.</summary>
     private string TimeText(string format, DateTimeOffset instant, bool utc)
     {
-        var offset = utc ? TimeSpan.Zero : machine.Clock.LocalTimeZone.GetUtcOffset(instant);
+        var offset = utc ? TimeSpan.Zero : machine.LocalZone.GetUtcOffset(instant);
         var at = instant.UtcDateTime + offset;
         var hours = (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hh", CultureInfo.InvariantCulture);
-        var zone = utc || machine.Clock.LocalTimeZone.BaseUtcOffset == TimeSpan.Zero ? "UTC" : hours;
+        var zone = !utc && machine.IsRhcsa ? SimMachine.ZoneAbbreviation(machine.ZoneName, instant) : utc || machine.Clock.LocalTimeZone.BaseUtcOffset == TimeSpan.Zero ? "UTC" : hours;
         var half = at.Hour % 12 == 0 ? 12 : at.Hour % 12;
         string Part(char c) => c switch
         {

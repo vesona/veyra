@@ -10,9 +10,9 @@ public sealed partial class SimCommands
     private static readonly string[] DayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
     // The server's own clock at this local time.
-    private DateTimeOffset Instant(DateTime local) => new(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), machine.Clock.LocalTimeZone.GetUtcOffset(local));
+    private DateTimeOffset Instant(DateTime local) => new(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), machine.LocalZone.GetUtcOffset(local));
 
-    private DateTime LocalTime(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, machine.Clock.LocalTimeZone).DateTime;
+    private DateTime LocalTime(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, machine.LocalZone).DateTime;
 
     /// <summary>
     /// A moment in words, as GNU date reads it: "2026-01-31 10:20", "yesterday", "2 days ago", "next friday 08:00", "@0".

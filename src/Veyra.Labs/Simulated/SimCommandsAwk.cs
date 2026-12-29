@@ -83,7 +83,7 @@ public sealed partial class SimCommands
         Shell = (line, input) => ShellLine(line, input, user),
         Time = (format, seconds, utc) => TimeText(format, DateTimeOffset.FromUnixTimeSeconds(seconds), utc),
         Now = machine.Clock.GetUtcNow().ToUnixTimeSeconds(),
-        Zone = machine.Clock.LocalTimeZone.GetUtcOffset(machine.Clock.GetUtcNow()),
+        Zone = machine.LocalZone.GetUtcOffset(machine.Clock.GetUtcNow()),
         Input = stdin,
         Environment = Environment(user),
     };
