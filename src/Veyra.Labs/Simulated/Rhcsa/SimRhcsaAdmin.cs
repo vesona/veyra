@@ -43,7 +43,8 @@ public sealed partial class SimMachine
         || ApplyCombinedTask(step)
         || ApplyDepthTask(step)
         || ApplyBrokenTask(step)
-        || ApplyCoverTask(step);
+        || ApplyCoverTask(step)
+        || ApplyMockTask(step);
 
     private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) =>
         AccountsHolds(type, args)
@@ -55,7 +56,8 @@ public sealed partial class SimMachine
         ?? DepthHolds(type, args)
         ?? FirstHolds(type, args)
         ?? BrokenHolds(type, args)
-        ?? CoverHolds(type, args);
+        ?? CoverHolds(type, args)
+        ?? MockHolds(type, args);
 }
 
 public sealed partial class SimCommands
