@@ -122,7 +122,10 @@ public sealed partial class SimCommands
 
     private Result RhcsaSystemctl(List<string> args, string user)
     {
-        var words = args.Where(a => !a.StartsWith('-')).ToList();
+        // "--state failed" and "--state=failed" ask the same as "--failed".
+        var failedOnly = args.Contains("--failed") || args.Contains("--state=failed") || args.IndexOf("--state") is var state and >= 0 && args.ElementAtOrDefault(state + 1) == "failed";
+        var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] != "--state")).ToList();
+        if (failedOnly && (words.Count == 0 || words[0] == "list-units")) return FailedUnits();
         if (words.Count == 0 || words[0] is "list-units" or "list-unit-files")
         {
             var files = words.Count > 0 && words[0] == "list-unit-files";
@@ -138,8 +141,10 @@ public sealed partial class SimCommands
         if (verb is "get-default" or "set-default" or "isolate" or "default") return TargetVerb(words, user);
         if (verb == "status" && words.Count == 2 && int.TryParse(words[1], out var pid)) return RhcsaStatusOfProcess(pid, user);
         var names = words.Skip(1).Select(WithSuffix).ToList();
+        // Without a name, reset-failed forgets every failure.
+        if (verb == "reset-failed" && names.Count == 0) names = [.. machine.UnitNamesOnDisk()];
         if (names.Count == 0) return Fail("Too few arguments.");
-        if (verb is not ("status" or "is-active" or "is-enabled" or "cat") && user != "root")
+        if (verb is not ("status" or "is-active" or "is-enabled" or "is-failed" or "cat") && user != "root")
             return Fail($"Failed to {verb} {names[0]}: Interactive authentication required.");
         var now = args.Contains("--now");
         var said = new StringBuilder();
@@ -193,10 +198,15 @@ public sealed partial class SimCommands
                     break;
                 case "is-active":
                     var active = machine.IsUnitActive(name);
-                    said.Append(active ? "active\n" : "inactive\n");
+                    said.Append(StateOf(name) + "\n");
                     yes |= active;
                     code = active ? 0 : 3;
                     break;
+                case "is-failed":
+                    said.Append(StateOf(name) + "\n");
+                    code = machine.UnitFailure(name) is null ? 1 : 0;
+                    break;
+                case "reset-failed": machine.ForgetFailure(name); break;
                 case "is-enabled":
                     var enabled = machine.IsUnitEnabled(name);
                     said.Append(masked ? "masked\n" : enabled ? "enabled\n" : "disabled\n");
@@ -208,9 +218,10 @@ public sealed partial class SimCommands
                     break;
                 case "status":
                     var on = machine.IsUnitActive(name);
-                    said.Append($"{(on ? "●" : "○")} {name} - {Description(name)}\n     Loaded: "
+                    var failure = machine.UnitFailure(name);
+                    said.Append($"{(on ? "●" : failure is null ? "○" : "×")} {name} - {Description(name)}\n     Loaded: "
                         + (masked ? $"masked (Reason: Unit {name} is masked.)" : $"loaded ({path}; {(machine.IsUnitEnabled(name) ? "enabled" : "disabled")}; preset: disabled)")
-                        + $"\n     Active: {(on ? "active (running)" : "inactive (dead)")}\n");
+                        + $"\n     Active: {(on ? "active (running)" : failure is null ? "inactive (dead)" : $"failed (Result: {failure})")}\n");
                     if (!on) code = 3;
                     break;
                 default: return Fail($"Unknown command verb '{verb}'.");
@@ -218,6 +229,15 @@ public sealed partial class SimCommands
         }
         var quiet = (verb is "is-active" or "is-enabled") && args.Any(a => a is "-q" or "--quiet");
         return new Result(quiet ? "" : said.ToString(), yes ? 0 : code, errors.ToString());
+
+        string StateOf(string unit) => machine.IsUnitActive(unit) ? "active" : machine.UnitFailure(unit) is null ? "inactive" : "failed";
+
+        Result FailedUnits()
+        {
+            var failed = machine.UnitNamesOnDisk().Where(u => machine.UnitFailure(u) is not null).ToList();
+            var rows = failed.Select(u => $"● {u,-28} loaded failed failed  {Description(u)}\n");
+            return new Result($"  {"UNIT",-28} LOAD   ACTIVE SUB     DESCRIPTION\n{string.Concat(rows)}\n{failed.Count} loaded units listed.\n");
+        }
 
         string Description(string unit) => machine.Files.GetValueOrDefault(machine.UnitFileOf(unit) ?? "")?.Content.Split('\n')
             .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? unit;

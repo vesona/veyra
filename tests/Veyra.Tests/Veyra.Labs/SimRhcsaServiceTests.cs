@@ -1,0 +1,69 @@
+using AwesomeAssertions;
+using Veyra.Labs.Environments;
+using Veyra.Labs.Simulated;
+using Xunit;
+
+namespace Veyra.Tests.Labs;
+
+/// <summary>Services that go wrong on the practice server, and what systemctl says about them.</summary>
+[Trait("Category", "Labs")]
+public sealed class SimRhcsaServiceTests
+{
+    // A root shell on a practice server, with a one-off service that runs one command.
+    private static SimCommands Root(string command)
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        shell.Run($"printf '[Unit]\\nDescription=Nightly job\\n[Service]\\nType=oneshot\\nExecStart={command}\\n' > /etc/systemd/system/nightly.service");
+        shell.Run("systemctl daemon-reload").Code.Should().Be(0);
+        return shell;
+    }
+
+    [Fact]
+    public void A_one_off_service_that_goes_wrong_is_shown_as_failed()
+    {
+        SimCommands shell = Root("/usr/bin/false");
+
+        SimCommands.Result start = shell.Run("systemctl start nightly");
+        start.Code.Should().Be(1);
+        start.Error.Should().StartWith("Job for nightly.service failed");
+
+        shell.Run("systemctl status nightly").Output.Should().StartWith("× nightly.service - Nightly job").And.Contain("Active: failed (Result: exit-code)");
+        shell.Run("systemctl is-active nightly").Output.Should().Be("failed\n");
+        shell.Run("systemctl is-failed nightly").Code.Should().Be(0);
+        shell.Run("systemctl --failed").Output.Should().Contain("nightly.service").And.Contain("1 loaded units listed.").And.NotContain("crond.service");
+        shell.Run("systemctl list-units --state failed").Output.Should().Be(shell.Run("systemctl --state=failed").Output);
+    }
+
+    [Fact]
+    public void A_failure_is_forgotten_once_the_service_works_or_is_reset()
+    {
+        SimCommands shell = Root("/usr/bin/false");
+        shell.Run("systemctl start nightly");
+        shell.Run("systemctl reset-failed nightly").Code.Should().Be(0);
+        shell.Run("systemctl is-failed nightly").Output.Should().Be("inactive\n");
+
+        shell.Run("systemctl start nightly");
+        shell.Run("sed -i 's/false/true/' /etc/systemd/system/nightly.service; systemctl daemon-reload");
+        shell.Run("systemctl start nightly").Code.Should().Be(0);
+        shell.Run("systemctl --failed").Output.Should().Contain("0 loaded units listed.");
+    }
+
+    [Fact]
+    public void A_dash_before_the_program_lets_it_go_wrong()
+    {
+        SimCommands shell = Root("-/usr/bin/false");
+        shell.Run("systemctl start nightly").Code.Should().Be(0);
+        shell.Run("systemctl is-failed nightly").Code.Should().Be(1);
+    }
+
+    [Fact]
+    public void A_killed_service_has_failed_and_a_stopped_one_has_not()
+    {
+        SimCommands shell = Root("/usr/bin/true");
+        shell.Run("kill -9 $(pidof crond); systemctl is-failed crond").Output.Should().Be("failed\n");
+        shell.Run("systemctl stop atd; systemctl is-failed atd").Output.Should().Be("inactive\n");
+    }
+}

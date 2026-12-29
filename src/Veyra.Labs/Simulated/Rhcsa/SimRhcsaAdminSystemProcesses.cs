@@ -140,8 +140,10 @@ public sealed partial class SimMachine
         if (reason is null) return null;
         Note("(" + program[(program.LastIndexOf('/') + 1)..] + ")", $"{unit}: Failed to locate executable {program}: {reason}", 3, unit);
         Note("systemd[1]", $"{unit}: Main process exited, code=exited, status=203/EXEC", 5, unit);
-        return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
+        return JobFailed(unit);
     }
+
+    private bool IsOneshot(string unit) => UnitSettingsOf(unit).GetValueOrDefault("Type") == "oneshot";
 
     private void StartedService(string unit)
     {
@@ -161,37 +163,37 @@ public sealed partial class SimMachine
             return;
         }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var oneshot = settings.GetValueOrDefault("Type") == "oneshot";
-        if (!oneshot && Shape(words, "/").Stays)
+        if (!IsOneshot(unit) && Shape(words, "/").Stays)
         {
             Spawn(words, user, nice, unit);
             return;
         }
         // A program that does its work and ends.
         if (!Files.ContainsKey(UnitFolder + unit)) return;
-        foreach (var key in new[] { "ExecStart" })
+        var (before, running) = (RunningUnit, Scheduling);
+        (RunningUnit, Scheduling) = (unit, true);
+        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
+        // /usr/bin/echo and echo are the same program here.
+        var line = SystemPath().Replace(command, "");
+        var result = shell.Run(line, user);
+        var label = words[0][(words[0].LastIndexOf('/') + 1)..];
+        foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
         {
-            var (before, running) = (RunningUnit, Scheduling);
-            (RunningUnit, Scheduling) = (unit, true);
-            var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
-            // /usr/bin/echo and echo are the same program here.
-            var line = SystemPath().Replace(command, "");
-            var result = shell.Run(line, user);
-            var label = words[0][(words[0].LastIndexOf('/') + 1)..];
-            foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
-            {
-                // As systemd reads it, "<3>" in front of a line is its priority.
-                var marked = said is ['<', >= '0' and <= '7', '>', ..];
-                Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
-            }
-            (RunningUnit, Scheduling) = (before, running);
-            if (result.Code != 0)
-            {
-                Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
-                Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
-            }
-            else Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+            // As systemd reads it, "<3>" in front of a line is its priority.
+            var marked = said is ['<', >= '0' and <= '7', '>', ..];
+            Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
         }
+        (RunningUnit, Scheduling) = (before, running);
+        // "ExecStart=-/path" tells systemd that this program may go wrong.
+        var mayFail = settings["ExecStart"].StartsWith('-');
+        if (result.Code != 0 && !mayFail)
+        {
+            Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
+            Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
+            MarkFailed(unit, "exit-code");
+            return;
+        }
+        Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
         if (settings.GetValueOrDefault("RemainAfterExit") is not ("yes" or "true")) Put("/run/veyra/done/" + unit, "");
     }
 
@@ -264,6 +266,7 @@ public sealed partial class SimCommands
         {
             machine.Note("systemd[1]", $"{unit}: Main process exited, code=killed, status={signal}/{RhcsaSignals.ElementAtOrDefault(signal)}", 5, unit);
             machine.Note("systemd[1]", $"{unit}: Failed with result 'signal'.", 4, unit);
+            machine.MarkFailed(unit, "signal");
         }
         var restart = settings.GetValueOrDefault("Restart", "no");
         if (restart == "always" || restart is "on-failure" or "on-abnormal" or "on-abort" && !clean) machine.StartUnit(unit);

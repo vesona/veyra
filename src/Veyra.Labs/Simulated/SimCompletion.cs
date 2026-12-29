@@ -6,7 +6,7 @@ namespace Veyra.Labs.Simulated;
 /// </summary>
 public sealed partial class SimTerminal
 {
-    private static readonly string[] Verbs = ["cat", "daemon-reload", "disable", "enable", "is-active", "is-enabled", "kill", "list-timers", "list-units",
+    private static readonly string[] Verbs = ["cat", "daemon-reload", "disable", "enable", "is-active", "is-enabled", "is-failed", "kill", "list-timers", "list-units",
         "reset-failed", "restart", "show", "start", "status", "stop"];
 
     /// <summary>Whether to show the faint suggestion. A real server has none, so it can be turned off.</summary>
