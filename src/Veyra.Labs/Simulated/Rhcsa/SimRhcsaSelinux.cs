@@ -194,7 +194,7 @@ public sealed partial class SimMachine
 
     private static bool SpecMatches(string spec, string path)
     {
-        try { return Regex.IsMatch(path, $@"\A(?:{spec})\z", RegexOptions.None, TimeSpan.FromMilliseconds(50)); }
+        try { return Regex.IsMatch(path, $@"\A(?:{spec})\z", RegexOptions.None, SimMachine.LongestMatch); }
         catch (ArgumentException) { return false; }
         catch (RegexMatchTimeoutException) { return false; }
     }

@@ -273,7 +273,7 @@ public sealed partial class SimCommands
                         if (option == "--since") since = moment; else until = moment;
                         break;
                     case "--grep":
-                        var pattern = new Regex(Next() ?? "", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+                        var pattern = new Regex(Next() ?? "", RegexOptions.IgnoreCase, SimMachine.LongestMatch);
                         matches.Add((l, _) => pattern.IsMatch(Message(l)));
                         break;
                     case "--reverse": reverse = true; break;
@@ -313,7 +313,7 @@ public sealed partial class SimCommands
                     if (letter == 'n') { count = Count(rest); break; }
                     if (letter == 'u') { if (Value() is not { } unit) return Fail("journalctl: option requires an argument -- 'u'"); units.Add(unit); break; }
                     if (letter == 't') { if (Value() is not { } tag) return Fail("journalctl: option requires an argument -- 't'"); matches.Add((l, _) => Source(l).Split('[')[0] == tag); break; }
-                    if (letter == 'g') { var pattern = new Regex(Value() ?? "", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)); matches.Add((l, _) => pattern.IsMatch(Message(l))); break; }
+                    if (letter == 'g') { var pattern = new Regex(Value() ?? "", RegexOptions.IgnoreCase, SimMachine.LongestMatch); matches.Add((l, _) => pattern.IsMatch(Message(l))); break; }
                     if (letter == 'p') { if (Level(Value()) is { } wrong) return wrong; break; }
                     if (letter == 'o') { var format = Value(); if (format is not ("cat" or "short" or "short-precise" or "short-iso")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; iso = format == "short-iso"; break; }
                     return Fail($"journalctl: invalid option -- '{letter}'");

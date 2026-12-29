@@ -10,7 +10,7 @@ internal enum PatternReader { Grep, Sed, Awk }
 /// <summary>Turns a POSIX regular expression, basic or extended, as the GNU tools read it, into a .NET one.</summary>
 internal static class PosixPattern
 {
-    private static readonly TimeSpan MostTime = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan MostTime = SimMachine.LongestMatch;
 
     /// <summary>The .NET pattern, or null with the reason GNU gives for refusing it.</summary>
     /// <param name="warnings">What GNU grep warns of and goes on, such as a backslash that means nothing.</param>

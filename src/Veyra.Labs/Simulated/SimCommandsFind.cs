@@ -404,6 +404,6 @@ public sealed partial class SimCommands
             else expression.Append(c == '*' ? ".*" : c == '?' ? "." : Regex.Escape(c.ToString()));
         }
         return new(expression.Append(@"\z").ToString(),
-            (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
+            (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Singleline, SimMachine.LongestMatch);
     }
 }

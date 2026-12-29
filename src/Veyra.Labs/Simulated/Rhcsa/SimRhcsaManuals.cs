@@ -247,8 +247,8 @@ public sealed partial class SimCommands
     internal static Regex Pattern(string typed, bool ignoreCase)
     {
         var options = RegexOptions.CultureInvariant | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
-        try { return new Regex(typed, options, TimeSpan.FromMilliseconds(200)); }
-        catch (ArgumentException) { return new Regex(Regex.Escape(typed), options, TimeSpan.FromMilliseconds(200)); }
+        try { return new Regex(typed, options, SimMachine.LongestMatch); }
+        catch (ArgumentException) { return new Regex(Regex.Escape(typed), options, SimMachine.LongestMatch); }
     }
 
     private static bool Matches(Regex pattern, string text)
