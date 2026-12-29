@@ -263,32 +263,4 @@ public sealed partial class SimCommands
         machine.Put($"{folder}/repodata/repomd.xml", SimMachine.Repodata(offers));
         return new Result(args.Contains("-q") || args.Contains("--quiet") ? "" : $"Directory walk started\nDirectory walk done - {offers.Count} packages\nTemporary output repo path: {folder}/.repodata/\nPool started (with 5 workers)\nPool finished\n");
     }
-
-    private Result Tree(List<string> args, string user)
-    {
-        var foldersOnly = args.Contains("-d");
-        var hidden = args.Contains("-a");
-        if (args.FirstOrDefault(a => a.StartsWith('-') && a is not ("-d" or "-a")) is { } odd) return Fail($"tree: Invalid argument `{odd}'. The simulated server has -a and -d.");
-        var root = args.FirstOrDefault(a => !a.StartsWith('-')) ?? ".";
-        var output = new StringBuilder(root + "\n");
-        int folders = 0, files = 0, shown = 0;
-        void Walk(string path, string indent)
-        {
-            var children = Children(path).Where(c => (hidden || !c[(c.LastIndexOf('/') + 1)..].StartsWith('.'))
-                && (!foldersOnly || machine.Files[c].IsDirectory)).ToList();
-            for (var i = 0; i < children.Count && shown < 2000; i++, shown++)
-            {
-                var item = machine.Files[children[i]];
-                var last = i == children.Count - 1;
-                output.Append(indent + (last ? "└── " : "├── ") + children[i][(children[i].LastIndexOf('/') + 1)..] + (item.Link is { } link ? " -> " + link : "") + "\n");
-                if (item.IsDirectory) { folders++; if (machine.Allows(item, user, 4)) Walk(children[i], indent + (last ? "    " : "│   ")); }
-                else files++;
-            }
-        }
-        var start = Follow(Full(root));
-        if (!machine.Files.TryGetValue(start, out var top) || !top.IsDirectory) return new Result($"{root}  [error opening dir]\n\n0 directories, 0 files\n", 2);
-        Walk(start, "");
-        output.Append($"\n{folders} director{(folders == 1 ? "y" : "ies")}" + (foldersOnly ? "\n" : $", {files} file{(files == 1 ? "" : "s")}\n"));
-        return new Result(output.ToString());
-    }
 }
