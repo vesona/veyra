@@ -25,7 +25,10 @@ public sealed class SimFile
     internal string Attributes = "";
 }
 
-public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null, string? Label = null)
+public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Link = null,
+    DateTime? Modified = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Label = null)
 {
     /// <summary>Kept on the practice server, so that hard links are still one file after a save.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
