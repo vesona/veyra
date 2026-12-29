@@ -20,14 +20,14 @@ public static partial class RhcsaCatalog
         Require(step.Args, step.Op);
         return step.Op == Server ? ""
             : StorageScript(step.Op, step.Args) ?? NetworkScript(step.Op, step.Args) ?? BootScript(step.Op, step.Args)
-                ?? AdminScript(step.Op, step.Args) ?? throw new InvalidDataException($"'{step.Op}' is not an approved operation.");
+                ?? AdminScript(step.Op, step.Args) ?? ExamOperation(step.Op, step.Args) ?? throw new InvalidDataException($"'{step.Op}' is not an approved operation.");
     }
 
     public static CheckProbe Probe(ConditionSpec check)
     {
         Require(check.Args, check.Type);
         var script = StorageCheck(check.Type, check.Args) ?? NetworkCheck(check.Type, check.Args) ?? BootCheck(check.Type, check.Args)
-            ?? AdminCheck(check.Type, check.Args) ?? ManualsCheck(check.Type, check.Args) ?? throw new InvalidDataException($"'{check.Type}' is not an approved check.");
+            ?? AdminCheck(check.Type, check.Args) ?? ManualsCheck(check.Type, check.Args) ?? ExamCheck(check.Type, check.Args) ?? throw new InvalidDataException($"'{check.Type}' is not an approved check.");
         if (script.Contains('\'')) throw new InvalidDataException($"{check.Type} cannot be quoted safely.");
         var named = new StringBuilder(check.Type);
         foreach (var (key, value) in check.Args.OrderBy(a => a.Key, StringComparer.Ordinal)) named.Append(' ').Append(key).Append('=').Append(value);
