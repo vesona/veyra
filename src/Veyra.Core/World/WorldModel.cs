@@ -124,6 +124,12 @@ internal sealed class WorldModel
     /// <summary>Gets the home ISP address of that employee (documentation range).</summary>
     public string RemoteWorkerAddress { get; }
 
+    /// <summary>
+    /// Gets or sets the one day this employee works from home, when a scenario plans that day itself. They are then not at
+    /// their desk on it, and at the office on the others.
+    /// </summary>
+    public DateOnly? RemoteWorkerHomeDay { get; set; }
+
     /// <summary>Gets the holiday calendar of the organization.</summary>
     public Veyra.Core.Definitions.HolidayCalendar? Holidays { get; init; }
 

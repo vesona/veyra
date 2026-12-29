@@ -145,6 +145,7 @@ invoke, the ATT&CK techniques it can represent, and the artifacts it can produce
 | `benign.software.service-install` | The same actions by an administrator installing software | — |
 | `benign.software.update-check` | Installed software asking its vendor for updates on a long interval | — |
 | `benign.helpdesk.account-unlock` | Help-desk unlocks an account after a call | — |
+| `benign.remote-work.rdp` | The employee who works from home (`worksFromHome: true`) signs in over the exposed remote desktop port that day, and is not at their desk | — |
 | `benign.scanner.authenticated-scan` | Vulnerability scanner sweep with a scan account | — |
 
 Activities never produce records directly. They invoke actions, such as

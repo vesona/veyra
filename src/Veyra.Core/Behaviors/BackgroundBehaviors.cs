@@ -45,13 +45,13 @@ internal static class BackgroundBehaviors
         {
             foreach (WorldAccount account in world.Accounts)
             {
-                if (account.Workstation is { } workstation)
+                if (account.Workstation is { } workstation && !(world.RemoteWorkerHomeDay == date && account.SamAccountName == world.RemoteWorkerAccount))
                 {
                     PlanWorkday(planning, world, behaviors.Employee, date, root, account, workstation, planFrom, natural ? Habits.For(world, root, date, account) : null);
                 }
             }
 
-            if (world.RdpExposed)
+            if (world.RdpExposed && world.RemoteWorkerHomeDay is null)
             {
                 PlanRemoteWorker(planning, world, behaviors.RemoteWorker, date, root, planFrom);
             }
