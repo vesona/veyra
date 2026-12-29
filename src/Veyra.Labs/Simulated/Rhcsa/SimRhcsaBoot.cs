@@ -108,14 +108,16 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "systemctl", "reboot"];
 
     /// <summary>In the boot menu and the recovery shells every line, an empty one too, is read by RecoveryLine.</summary>
-    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-ask" or "rd" or "init";
+    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init";
 
     private string BootMessage() => machine.BootStage == "grub" ? GrubMenu() : "";
 
-    private static string GrubMenu() =>
+    private const string RescueEntry = "@rescue";
+
+    private static string GrubMenu(bool rescue = false) =>
         "\n                           GRUB version 2.12\n\n"
-        + $" *Rocky Linux ({SimMachine.Kernel}) 10.3 (Red Quartz)\n  Rocky Linux (0-rescue) 10.3 (Red Quartz)\n\n"
-        + " Press enter to boot the selected OS, 'e' to edit the commands before\n booting or 'c' for a command-line.\n";
+        + $" {(rescue ? ' ' : '*')}Rocky Linux ({SimMachine.Kernel}) 10.3 (Red Quartz)\n {(rescue ? '*' : ' ')}Rocky Linux (0-rescue) 10.3 (Red Quartz)\n\n"
+        + " Press enter to boot the selected OS, 'e' to edit the commands before\n booting or 'c' for a command-line. (Here, type down or up to move.)\n";
 
     private Result? RhcsaBoot(string command, List<string> args, string stdin, string user)
     {
@@ -222,30 +224,43 @@ public sealed partial class SimCommands
         {
             case "grub":
                 if (typed.Length == 0 || typed == "boot") return StartedNormally();
+                if (typed is "down" or "up") return To(typed == "down" ? $"grub {RescueEntry}" : "grub", GrubMenu(typed == "down"));
                 if (typed == "e")
-                    return To("grub-edit", "\nload_video\nset gfxpayload=keep\ninsmod gzio\n"
-                        + $"linux ($root)/vmlinuz-{SimMachine.Kernel} {machine.KernelArgs()}\ninitrd ($root)/initramfs-{SimMachine.Kernel}.img\n\n"
+                {
+                    var kernel = Has(RescueEntry) ? "0-rescue" : SimMachine.Kernel;
+                    return To(Has(RescueEntry) ? $"grub-edit {RescueEntry}" : "grub-edit", "\nload_video\nset gfxpayload=keep\ninsmod gzio\n"
+                        + $"linux ($root)/vmlinuz-{kernel} {machine.KernelArgs()}\ninitrd ($root)/initramfs-{kernel}.img\n\n"
                         + "(This terminal cannot move a cursor in the editor. Type the words to add to the END of the linux\n"
                         + "line and press Enter. Then type boot, which on a real machine is Ctrl+X. esc discards.)\n");
+                }
                 return new Result("Press e to edit the highlighted entry, or Enter to start it.\n");
             case "grub-edit":
-                var added = string.Join(' ', stage.Skip(1));
+                var rescue = Has(RescueEntry);
+                var added = string.Join(' ', stage.Skip(1).Where(w => w != RescueEntry));
                 if (typed is "esc" or "ESC") return To("grub", GrubMenu());
                 if (typed is not ("boot" or "ctrl-x" or "Ctrl+x" or "Ctrl+X"))
                 {
                     if (typed.Length == 0) return new Result("");
-                    machine.SetBootStage($"grub-edit {typed}");
-                    return new Result($"linux ($root)/vmlinuz-{SimMachine.Kernel} {machine.KernelArgs()} {typed}\n(Type boot to start with this line.)\n");
+                    machine.SetBootStage(rescue ? $"grub-edit {RescueEntry} {typed}" : $"grub-edit {typed}");
+                    return new Result($"linux ($root)/vmlinuz-{(rescue ? "0-rescue" : SimMachine.Kernel)} {machine.KernelArgs()} {typed}\n(Type boot to start with this line.)\n");
                 }
                 var words = added.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                // An installed system's own boot image holds the root account, so its recovery shell asks for the password.
+                // The rescue entry's image is a general one and does not.
                 if (words.Contains("rd.break"))
-                    return To("rd-ask", $"... starting Linux {SimMachine.Kernel} ...\n\nGenerating \"/run/initramfs/rdsosreport.txt\"\n\n\n"
-                        + "Entering emergency mode. Exit the shell to continue.\nType \"journalctl\" to view system logs.\n\n\nPress Enter for maintenance\n(or press Control-D to continue):\n");
+                    return To(rescue ? "rd-ask" : "rd-locked", $"... starting Linux ...\n\nGenerating \"/run/initramfs/rdsosreport.txt\"\n\n\n"
+                        + "Entering emergency mode. Exit the shell to continue.\nType \"journalctl\" to view system logs.\n\n\n"
+                        + (rescue ? "Press Enter for maintenance\n" : "Give root password for maintenance\n") + "(or press Control-D to continue):\n");
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
-                    return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux {SimMachine.Kernel} ...\nbash-5.2# \n");
+                    return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
                 if (words.Any(w => w is "rescue" or "single" or "emergency" or "1" or "systemd.unit=rescue.target" or "systemd.unit=emergency.target"))
                     return To("grub", "Cannot open access to console, the root account is locked.\nSee sulogin(8) man page for more details.\n" + GrubMenu());
                 return StartedNormally();
+            case "rd-locked":
+                // Control-D goes on with the start, which ends at the menu again while nobody knows the password.
+                if (typed.Length == 0 || typed.Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase))
+                    return To("grub", GrubMenu());
+                return new Result("Login incorrect\n\nGive root password for maintenance\n(or press Control-D to continue):\n");
             case "rd-ask":
                 return To("rd", "sh-5.2# \n");
             case "rd":

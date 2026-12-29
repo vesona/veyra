@@ -198,6 +198,12 @@ public sealed partial class SimCommands
         if (zoneAt >= 0 && zoneAt + 1 < args.Count) zoneArg = args[zoneAt + 1];
         if (zoneArg is not null && !SimMachine.RhcsaZones.Contains(zoneArg)) return Fail($"Error: INVALID_ZONE: {zoneArg}", 112);
         var zoneName = zoneArg ?? machine.PracticeZone(permanent);
+        // firewalld takes one kind of change in a command: the same option may be repeated, two different ones may not.
+        var changes = args.Select(a => a.Split('=', 2)[0])
+            .Where(a => a.StartsWith("--add-", StringComparison.Ordinal) || a.StartsWith("--remove-", StringComparison.Ordinal)).Distinct().ToList();
+        if (changes.Count > 1)
+            return Fail($"usage: 'firewall-cmd --help' for usage information or see firewall-cmd(1) man page\nfirewall-cmd: error: argument {changes[1]}: not allowed with argument {changes[0]}", 2);
+
         var said = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;

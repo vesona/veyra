@@ -103,7 +103,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (_commands.Machine.BootStage.Split(' ')[0])
         {
             case "grub" or "grub-edit": return "> ";
-            case "rd-ask": return "";
+            case "rd-ask" or "rd-locked": return "";
             case "rd": return "sh-5.2# ";
             case "init": return "bash-5.2# ";
         }
