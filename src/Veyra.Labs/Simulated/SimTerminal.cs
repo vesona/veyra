@@ -99,6 +99,14 @@ public sealed partial class SimTerminal : ITerminalSession
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
     private string RhcsaPrompt()
     {
+        // In the boot menu and the recovery shells there is no login to name.
+        switch (_commands.Machine.BootStage.Split(' ')[0])
+        {
+            case "grub" or "grub-edit": return "> ";
+            case "rd-ask": return "";
+            case "rd": return "sh-5.2# ";
+            case "init": return "bash-5.2# ";
+        }
         var cwd = ShortCwd();
         var here = cwd is "~" or "/" ? cwd : cwd[(cwd.LastIndexOf('/') + 1)..];
         return $"[{_commands.User}@{_commands.Machine.Name} {here}]{(_commands.User == "root" ? '#' : '$')} ";
@@ -239,13 +247,13 @@ public sealed partial class SimTerminal : ITerminalSession
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var sudo = words.Length > 0 && words[0] == "sudo";
         var rest = words.Skip(sudo ? 1 : 0).ToArray();
-        if (rest is ["crontab", "-e"])
+        if (!_commands.InRecovery && rest is ["crontab", "-e"])
         {
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
-        if (_machine.IsRhcsa && OpenVim(rest, sudo)) return;
-        if ((rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
+        if (!_commands.InRecovery && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
+        if (!_commands.InRecovery && (rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
             || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
             var user = sudo ? "root" : _commands.User;
@@ -256,7 +264,7 @@ public sealed partial class SimTerminal : ITerminalSession
             _editor.Draw();
             return;
         }
-        switch (line)
+        switch (_commands.InRecovery ? "" : line)
         {
             case "exit" or "logout" when _commands.Leave():
                 _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());

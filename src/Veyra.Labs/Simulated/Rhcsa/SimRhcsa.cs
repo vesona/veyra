@@ -92,6 +92,7 @@ public sealed partial class SimMachine
     {
         var boots = Boots + 1;
         RememberMounts();
+        UnmountAllNetwork();
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/run/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
         SetBootStage("");
         Put("/var/lib/veyralab/boots", $"{boots}\n");
