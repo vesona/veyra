@@ -35,7 +35,7 @@ public sealed partial class SimMachine
 
     private bool ApplyAdminTask(StepSpec step) => ApplyAccountsTask(step) || ApplySoftwareTask(step) || ApplySystemTask(step) || ApplySelinuxTask(step) || ApplyToolsTask(step) || ApplyCombinedTask(step);
 
-    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => AccountsHolds(type, args) ?? SoftwareHolds(type, args) ?? SystemHolds(type, args) ?? SelinuxHolds(type, args) ?? ToolsHolds(type, args) ?? CombinedHolds(type, args);
+    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => AccountsHolds(type, args) ?? SoftwareHolds(type, args) ?? SystemHolds(type, args) ?? SelinuxHolds(type, args) ?? ToolsHolds(type, args) ?? CombinedHolds(type, args) ?? FirstHolds(type, args);
 }
 
 public sealed partial class SimCommands
