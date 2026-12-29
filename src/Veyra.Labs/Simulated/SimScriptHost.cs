@@ -70,7 +70,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         var running = Task.Run(() =>
         {
             _clock.Started();
-            return BashScript.RunAsync(this, source, options, _stop.Token);
+            return BashScript.RunAsync(this, ExtendedGlobs.Rewrite(source), options, _stop.Token);
         }, _stop.Token);
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
         // The time is watched from this thread, since a timer needs a free thread too.

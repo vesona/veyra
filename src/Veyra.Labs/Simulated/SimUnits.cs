@@ -28,6 +28,7 @@ public sealed partial class SimMachine
 
     public void ReloadUnits()
     {
+        LoadedTimer = Files.GetValueOrDefault(BackupJob.TimerPath)?.Content;
         var written = Files.Where(f => !f.Value.IsDirectory && f.Key.StartsWith(UnitFolder, StringComparison.Ordinal)
                 && IsOwnUnitName(f.Key[UnitFolder.Length..]))
             .ToDictionary(f => f.Key[UnitFolder.Length..], f => f.Value.Content);
@@ -48,6 +49,16 @@ public sealed partial class SimMachine
                 .Select(f => $"\n# {f.Key}\n{f.Value.Content}"));
             Units[name] = (Units.TryGetValue(name, out var unit) ? unit with { Text = text } : new SimUnit(text)) with { Read = file };
         }
+    }
+
+    /// <summary>Every ExecStart= line in order. An empty one clears those before it, as in a drop-in.</summary>
+    internal static List<string> ExecStarts(SimUnit unit)
+    {
+        var lines = new List<string>();
+        foreach (var line in unit.Text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("ExecStart=", StringComparison.Ordinal)))
+            if (line["ExecStart=".Length..].Trim() is { Length: > 0 } command) lines.Add(command);
+            else lines.Clear();
+        return lines;
     }
 
     public static string? Setting(SimUnit unit, string key) => unit.Text.Split('\n').Select(l => l.Trim())

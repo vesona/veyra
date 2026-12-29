@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine start)
     [
         "cat", "cd", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
-        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
+        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
         "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm",
     ];
@@ -206,6 +206,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "groupadd": return GroupAdd(rest, user);
             case "addgroup": return rest.Count(a => !a.StartsWith('-')) == 2 ? AddUser(rest, user) : GroupAdd(rest, user);
             case "deluser": return DelUser(rest, user);
+            case "userdel" when !machine.IsRhcsa: return UserDel(rest, user);
             case "visudo": return Visudo(rest, user);
             case "getent": return Getent(operands);
 
@@ -336,10 +337,13 @@ public sealed partial class SimCommands(SimMachine start)
         if (!machine.UserExists(who)) return Fail($"id: ‘{who}’: no such user");
         if (flags.Contains("-nG") || flags.Contains("-Gn")) return new Result(string.Join(' ', machine.GroupsOf(who)) + "\n");
         if (flags.Contains("-G")) return new Result(string.Join(' ', machine.GroupsOf(who).Select(Id)) + "\n");
-        if (flags.Contains("-u") || flags.Contains("-g")) return new Result($"{Id(who)}\n");
-        if (flags.Contains("-un") || flags.Contains("-gn")) return new Result($"{who}\n");
+        var first = machine.GroupsOf(who).First();
+        if (flags.Contains("-u")) return new Result($"{Id(who)}\n");
+        if (flags.Contains("-g")) return new Result($"{Id(first)}\n");
+        if (flags.Contains("-un")) return new Result($"{who}\n");
+        if (flags.Contains("-gn")) return new Result($"{first}\n");
         var groups = string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"));
-        return new Result($"uid={Id(who)}({who}) gid={Id(who)}({machine.GroupsOf(who).First()}) groups={groups}\n");
+        return new Result($"uid={Id(who)}({who}) gid={Id(first)}({first}) groups={groups}\n");
     }
 
     private Result GroupsCommand(List<string> operands, string user)
@@ -462,7 +466,7 @@ public sealed partial class SimCommands(SimMachine start)
             if (!Reachable(path, user) || !machine.Allows(dir, user, 2)) return "Permission denied";
             if (dir.Attributes.Contains('i')) return "Operation not permitted";
             // A setgid folder hands its group to what is made inside it.
-            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user;
+            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : machine.PrimaryGroup(user);
             machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
             if (machine.IsRhcsa) machine.Files[path].Mode = NewMode(user, folder: false);
             return null;
@@ -542,5 +546,5 @@ public sealed partial class SimCommands(SimMachine start)
     private static List<string> Lines(string text) => text.Length == 0 ? [] : (text.EndsWith('\n') ? text[..^1] : text).Split('\n').ToList();
     private static string Join(IEnumerable<string> lines) => string.Concat(lines.Select(l => l + "\n"));
 
-    [GeneratedRegex(@"\A\d+(\.\d+)?[smhd]?\z")] private static partial Regex SleepTime();
+    [GeneratedRegex(@"\A(\d+(\.\d+)?[smhd]?|inf|infinity)\z")] private static partial Regex SleepTime();
 }

@@ -187,14 +187,20 @@ public sealed partial class SimCommands
             if (option is "-d" or "--detach") { detach = true; continue; }
             if (option == "--rm") { remove = true; continue; }
             if (option is "-i" or "-t" or "-it" or "-ti") return new Result("", 1, "The simulated server has no shell inside a container. Use docker exec NAME with env, cat or ls.\n");
-            if (option is not ("-p" or "--publish" or "-e" or "--env" or "-v" or "--volume" or "--name"))
-                return new Result("", 125, $"docker: the simulated server only has docker run with -d, --name, -p, -e, -v and --rm, not {option}\n");
+            if (option is not ("-p" or "--publish" or "-e" or "--env" or "-v" or "--volume" or "--mount" or "--name"))
+                return new Result("", 125, $"docker: the simulated server only has docker run with -d, --name, -p, -e, -v, --mount and --rm, not {option}\n");
             if (value is null)
             {
                 if (at + 1 >= args.Count) return new Result("", 125, $"flag needs an argument: '{option.TrimStart('-')}' in {option}\n\nUsage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]\n\nRun 'docker run --help' for more information\n");
                 value = args[++at];
             }
             if (option == "--name") c.Name = value;
+            else if (option == "--mount")
+            {
+                var (bind, refused) = BindMount(value);
+                if (refused is not null) return refused;
+                c.Volumes.Add(bind);
+            }
             else if (option is "-e" or "--env")
             {
                 if (value.Contains('=')) c.Env.Add(value);
@@ -247,6 +253,34 @@ public sealed partial class SimCommands
         var code = c.Exit;
         if (remove) RemoveContainer(c);
         return new Result(detach ? c.Id + "\n" : output, detach ? 0 : code, said);
+    }
+
+    // --mount type=bind,src=/path,dst=/path[,readonly] as the "-v" form kept with a container. Unlike -v, it does not
+    // make a folder that is missing.
+    private (string Bind, Result? Refused) BindMount(string value)
+    {
+        string type = "volume", source = "", target = "";
+        var readOnly = false;
+        foreach (var field in value.Split(','))
+        {
+            var at = field.IndexOf('=');
+            var (key, given) = at < 0 ? (field.ToLowerInvariant(), null) : (field[..at].ToLowerInvariant(), field[(at + 1)..]);
+            if (key is "readonly" or "ro") readOnly = given is null or "true" or "1";
+            else if (key == "type" && given is not null) type = given.ToLowerInvariant();
+            else if (key is "src" or "source" && given is not null) source = given;
+            else if (key is "dst" or "destination" or "target" && given is not null) target = given;
+            else return ("", new Result("", 125, $"invalid argument \"{value}\" for \"--mount\" flag: unknown option '{key}' in '{field}'\n\n"
+                + "Usage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]\n\nRun 'docker run --help' for more information\n"));
+        }
+        Result Invalid(string why) => RunError($"Error response from daemon: invalid mount config for type \"{type}\": {why}");
+        if (target.Length == 0) return ("", Invalid("field Target must not be empty"));
+        if (type is not ("bind" or "volume" or "tmpfs")) return ("", Invalid("mount type unknown"));
+        if (type != "bind") return ("", RunError($"the simulated server only has --mount type=bind, not type={type}"));
+        if (source.Length == 0) return ("", Invalid("field Source must not be empty"));
+        if (!target.StartsWith('/')) return ("", Invalid($"invalid mount path: '{target}' mount path must be absolute"));
+        if (!source.StartsWith('/')) return ("", Invalid($"invalid mount path: '{source}' mount path must be absolute"));
+        if (!machine.Files.ContainsKey(Follow(source.Length > 1 ? source.TrimEnd('/') : source))) return ("", Invalid($"bind source path does not exist: {source}"));
+        return ($"{source}:{target}{(readOnly ? ":ro" : "")}", null);
     }
 
     private static string RandomName(string id)

@@ -593,7 +593,7 @@ public sealed partial class SimCommands
 
     private string? Program(string name, string user)
     {
-        if (name is "useradd" or "usermod" or "groupadd" or "nft") return "/usr/sbin/" + name;
+        if (name is "useradd" or "usermod" or "userdel" or "groupadd" or "nft") return "/usr/sbin/" + name;
         if (name is "python3" or "bash" or "sh" or "sleep" || (!Builtins.Contains(name)
                 && Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Contains(name)
                 || machine.IsRhcsa && PracticeServerNames.Contains(name)))

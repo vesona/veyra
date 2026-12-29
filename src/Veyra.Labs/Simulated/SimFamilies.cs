@@ -25,7 +25,16 @@ public sealed partial class SimMachine
     public bool GroupExists(string name) => IsRhcsa ? RhcsaGroupExists(name) : name == "nogroup" || (name != "nobody" && UserExists(name)) || NamedGroups.Contains(name) || Groups.Values.Any(g => g.Contains(name));
 
     // Ubuntu gives "nobody" the group "nogroup"; everyone else has a group named after them.
-    public IEnumerable<string> GroupsOf(string user) => IsRhcsa ? RhcsaGroupsOf(user) : new[] { user == "nobody" ? "nogroup" : user }.Concat(Groups.GetValueOrDefault(user)?.Order() ?? Enumerable.Empty<string>());
+    public IEnumerable<string> GroupsOf(string user) => IsRhcsa ? RhcsaGroupsOf(user) : new[] { PrimaryGroup(user) }.Concat(Groups.GetValueOrDefault(user)?.Order().Where(g => g != PrimaryGroup(user)) ?? Enumerable.Empty<string>());
+
+    internal readonly Dictionary<string, string> PrimaryGroups = new(StringComparer.Ordinal);
+
+    internal string PrimaryGroup(string user) => PrimaryGroups.GetValueOrDefault(user) ?? (user == "nobody" ? "nogroup" : user);
+
+    internal string? LoadedTimer;
+
+    /// <summary>The backup timer as systemd knows it.</summary>
+    internal string BackupTimer => LoadedTimer ?? Files.GetValueOrDefault(BackupJob.TimerPath)?.Content ?? "";
 
     /// <summary>bits: 4 read, 2 write, 1 execute.</summary>
     public bool Allows(SimFile file, string user, int bits)
@@ -87,6 +96,7 @@ public sealed partial class SimMachine
                 Put(BackupJob.Script, BackupJob.ScriptText(a["data"]), mode: "755");
                 Put(BackupJob.ServicePath, BackupJob.ServiceText);
                 Put(BackupJob.TimerPath, BackupJob.TimerText);
+                LoadedTimer = BackupJob.TimerText;
                 Put(BackupJob.Destination + "/.keep", "");
                 Files.Remove(BackupJob.Destination + "/.keep"); // only the folder is wanted
                 var destination = Files[BackupJob.Destination];
@@ -105,6 +115,7 @@ public sealed partial class SimMachine
                 break;
             case OperationCatalog.TimerSchedule:
                 Files[BackupJob.TimerPath].Content = a["when"] == "monthly" ? BackupJob.MonthlyTimerText : BackupJob.TimerText;
+                LoadedTimer = Files[BackupJob.TimerPath].Content;
                 break;
             case OperationCatalog.ScriptSource:
                 Put(BackupJob.OldSource(a["data"]), BackupJob.OldData);
