@@ -24,6 +24,9 @@ public sealed partial class SimMachine
     /// <summary>Other machines this one can reach over the network, by name. Saved and restored with it.</summary>
     internal Dictionary<string, SimMachine> Peers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Whether the server is at its boot menu or in a recovery shell, where typed lines are not ordinary commands.</summary>
+    public bool Recovering => BootStage.Length > 0;
+
     internal string BootStage => Files.GetValueOrDefault(BootStageFile)?.Content.Trim() ?? "";
 
     internal void SetBootStage(string stage)
