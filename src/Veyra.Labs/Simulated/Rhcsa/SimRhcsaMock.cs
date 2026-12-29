@@ -79,8 +79,12 @@ public sealed partial class SimMachine
                     && (Or("times") != "yes" || Math.Abs((other.Modified - f.Value.Modified).TotalSeconds) < 2));
             }
             case "rhcsa_mock_mount_option":
+                var inUse = NetworkMounts().Any(m => m.Target == A("folder"));
                 Automount(A("folder") + "/.");
-                return NetworkMounts().Any(m => m.Target == A("folder") && m.Options.Split(',').Contains(A("option")));
+                var mounted = NetworkMounts().Any(m => m.Target == A("folder") && m.Options.Split(',').Contains(A("option")));
+                // Another check may ask whether the folder is still waiting to be used.
+                if (!inUse) UnmountNfs(A("folder"));
+                return mounted;
             case "rhcsa_mock_mount_no_wait":
                 bool Free(string options) => options.Split(',').Any(o => o is "nofail" or "x-systemd.automount");
                 return NfsFstab().Any(f => f.Target == A("folder")) ? NfsFstab().All(f => f.Target != A("folder") || Free(f.Options))
@@ -146,7 +150,10 @@ public sealed partial class SimMachine
                 var unit = A("unit");
                 if (Procs().FirstOrDefault(p => p.Unit == unit) is not { } old) return false;
                 RunAs($"kill -KILL {old.Pid}", "root");
-                return IsUnitActive(unit) && Procs().FirstOrDefault(p => p.Unit == unit) is { } next && next.Pid != old.Pid;
+                var back = IsUnitActive(unit) && Procs().FirstOrDefault(p => p.Unit == unit) is { } next && next.Pid != old.Pid;
+                // Whether it starts with the server is another question, so it runs again afterwards.
+                if (!back) StartUnit(unit);
+                return back;
             }
             case "rhcsa_mock_moves_old":
             {
