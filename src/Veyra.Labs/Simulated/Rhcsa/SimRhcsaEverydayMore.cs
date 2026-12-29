@@ -7,12 +7,9 @@ namespace Veyra.Labs.Simulated;
 /// <summary>More everyday commands: the folder stack, eval, tracing scripts, and what a learner asks a running system.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "sysctl"];
+    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "shutdown", "sysctl"];
 
     private readonly Stack<string> _folders = new();
-    // When "shutdown +15" will happen, as it is told back.
-    private string? _shutdownAt;
-
     private Result? RhcsaMore(string command, List<string> args, string stdin, string user) => command switch
     {
         "pushd" => PushDirectory(args, user),
@@ -109,18 +106,33 @@ public sealed partial class SimCommands
     // "shutdown +15", "--show" and "-c". "now" is left to the restart itself.
     private Result? Scheduled(List<string> args, string user)
     {
-        if (args.Contains("--show")) return _shutdownAt is null ? Fail("No scheduled shutdown.") : new Result("", 0, _shutdownAt);
-        if (args.Contains("-c")) { if (user != "root") return Fail("Failed to cancel scheduled shutdown: Interactive authentication required."); _shutdownAt = null; return new Result(""); }
+        if (args.Contains("--show")) return PlannedShutdown() is { } planned ? new Result("", 0, planned) : Fail("No scheduled shutdown.");
+        if (args.Contains("-c"))
+        {
+            if (user != "root") return Fail("Failed to cancel scheduled shutdown: Interactive authentication required.");
+            machine.Files.Remove(SimMachine.PlannedShutdownFile);
+            return new Result("");
+        }
         var when = args.FirstOrDefault(a => a.Length > 1 && (a[0] == '+' || a.Contains(':') && char.IsAsciiDigit(a[0])));
         if (when is null || when == "+0") return null;
         if (user != "root") return Fail("Failed to schedule shutdown: Interactive authentication required.");
         DateTime at;
         if (when[0] == '+' && int.TryParse(when.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)) at = machine.Now.AddMinutes(minutes);
-        else if (TimeOnly.TryParse(when, CultureInfo.InvariantCulture, out var time)) at = machine.Now.Date + time.ToTimeSpan();
+        else if (TimeOnly.TryParse(when, CultureInfo.InvariantCulture, out var time)) at = machine.Now.Date.AddDays(time.ToTimeSpan() > machine.Now.TimeOfDay ? 0 : 1) + time.ToTimeSpan();
         else return Fail($"Failed to parse time specification: {when}");
-        var kind = args.Contains("-r") ? "Reboot" : "Shutdown";
-        _shutdownAt = string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} UTC, use 'shutdown -c' to cancel.\n");
-        return new Result("", 0, _shutdownAt);
+        machine.PlanShutdown(at, args.Any(a => a is "-r" or "--reboot") ? "reboot" : args.Any(a => a is "-H" or "--halt") ? "halt" : "poweroff", string.Join(' ', args.Skip(args.IndexOf(when) + 1)));
+        return new Result("", 0, PlannedShutdown() ?? "");
+    }
+
+    /// <summary>The planned restart or power-off as systemd tells it, or null when there is none.</summary>
+    private string? PlannedShutdown()
+    {
+        if (!machine.Files.TryGetValue(SimMachine.PlannedShutdownFile, out var file)) return null;
+        var plan = SimMachine.KeyValues(file.Content);
+        if (!long.TryParse(plan.GetValueOrDefault("USEC"), NumberStyles.None, CultureInfo.InvariantCulture, out var microseconds)) return null;
+        var at = DateTime.UnixEpoch.AddTicks(microseconds * TimeSpan.TicksPerMicrosecond) + machine.AheadOfUtc;
+        var kind = plan.GetValueOrDefault("MODE") == "reboot" ? "Reboot" : "Shutdown";
+        return string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} {ZoneLabel()}, use 'shutdown -c' to cancel.\n");
     }
 
     // "systemctl show [-p NAME] [--value] UNIT": anyone may ask.

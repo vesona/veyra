@@ -24,10 +24,12 @@ public sealed partial class SimMachine
         get
         {
             if (_replayed is { } minute) return minute;
-            var utc = Clock.GetUtcNow();
-            return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
+            return Clock.GetUtcNow().UtcDateTime + AheadOfUtc;
         }
     }
+
+    /// <summary>How far the server's own time is ahead of the real UTC time: its zone, and what was set by hand.</summary>
+    internal TimeSpan AheadOfUtc => ZoneOffset(ZoneName, Clock.GetUtcNow()) + SetByHand();
 
     // What timedatectl set-time moved the clock by, in seconds. It counts while nothing keeps the clock in step.
     private const string ClockMoved = "/var/lib/veyralab/clock-moved";

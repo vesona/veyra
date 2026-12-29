@@ -36,7 +36,7 @@ public sealed partial class SimCommands
         return command switch
         {
             "man" => ManPage(args),
-            "info" => InfoPage(args),
+            "info" => InfoPage(args, user),
             "apropos" => Apropos(args, "apropos"),
             "whatis" => Whatis(args),
             "mandb" => user == "root" ? new Result("") : Fail("mandb: can't write to /var/cache/man: Permission denied"),
@@ -152,17 +152,30 @@ public sealed partial class SimCommands
     };
 
     // info, for one program. The words under its heading are the manual page's: the practice server has no info files.
-    private Result InfoPage(List<string> args)
+    private Result InfoPage(List<string> args, string user)
     {
+        // "-o FILE" writes the page into a file.
+        var at = args.FindIndex(a => a is "-o" or "--output" || a.StartsWith("--output=", StringComparison.Ordinal));
+        string? into = null;
+        if (at >= 0)
+        {
+            var joined = args[at].Contains('=');
+            if (!joined && at + 1 >= args.Count) return Fail($"info: option requires an argument -- 'o'");
+            into = joined ? args[at]["--output=".Length..] : args[at + 1];
+            args = [.. args[..at], .. args[(at + (joined ? 1 : 2))..]];
+        }
         var names = args.Where(a => !a.StartsWith('-')).ToList();
         if (names.Count == 0)
             return new Result("File: dir,  Node: Top,  This is the top of the INFO tree.\n\nType info NAME for one program, such as info ls or info tar.\n");
         if (names[0] == "coreutils" && names.Count > 1) names.RemoveAt(0);
-        var name = names[0];
+        // A node may be named in full too: info coreutils 'ls invocation'.
+        var name = names[0].Replace(" invocation", "", StringComparison.Ordinal);
         var found = Pages(name, null);
         if (found.Count == 0) return Fail($"info: No menu item '{name}' in node '(dir)Top'", 1);
         var head = Coreutils.Contains(name) ? $"File: coreutils.info,  Node: {name} invocation,  Up: Top" : $"File: *manpages*,  Node: {name},  Up: (dir)";
-        return Read($"{head}\n\n{RhcsaManualPages.Entry("man/" + found[0].Page)}", $"/usr/share/info/{(Coreutils.Contains(name) ? "coreutils" : name)}.info.gz", $"info {name}");
+        var text = $"{head}\n\n{RhcsaManualPages.Entry("man/" + found[0].Page)}";
+        if (into is not null) return Write(Full(into), Plain(text), user) is { } why ? Fail($"info: {into}: {why}") : new Result("");
+        return Read(text, $"/usr/share/info/{(Coreutils.Contains(name) ? "coreutils" : name)}.info.gz", $"info {name}");
     }
 
     private static bool IsSection(string word) => word.Length is 1 or 2 && char.IsAsciiDigit(word[0]);
