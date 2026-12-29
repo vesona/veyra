@@ -92,7 +92,6 @@ public sealed partial class SimCommands
             "gzip" or "gunzip" or "zcat" or "bzip2" or "bunzip2" or "bzcat" or "xz" or "unxz" or "xzcat" => Compressor(command, args, stdin, user),
             "file" => CompressedKind(args, user),
             "ln" when args.Any(a => a is "--no-dereference" || (a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('n'))) => ReplaceLink(args, user),
-            "info" => Fail("info: the practice server has manual pages (man) and /usr/share/doc, not info pages", 127),
             "namei" => Namei(args, user),
             "stat" => PracticeStat(args, user),
             "grep" or "egrep" or "fgrep" => PracticeGrep(command, args, stdin, user),

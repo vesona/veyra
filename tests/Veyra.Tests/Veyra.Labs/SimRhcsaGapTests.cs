@@ -69,4 +69,117 @@ public sealed class SimRhcsaGapTests
             "systemctl show -p MainPID --value httpd");
         shown.Should().Contain("403").And.Contain("# /sbin/restorecon -v /var/www/html/index.html").And.Contain("1300");
     }
+
+    [Fact]
+    public void Visudo_opens_vi_and_checks_what_it_saves()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        foreach (string key in (string[])["sudo visudo -f /etc/sudoers.d/x\r", "i", "sam ALL=(ALL) ALL", "\x1b", ":", "w", "q", "\r"])
+        {
+            terminal.Write(key);
+        }
+
+        lab.Machine.Files["/etc/sudoers.d/x"].Content.Should().Be("sam ALL=(ALL) ALL\n");
+    }
+
+    [Fact]
+    public void Systemctl_edit_writes_a_drop_in()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        // Down to the empty line kept for the new settings, then write and leave as in nano.
+        foreach (string key in (string[])["sudo systemctl edit sshd\r", "\x1b[B", "\x1b[B", "\x1b[B", "[Service]", "\r", "Restart=always", "\x0f", "\r", "\x18"])
+        {
+            terminal.Write(key);
+        }
+
+        lab.Machine.Files["/etc/systemd/system/sshd.service.d/override.conf"].Content.Should().Contain("[Service]\nRestart=always");
+    }
+
+    [Fact]
+    public void A_recovery_password_is_not_shown_and_needs_the_relabel()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        lab.Machine.Put("/var/lib/veyralab/root-locked", "");
+        lab.Machine.SetBootStage("init rw");
+        foreach (string line in (string[])["passwd", "Sturdy-words-42", "Sturdy-words-42", "exec /sbin/init"])
+        {
+            terminal.Write(line + "\r");
+        }
+
+        shown.ToString().Should().NotContain("Sturdy").And.Contain("Login incorrect");
+    }
+
+    [Fact]
+    public void A_traced_script_prints_each_line_before_what_it_does() =>
+        AsRoot(Server(), "printf 'echo a\\necho b\\n' > s.sh", "bash -x s.sh").Should().Contain("+ echo a\r\na\r\n+ echo b\r\nb");
+
+    [Fact]
+    public void Tmp_is_sticky_and_the_documented_files_are_there()
+    {
+        string shown = AsRoot(Server(), "ls -ld /tmp /usr/bin/passwd /usr/bin/write", "readlink /etc/system-release", "info ls");
+        shown.Should().Contain("drwxrwxrwt").And.Contain("-rwsr-xr-x. 1 root root 91424").And.Contain("-rwxr-sr-x. 1 root tty")
+            .And.Contain("rocky-release").And.Contain("Node: ls invocation");
+    }
+
+    [Fact]
+    public void Vgchange_sets_an_extent_size_that_fits_and_vgs_shows_it()
+    {
+        string shown = AsRoot(Server(), "vgcreate data /dev/vdb", "vgchange -s 8M data", "vgchange -s 2M data", "vgs -o +vg_extent_size");
+        shown.Should().Contain("New extent size is not a perfect fit").And.Contain("successfully changed").And.Contain("Ext").And.Contain("2.00m");
+    }
+
+    [Fact]
+    public void Mkswap_makes_the_swap_file_itself_and_vfat_takes_only_n()
+    {
+        string shown = AsRoot(Server(), "mkswap --file --size 100M /swapfile", "swapon /swapfile", "swapon --show", "mkfs.vfat -L boot /dev/vdb");
+        shown.Should().Contain("size = 100 MiB (104853504 bytes)").And.Contain("/swapfile file      100M").And.Contain("invalid option -- 'L'");
+    }
+
+    [Fact]
+    public void The_clock_is_set_by_hand_only_with_ntp_off()
+    {
+        string shown = AsRoot(Server(), "timedatectl set-time '2027-03-04 05:06:00'", "timedatectl set-ntp false",
+            "timedatectl set-time '2027-03-04 05:06:00'", "date +%F");
+        shown.Should().Contain("Automatic time synchronization is enabled").And.Contain("2027-03-04\r\n");
+    }
+
+    [Fact]
+    public void A_time_server_has_an_address_and_hostname_sets_the_running_name()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "getent hosts time.example.com", "setenforce permissive", "getenforce", "hostname web1.lab.example", "hostname")
+            .Should().Contain("time.example.com").And.Contain("Permissive").And.Contain("web1.lab.example\r\n");
+        AsRoot(lab, "cat /etc/hostname").Should().Contain("servera");
+    }
+
+    [Fact]
+    public void An_error_in_a_line_of_commands_stays_in_its_place() =>
+        AsRoot(Server(), "setenforce nonsense; getenforce").Should().MatchRegex(@"(?s)usage:.*Enforcing");
+
+    [Fact]
+    public void Status_takes_a_process_id_and_cat_config_shows_the_drop_ins()
+    {
+        string shown = AsRoot(Server(), "systemctl status 1", "systemctl status 999999", "mkdir -p /etc/systemd/journald.conf.d",
+            "printf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf.d/v.conf", "systemd-analyze cat-config systemd/journald.conf",
+            "systemctl restart systemd-journald", "ls -d /run/log/journal", "ping -c1 localhost");
+        shown.Should().Contain("init.scope").And.Contain("PID 999999 doesn't exist").And.Contain("# /etc/systemd/journald.conf.d/v.conf")
+            .And.Contain("\r\n/run/log/journal\r\n").And.Contain("1 packets transmitted");
+    }
+
+    [Fact]
+    public void A_new_time_zone_moves_old_times_with_it()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "sleep 600 &", "logger zone-marker");
+        string before = AsRoot(lab, "journalctl -o short-iso | grep zone-marker");
+        AsRoot(lab, "timedatectl set-timezone Asia/Tokyo").Should().NotContain("invalid");
+        AsRoot(lab, "journalctl -o short-iso | grep zone-marker").Should().Contain("+09").And.NotBe(before);
+        AsRoot(lab, "ps -o time= -p 1").Should().NotContain("08:00");
+    }
 }

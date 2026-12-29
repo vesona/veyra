@@ -260,14 +260,40 @@ public sealed partial class SimCommands
 
     private string SystemdTime(DateTime at) => at.ToString("ddd yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel();
 
+    // "systemctl edit": a drop-in beside the unit, written in nano as systemd does where it is installed.
+    private Result EditUnit(List<string> names, List<string> args, string user)
+    {
+        if (names is not [var name]) return Fail("Too few arguments.");
+        if (args.Any(a => a is "--full" or "--force" or "--user")) return Fail("systemctl edit: the practice server makes drop-ins only, without options.");
+        if (user != "root") return Fail($"Failed to edit {name}: Interactive authentication required.");
+        if (machine.UnitFileOf(name) is not { } unit) return Fail($"No files found for {name}.");
+        if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
+        const string Start = "### Anything between here and the comment below will become the contents of the drop-in file\n\n";
+        const string End = "\n\n### Edits below this comment will be discarded\n";
+        var path = $"{SimMachine.UnitFolder}{name}.d/override.conf";
+        var had = machine.Files.GetValueOrDefault(path)?.Content.TrimEnd('\n') ?? "";
+        var below = $"\n\n### {unit}\n" + string.Concat(machine.Files[unit].Content.TrimEnd('\n').Split('\n').Select(l => $"# {l}\n"));
+        PendingEdit = new(path, $"### Editing {path}\n{Start}{had}{End}{below}", text =>
+        {
+            var from = text.IndexOf(Start, StringComparison.Ordinal);
+            var kept = from < 0 ? text : text[(from + Start.Length)..];
+            var to = kept.IndexOf("### Edits below this comment", StringComparison.Ordinal);
+            if (to >= 0) kept = kept[..to];
+            if (kept.Trim().Length == 0) return $"Editing \"{path}\" canceled: temporary file is empty.";
+            machine.Put(path, kept.Trim('\n') + "\n");
+            machine.ReloadUnits();
+            return null;
+        }) { Nano = true };
+        return new Result("");
+    }
+
     /// <summary>The parts of systemctl about timers. Null leaves the line to the ordinary systemctl.</summary>
     private Result? SystemdExtras(List<string> args, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words.Count == 0) return null;
         var names = words.Skip(1).Select(n => n.Contains('.') ? n : n + ".service").ToList();
-        if (words[0] == "edit")
-            return Fail($"systemctl edit: the simulated server does not have it. Make {SimMachine.UnitFolder}NAME.service.d/override.conf with nano, then run systemctl daemon-reload and restart the unit.");
+        if (words[0] == "edit") return EditUnit(names, args, user);
         if (words[0] == "list-timers")
         {
             var all = args.Contains("--all");
@@ -308,9 +334,38 @@ public sealed partial class SimCommands
         return null;
     }
 
+    // A process id stands for the unit the process runs in: its service, or the session it was started from.
+    private Result RhcsaStatusOfProcess(int pid, string user)
+    {
+        if (machine.Procs().FirstOrDefault(p => p.Pid == pid) is not { } process)
+            return Fail($"PID {pid} doesn't exist or is already gone.");
+        if (process.Unit.Length > 0) return RhcsaSystemctl(["status", process.Unit], user);
+        var (scope, title) = pid == 1 ? ("init.scope", "System and Service Manager") : ("session-1.scope", $"Session 1 of User {process.User}");
+        return new Result($"● {scope} - {title}\n     Loaded: loaded{(pid == 1 ? "" : $" (/run/systemd/transient/{scope}; transient)")}\n  Transient: yes\n     Active: active (running)\n"
+            + $"     CGroup: /{scope}\n             └─{pid} {process.Args}\n");
+    }
+
+    // The unit file or setting file as systemd puts it together: the main file, then each drop-in.
+    private Result CatConfig(List<string> names)
+    {
+        string[] places = ["/etc/", "/run/", "/usr/local/lib/", "/usr/lib/"];
+        var said = new List<string>();
+        foreach (var name in names)
+        {
+            var relative = places.FirstOrDefault(p => name.StartsWith(p, StringComparison.Ordinal)) is { } place ? name[place.Length..] : name;
+            var main = name.StartsWith('/') ? name : places.Select(p => p + relative).FirstOrDefault(machine.Files.ContainsKey);
+            if (main is not null && machine.Files.ContainsKey(main)) said.Add($"# {main}\n{machine.Text(main)}");
+            var dropIns = places.SelectMany(p => machine.Files.Keys.Where(f => f.StartsWith($"{p}{relative}.d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)))
+                .GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.First());
+            said.AddRange(dropIns.Select(f => $"# {f}\n{machine.Text(f)}"));
+        }
+        return new Result(string.Join('\n', said.Select(s => s.EndsWith('\n') ? s : s + "\n")));
+    }
+
     private Result Analyze(List<string> args)
     {
-        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the simulated server only has \"systemd-analyze calendar\".");
+        if (args.Where(a => a != "--no-pager").ToList() is ["cat-config", _, ..] asked) return CatConfig([.. asked.Skip(1)]);
+        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the simulated server only has \"systemd-analyze calendar\" and \"cat-config\".");
         var iterations = 1;
         var given = new List<string>();
         for (var i = 1; i < args.Count; i++)

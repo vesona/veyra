@@ -29,7 +29,7 @@ public static partial class RhcsaCatalog
         "rhcsa_network_local_user" => $"id {args["user"]} || useradd {args["user"]}",
         "rhcsa_network_remote_user" => $"{OnPeer} \"id {args["user"]} || useradd {args["user"]}; echo {args["user"]}:redhat-lab | chpasswd\"",
         "rhcsa_network_key_setup" =>
-            $"runuser -l {args["user"]} -c \"test -f .ssh/id_ed25519 || ssh-keygen -q -N \\\"\\\" -f .ssh/id_ed25519\""
+            $"runuser -l {args["user"]} -c \"mkdir -p -m 700 .ssh && test -f .ssh/id_ed25519 || ssh-keygen -q -N \\\"\\\" -f .ssh/id_ed25519\""
             + $" && runuser -l {args["user"]} -c \"ssh-keyscan serverb >> .ssh/known_hosts\""
             + $" && k=$(cat /home/{args["user"]}/.ssh/id_ed25519.pub) && {OnPeer} \"install -d -m 700 -o {args["to"]} -g {args["to"]} /home/{args["to"]}/.ssh"
             + $" && echo $k > /home/{args["to"]}/.ssh/authorized_keys && chown {args["to"]}: /home/{args["to"]}/.ssh/authorized_keys"

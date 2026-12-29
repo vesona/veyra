@@ -12,7 +12,7 @@ public sealed partial class SimCommands
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3",
         "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
-        "pvcreate", "pvs", "pvdisplay", "pvremove", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
+        "pvcreate", "pvs", "pvdisplay", "pvremove", "vgchange", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
         "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvremove",
     ];
 
@@ -36,7 +36,7 @@ public sealed partial class SimCommands
             {
                 "mount" or "umount" => Fail($"{command}: {(args.LastOrDefault() ?? "?")}: must be superuser to use {command}.", 32),
                 "fdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
-                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgcreate" or "lvcreate" or "lvextend" or "lvremove" or "vgextend"
+                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvremove" or "vgextend"
                     => Fail("  WARNING: Running as a non-root user. Functionality may be unavailable.\n  Permission denied", 5),
                 _ => Fail($"{command}: Permission denied"),
             };
@@ -460,6 +460,8 @@ public sealed partial class SimCommands
         string? named = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-t" && i + 1 < args.Count && command == "mkfs") type = args[++i];
+            else if (args[i] is "-L" && type == "vfat")
+                return Fail("mkfs.vfat: invalid option -- 'L'\nUsage: mkfs.vfat [OPTIONS] TARGET [BLOCKS]\n  -n LABEL        Set volume name to LABEL (up to 11 characters long)\nmkfs.fat 4.2 (2021-01-31)");
             else if (args[i] is "-L" or "-n" && i + 1 < args.Count) label = args[++i];
             else if (args[i] is "-f" or "-F" && type != "vfat") force = true;
             else if (args[i] is "-F" && i + 1 < args.Count) i++;
@@ -488,10 +490,32 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var label = "";
         string? named = null;
+        var create = false;
+        long? size = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-L" && i + 1 < args.Count) label = args[++i];
+            else if (args[i] is "-F" or "--file") create = true;
+            else if (args[i] is "-s" or "--size" && i + 1 < args.Count || args[i].StartsWith("--size=", StringComparison.Ordinal))
+            {
+                var text = args[i].StartsWith("--size=", StringComparison.Ordinal) ? args[i][7..] : args[++i];
+                if (ByteCount(text) is not { } bytesWanted || bytesWanted <= 0) return Fail($"mkswap: invalid size: '{text}'");
+                size = bytesWanted;
+            }
             else if (!args[i].StartsWith('-')) named = args[i];
         if (named is null) return Fail("mkswap: error: Nowhere to set up swap on?");
+        // --file with --size makes the file itself; mkswap will not take over one that is there.
+        if (create && size is { } room && disks.Short(Full(named)).Length == 0)
+        {
+            var path = Full(named);
+            if (machine.Files.ContainsKey(path)) return Fail($"mkswap: cannot set permissions on swap file {named}: Success");
+            if (room > RoomForFiles) return Fail($"mkswap: cannot allocate space for swap file {named}: No space left on device");
+            if (machine.Files.GetValueOrDefault(path[..Math.Max(path.LastIndexOf('/'), 1)]) is not { IsDirectory: true })
+                return Fail($"mkswap: cannot open {named}: No such file or directory");
+            machine.Put(path, "");
+            var made = machine.Files[path];
+            (made.Mode, made.Size) = (0b110_000_000, room);
+            return SwapFile(named, label);
+        }
         if (disks.Short(Full(named)).Length == 0 && machine.Files.ContainsKey(Full(named)))
             return SwapFile(named, label);
         if (Writable(disks, "mkswap", named, out var refused) is not { } device) return refused;

@@ -46,12 +46,30 @@ public sealed partial class SimCommands
 
     private Result? HostnameCommand(List<string> args, string user) => args switch
     {
-        [] => new Result(StaticName() + "\n"),
+        [] => new Result(RunningName() + "\n"),
         ["-s"] => new Result(machine.Name + "\n"),
         ["-f"] => new Result((machine.Lookup(StaticName())?.Name ?? StaticName()) + "\n"),
         ["-I"] => new Result(string.Join(' ', machine.OwnAddresses()) + " \n"),
-        _ => Fail("hostname: you must be root to change the host name. To change it for good, use hostnamectl."),
+        [var name] when !name.StartsWith('-') && user == "root" => SetRunningName(name),
+        _ => Fail("hostname: you must be root to change the host name"),
     };
+
+    // hostname NAME lasts until the next restart, which reads /etc/hostname again.
+    private const string Transient = "/run/veyralab/hostname";
+
+    private string RunningName() => machine.Files.GetValueOrDefault(Transient)?.Content.Trim() is { Length: > 0 } name ? name : StaticName();
+
+    private Result SetRunningName(string name)
+    {
+        var label = name.Split('.')[0].ToLowerInvariant();
+        if (!SimMachine.HostLabel(label) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
+            return Fail("hostname: the specified hostname is invalid");
+        var kept = machine.Files.GetValueOrDefault("/etc/hostname")?.Content;
+        machine.Rename(label);
+        if (kept is not null) machine.Put("/etc/hostname", kept);
+        machine.Put(Transient, name + "\n");
+        return new Result("");
+    }
 
     private string StaticName() => machine.Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() is { Length: > 0 } name ? name : "localhost";
 
@@ -60,14 +78,15 @@ public sealed partial class SimCommands
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words is [] or ["status"])
             return new Result(args.Contains("--static") ? StaticName() + "\n"
-                : $" Static hostname: {StaticName()}\n       Icon name: computer-vm\n         Chassis: vm\n  Virtualization: kvm\n"
+                : $" Static hostname: {StaticName()}\n{(RunningName() != StaticName() ? $"Transient hostname: {RunningName()}\n" : "")}       Icon name: computer-vm\n         Chassis: vm\n  Virtualization: kvm\n"
                     + "Operating System: Rocky Linux 10.3 (Red Quartz)\n          Kernel: Linux 6.12.0-124.el10.x86_64\n    Architecture: x86-64\n");
-        if (words is ["hostname"]) return new Result(StaticName() + "\n");
+        if (words is ["hostname"]) return new Result(RunningName() + "\n");
         if (words is not ["set-hostname" or "hostname", var name]) return Fail($"Unknown command verb '{words[0]}'.");
         if (user != "root") return Fail("Could not set static hostname: Interactive authentication required.");
         var label = name.Split('.')[0].ToLowerInvariant();
         if (!SimMachine.HostLabel(label) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             return Fail($"Could not set static hostname: Invalid hostname '{name}'");
+        machine.Files.Remove(Transient);
         machine.Put("/etc/hostname", name + "\n");
         machine.Rename(label);
         return new Result("");
@@ -86,6 +105,8 @@ public sealed partial class SimCommands
                 if (args[i] == "-c" && int.TryParse(args[i + 1], out var n)) (count, counted) = (Math.Clamp(n, 1, 10), true);
                 i++;
             }
+            else if (args[i].StartsWith("-c", StringComparison.Ordinal) && int.TryParse(args[i][2..], out var attached))
+                (count, counted) = (Math.Clamp(attached, 1, 10), true);
             else if (!args[i].StartsWith('-')) host = args[i];
         if (host is null) return Fail("ping: usage error: Destination address required", 1);
         if (machine.Lookup(host) is not { } found) return Fail($"ping: {host}: Name or service not known", 2);

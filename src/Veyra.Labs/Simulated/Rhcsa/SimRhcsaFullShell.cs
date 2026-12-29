@@ -26,9 +26,10 @@ public sealed partial class SimCommands
         var home = HomeOf(user);
         var variables = string.Concat(_variables.Select(v => $"{v.Key}={ShellQuote(v.Value)}; "));
         var opening = $"cd {ShellQuote(Cwd)}; export HOME={ShellQuote(home)} USER={ShellQuote(user)}; {variables}";
-        var run = new SimScriptHost(machine, Child(), user, "", Spent).Run(opening + line);
+        var host = new SimScriptHost(machine, Child(), user, "", Spent);
+        var run = host.Run(opening + line);
         _status = run.Code;
-        return new Result(run.Output, run.Code, run.Error);
+        return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
     }
 
     private static string ShellQuote(string text) => "'" + text.Replace("'", "'\\''") + "'";

@@ -111,8 +111,14 @@ public sealed partial class SimCommands
             complaints.Append(_substitutionErrors.ToString(earlier, _substitutionErrors.Length - earlier));
             _substitutionErrors.Length = earlier;
         }
-        Send(error, result.Error);
-        Send(output, result.Output);
+        // At the terminal a script's two streams come in the order it printed them, so that a "+" line of set -x leads its output.
+        if (result.Mixed is { } mixed && Interactive && !piped && _substitutions == 0 && output.Sink == Sink.Out && error.Sink != Sink.File)
+            Send(output, mixed);
+        else
+        {
+            Send(error, result.Error);
+            Send(output, result.Output);
+        }
         var code = result.Code;
         foreach (var (path, text) in files)
         {
@@ -136,6 +142,9 @@ public sealed partial class SimCommands
     }
 
     private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
+
+    /// <summary>Whether EDITOR or VISUAL was set to nano, which visudo and crontab then open in place of vi.</summary>
+    internal bool PrefersNano => (_variables.GetValueOrDefault("VISUAL") ?? _variables.GetValueOrDefault("EDITOR"))?.EndsWith("nano", StringComparison.Ordinal) == true;
 
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) =>

@@ -21,8 +21,49 @@ public sealed partial class SimMachine
         get
         {
             var utc = Clock.GetUtcNow();
-            return utc.UtcDateTime + ZoneOffset(ZoneName, utc);
+            return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
         }
+    }
+
+    // What timedatectl set-time moved the clock by, in seconds. It counts while nothing keeps the clock in step.
+    private const string ClockMoved = "/var/lib/veyralab/clock-moved";
+
+    private TimeSpan SetByHand() => Files.TryGetValue(ClockMoved, out var moved) && !IsUnitActive("chronyd.service")
+        && long.TryParse(moved.Content, CultureInfo.InvariantCulture, out var seconds) ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
+
+    /// <summary>Sets the clock to a time read in the machine's own zone.</summary>
+    internal void SetClock(DateTime wanted)
+    {
+        var utc = Clock.GetUtcNow();
+        var seconds = (long)(wanted - (utc.UtcDateTime + ZoneOffset(ZoneName, utc))).TotalSeconds;
+        Put(ClockMoved, seconds.ToString(CultureInfo.InvariantCulture));
+    }
+
+    internal void ForgetSetClock() => Files.Remove(ClockMoved);
+
+    /// <summary>Times are kept as the zone reads them, so a change of zone moves what was already written down.</summary>
+    internal void ShiftTimes(TimeSpan by, bool written)
+    {
+        foreach (var process in Procs())
+        {
+            process.Started += by;
+            // "Never ends" is read back a fraction short of the last moment there is.
+            if (process.Ends.Year < 9999) process.Ends += by;
+            Keep(process);
+        }
+        // Moments kept in files, such as when the machine started and when a timer last ran.
+        foreach (var file in Files.Where(f => f.Key == BootTimeFile || f.Key == RanTo || f.Key.StartsWith("/run/veyra/timer/", StringComparison.Ordinal)).Select(f => f.Value))
+            file.Content = string.Join('\n', file.Content.Split('\n').Select(l => DateTime.TryParseExact(l, "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
+                ? (at + by).ToString("s", CultureInfo.InvariantCulture) : l));
+        if (!written) return;
+        string Moved(string line) => line.Length > 15
+            && DateTime.TryParseExact($"{Now.Year} {line[..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
+            ? (at + by).ToString("MMM dd HH:mm:ss", CultureInfo.InvariantCulture) + line[15..] : line;
+        for (var i = 0; i < Journal.Count; i++) Journal[i] = Moved(Journal[i]);
+        if (Files.TryGetValue(JournalMeta, out var meta))
+            meta.Content = string.Concat(meta.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Split('\t', 4) is [var level, var unit, var facility, var said] ? $"{level}\t{unit}\t{facility}\t{Moved(said)}\n" : l + "\n"));
+        foreach (var file in Files.Values) file.Modified += by;
     }
 
     internal string ZoneName => Files.GetValueOrDefault("/etc/localtime")?.Link is { } link && link.IndexOf("zoneinfo/", StringComparison.Ordinal) is var at and >= 0

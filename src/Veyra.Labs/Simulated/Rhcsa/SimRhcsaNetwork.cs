@@ -275,7 +275,11 @@ public sealed partial class SimMachine
         {
             var domains = resolv.Where(w => w[0] == "search").SelectMany(w => w.Skip(1)).ToList();
             foreach (var full in name.Contains('.') ? [name] : domains.Select(d => $"{name}.{d}").ToList())
+            {
                 if (ConfigWords(LabDns).FirstOrDefault(w => w[0].Equals(full, StringComparison.OrdinalIgnoreCase)) is { } record) return (record[1], record[0]);
+                // The time servers chronyc reaches by name have an address too.
+                if (full.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase) && TimeServerAnswers(full)) return ("172.25.250.254", full);
+            }
         }
         var own = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() ?? Name;
         return name == own || name == Name ? (OwnAddresses().FirstOrDefault() ?? "127.0.0.2", own) : null;
