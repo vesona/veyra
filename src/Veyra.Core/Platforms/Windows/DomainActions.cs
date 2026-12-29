@@ -87,3 +87,39 @@ internal sealed class AddDomainAdminHandler : IActionHandler<AddDomainAdminActio
         context.Emit(new LogonSessionEnded(dc.Id, actor.SamAccountName, actor.Sid, luid, 3, UserInitiated: false), TimeSpan.FromMilliseconds(1200));
     }
 }
+
+/// <summary>A scheduled task runs on a computer as an account: a batch logon there, and the program it starts.</summary>
+internal sealed record ScheduledRunAction(HostId Host, string Account, string CommandLine) : ActionRequest
+{
+    public override string Kind => "windows.task.run";
+}
+
+internal sealed class ScheduledRunHandler : IActionHandler<ScheduledRunAction>
+{
+    private readonly WindowsRuntime _runtime;
+
+    public ScheduledRunHandler(WindowsRuntime runtime) => _runtime = runtime;
+
+    public void Handle(ScheduledRunAction request, ActionContext context)
+    {
+        WorldModel world = _runtime.World;
+        WorldHost host = world.GetHost(request.Host);
+        WorldHost dc = world.DomainController;
+        WorldAccount? account = world.FindAccount(request.Account);
+        if (account is null)
+        {
+            return;
+        }
+
+        HostRuntime hostRuntime = _runtime.Host(host.Id);
+        ulong luid = hostRuntime.NextLogonId(context.Random);
+        string guid = WindowsRuntime.NewGuid(context.Random);
+        context.Emit(new AuthenticationAttempted(
+            host.Id, dc.Id, account.SamAccountName, account.Sid, account.IsAdministrator, 4, "Kerberos", "Advapi  ",
+            "-", 0, host.Name, LogonOutcome.Success, luid, 0, guid, CountsAsNetworkLogon: false));
+
+        LogonSession session = new(account, host.Id, luid, 4, 0, guid, null, "batch");
+        hostRuntime.Sessions[luid] = session;
+        ProcessLifecycle.Create(_runtime, context, session, _runtime.Images.Get("cmd"), request.CommandLine, null, "svchost", TimeSpan.FromMilliseconds(400));
+    }
+}
