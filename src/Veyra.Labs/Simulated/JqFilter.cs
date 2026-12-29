@@ -45,8 +45,11 @@ public sealed partial class JqFilter
         };
     }
 
-    private static JqException Unexpected(string? token) =>
-        new($"jq: error: syntax error, unexpected {(token is null ? "end of file" : $"'{token}'")}", compile: true);
+    private const string OnlyReads = "jq: error: the simulated server's jq only reads. Change the file with nano or sed.";
+
+    // A "=" on its own only comes from =, |= and +=, which change the data.
+    private static JqException Unexpected(string? token) => new(token == "=" ? OnlyReads
+        : $"jq: error: syntax error, unexpected {(token is null ? "end of file" : $"'{token}'")}", compile: true);
 
     // ---- words -------------------------------------------------------------------------------
 
@@ -344,7 +347,7 @@ public sealed partial class JqFilter
             Need(")");
         }
         JqException Unknown() => new(name == "del"
-            ? "jq: error: the simulated server's jq only reads. Change the file with nano or sed."
+            ? OnlyReads
             : $"jq: error: {name}/{(given is null ? 0 : 1)} is not defined", compile: true);
         if (given is { } f)
             return name switch

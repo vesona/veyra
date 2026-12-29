@@ -5,7 +5,8 @@ public static class Netplan
 {
     private static readonly string[] NetworkKeys = ["version", "renderer", "ethernets"];
     private static readonly string[] DeviceKeys =
-        ["dhcp4", "dhcp6", "addresses", "routes", "nameservers", "optional", "mtu", "match", "set-name", "gateway4", "gateway6"];
+        ["dhcp4", "dhcp6", "addresses", "routes", "nameservers", "optional", "mtu", "match", "set-name", "gateway4", "gateway6",
+         "accept-ra", "link-local", "critical", "macaddress", "dhcp4-overrides", "dhcp6-overrides", "routing-policy"];
     private static readonly string[] RouteKeys = ["to", "via", "metric", "on-link", "table", "scope", "type"];
 
     public static (List<RouteLab.Route> Routes, Yaml.Problem? Problem) Routes(string text)
@@ -28,6 +29,12 @@ public static class Netplan
         foreach (var device in devices.Entries)
         {
             if (Expect(device.Value, DeviceKeys, out var settings) is { } inDevice) return inDevice;
+            // The older way to write a default route: netplan warns that it is deprecated, and still sets it.
+            if (settings["gateway4"] is Yaml.Scalar gateway)
+            {
+                if (!RouteLab.IsAddress(gateway.Value)) return Error($"invalid route gateway '{gateway.Value}'", gateway);
+                routes.Add(new("default", gateway.Value));
+            }
             if (settings["routes"] is not { } list) continue;
             if (list is not Yaml.Sequence items) return Error("expected sequence", list);
             foreach (var item in items.Items)

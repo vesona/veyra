@@ -35,6 +35,21 @@ public sealed class NetplanTests
         routes.Should().Contain(new RouteLab.Route("10.20.0.0/24", "10.0.2.254"));
     }
 
+    [Theory]
+    [InlineData("      routes: [{to: default, via: 10.0.2.2}, {to: 10.20.0.0/24, via: 10.0.2.254}]\n")]
+    [InlineData("      routes:\n        - {to: default, via: 10.0.2.2}\n        - {to: \"10.20.0.0/24\", via: 10.0.2.254}\n")]
+    [InlineData("      gateway4: 10.0.2.2\n      accept-ra: false\n      link-local: []\n      routes:\n        - to: 10.20.0.0/24\n          via: 10.0.2.254\n")]
+    public void One_line_and_older_forms_are_read_as_netplan_reads_them(string rest)
+    {
+        (List<RouteLab.Route> routes, Yaml.Problem? problem) = Netplan.Routes(Head[..^"      routes:\n".Length] + rest);
+        problem.Should().BeNull();
+        routes.Should().BeEquivalentTo([new RouteLab.Route("default", "10.0.2.2"), new RouteLab.Route("10.20.0.0/24", "10.0.2.254")]);
+    }
+
+    [Fact]
+    public void A_list_left_open_is_refused() =>
+        Netplan.Routes(Head + First + "        - {to: 10.20.0.0/24, via: 10.0.2.254\n").Problem!.Message.Should().Contain("did not find expected ',' or '}'");
+
     [Fact]
     public void A_list_may_start_in_the_column_of_its_key() =>
         Netplan.Routes(Head + "      - to: default\n        via: 10.0.2.2\n").Problem.Should().BeNull();

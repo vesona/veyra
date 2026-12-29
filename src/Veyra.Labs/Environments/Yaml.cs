@@ -1,8 +1,8 @@
 namespace Veyra.Labs.Environments;
 
 /// <summary>
-/// The part of YAML that settings files are written in: keys and values, lists with "-", [a, b] lists, quotes and
-/// comments. Indentation is read as strictly as the real parser reads it, and a mistake is reported with its place.
+/// The part of YAML that settings files are written in: keys and values, lists with "-", [a, b] and {k: v} on one line,
+/// quotes and comments. Indentation is read as strictly as the real parser reads it, and a mistake is reported with its place.
 /// </summary>
 public static class Yaml
 {
@@ -176,25 +176,78 @@ public static class Yaml
 
     private static Node Inline(string text, int line, int column)
     {
-        if (text == "[]") return new Sequence([], line, column);
-        if (text == "{}") return new Mapping([], line, column);
         if (text[0] is '&' or '*') throw new Stop(new("aliases are not supported", line, column));
-        if (text[0] is '{' or '|' or '>') throw new Stop(new($"the simulated server does not read '{text[0]}' here", line, column));
+        if (text[0] is '|' or '>') throw new Stop(new($"the simulated server does not read '{text[0]}' here", line, column));
         if (text[0] is '"' or '\'')
         {
             if (text.Length < 2 || text[^1] != text[0]) throw new Stop(new("found unexpected end of stream", line, column));
             return new Scalar(Unquoted(text), line, column);
         }
-        if (text[0] == '[')
+        if (text[0] is '[' or '{')
         {
-            if (text[^1] != ']') throw new Stop(new("did not find expected ',' or ']'", line, column + text.Length));
-            var items = text[1..^1].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Select(item => (Node)new Scalar(Unquoted(item), line, column)).ToList();
-            return new Sequence(items, line, column);
+            var at = 0;
+            var node = Flow(text, ref at, line, column);
+            if (at < text.Length) throw new Stop(new("did not find expected <document start>", line, column + at));
+            return node;
         }
         // "key: a: b" is a second key on one line.
         if (KeyEnd(text) is var second and >= 0) throw new Stop(new("mapping values are not allowed in this context", line, column + second));
         return new Scalar(text, line, column);
+    }
+
+    // [a, b] and {key: value}, which may hold each other, all on one line.
+    private static Node Flow(string text, ref int at, int line, int column)
+    {
+        var open = text[at];
+        var close = open == '[' ? ']' : '}';
+        var start = column + at;
+        var items = new List<Node>();
+        var entries = new List<Entry>();
+        Stop Unclosed(int where) => new(new($"did not find expected ',' or '{close}'", line, column + where));
+        at++;
+        while (true)
+        {
+            Spaces(text, ref at);
+            if (at >= text.Length) throw Unclosed(at);
+            if (text[at] == close) break;
+            var from = column + at;
+            var item = FlowValue(text, ref at, line, column);
+            Spaces(text, ref at);
+            if (open == '{')
+            {
+                if (item is not Scalar key || at >= text.Length || text[at] != ':') throw Unclosed(at);
+                at++;
+                Spaces(text, ref at);
+                entries.RemoveAll(e => e.Key == key.Value);
+                entries.Add(new(key.Value, FlowValue(text, ref at, line, column), line, from));
+                Spaces(text, ref at);
+            }
+            else items.Add(item);
+            if (at < text.Length && text[at] == ',') at++;
+            else if (at >= text.Length || text[at] != close) throw Unclosed(at);
+        }
+        at++;
+        return open == '[' ? new Sequence(items, line, start) : new Mapping(entries, line, start);
+    }
+
+    private static Node FlowValue(string text, ref int at, int line, int column)
+    {
+        if (at < text.Length && text[at] is '[' or '{') return Flow(text, ref at, line, column);
+        var from = at;
+        if (at < text.Length && text[at] is '"' or '\'')
+        {
+            var end = text.IndexOf(text[at], at + 1);
+            if (end < 0) throw new Stop(new("found unexpected end of stream", line, column + from));
+            at = end + 1;
+        }
+        // A ":" ends a key only when a space follows it, so 10.0.2.2 and fe80::1 stay whole.
+        else while (at < text.Length && text[at] is not (',' or '[' or ']' or '{' or '}') && !(text[at] == ':' && (at + 1 == text.Length || text[at + 1] == ' '))) at++;
+        return new Scalar(Unquoted(text[from..at].TrimEnd()), line, column + from);
+    }
+
+    private static void Spaces(string text, ref int at)
+    {
+        while (at < text.Length && text[at] == ' ') at++;
     }
 
     private static string Unquoted(string text) =>

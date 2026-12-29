@@ -25,6 +25,18 @@ public sealed class SimJqTests
     [InlineData(".servers[] | .owner // \"nobody\"", "\"maria\"\n\"nobody\"\n")]
     public void Reads_and_picks(string filter, string expected) => Jq(filter).Should().Be(expected);
 
+    [Theory]
+    [InlineData("del(.servers[0])")]
+    [InlineData(".servers |= map(select(.public))")]
+    [InlineData(".servers[0].cost = 1")]
+    [InlineData(".servers[0].cost += 1")]
+    public void A_change_is_refused_with_the_way_to_make_it(string filter) =>
+        new SimCommands(new SimMachine()) { Interactive = false }.Run($"echo '{Data}' | jq '{filter}'").Error.Should().Contain("only reads");
+
+    [Fact]
+    public void A_digit_after_a_sed_group_stays_a_digit() =>
+        new SimCommands(new SimMachine()) { Interactive = false }.Run("echo 'from 0' | sed 's/\\(from \\)0/\\110/'").Output.Should().Be("from 10\n");
+
     [Fact]
     public void Raw_output_and_rows() =>
         Jq(".servers[] | [.name, .cost] | @tsv", "-r").Should().Be("web-1\t40\ndb-1\t85.5\n");

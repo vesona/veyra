@@ -251,12 +251,13 @@ public sealed partial class SimCommands
                 {
                     'n' => "\n",
                     't' => "\t",
-                    >= '1' and <= '9' => "$" + next,
+                    // Braced, so a digit after it is not read as part of the number.
+                    >= '1' and <= '9' => "${" + next + "}",
                     '$' => "$$",
                     _ => next.ToString(),
                 });
             }
-            else result.Append(c switch { '&' => "$0", '$' => "$$", _ => c.ToString() });
+            else result.Append(c switch { '&' => "${0}", '$' => "$$", _ => c.ToString() });
         }
         return result.ToString();
     }
