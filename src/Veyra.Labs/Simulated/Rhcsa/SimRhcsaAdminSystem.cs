@@ -34,8 +34,6 @@ public sealed partial class SimMachine
 
     private void SetUpSystem()
     {
-        // Rocky 10 keeps the journal in /run until somebody makes it persistent.
-        Files.Remove("/var/log/journal");
         DefineUnit("systemd-journald.service", "Journal Service", enabled: true);
         DefineUnit("rsyslog.service", "System Logging Service", enabled: true);
         DefineUnit("atd.service", "Deferred execution scheduler", enabled: true);

@@ -48,8 +48,8 @@ public static partial class RhcsaCatalog
                         + $"runuser -u {user} -- nohup /usr/local/bin/{name} >/dev/null 2>&1 &\n"),
             "rhcsa_system_errors" => WriteFile("/usr/local/bin/" + name, ErrorScript(name, Arg("code")), "755")
                 + WriteFile($"/etc/systemd/system/{name}.service", OneShotUnit(name)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n",
-            // Rocky's default: nothing under /var/log/journal and no setting that says otherwise.
-            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf /etc/systemd/journald.conf.d /var/log/journal\nsystemctl restart systemd-journald\n",
+            // Somebody has set the journal to stay in memory, and nothing older is left on disk.
+            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf.d /var/log/journal/*\nprintf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf\nsystemctl restart systemd-journald\n",
             "rhcsa_system_script" => WriteFile("/usr/local/bin/" + name, JobScript(name), "755"),
             "rhcsa_system_crontab" => Need("cronie") + $"echo \"15 4 * * 0 /usr/bin/find /tmp -name \\\"*.tmp\\\" -delete\" | crontab -u {user} -\n",
             "rhcsa_system_stopped" => Need(Arg("unit") switch { "atd.service" => "at", "chronyd.service" => "chrony", _ => "tuned" }) + $"systemctl disable --now {Arg("unit")}\n",

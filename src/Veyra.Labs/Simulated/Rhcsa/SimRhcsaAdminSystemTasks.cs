@@ -28,8 +28,10 @@ public sealed partial class SimMachine
                 StartUnit(errors + ".service");
                 SettleOneshots();
                 return true;
-            // The server starts this way.
             case "rhcsa_system_volatile_journal":
+                Put("/etc/systemd/journald.conf", "[Journal]\nStorage=volatile\n");
+                foreach (var old in Files.Keys.Where(k => k.StartsWith("/var/log/journal/", StringComparison.Ordinal)).ToList()) Files.Remove(old);
+                DecideJournal();
                 return true;
             case "rhcsa_system_script":
                 Put(ProgramFolder + Arg("name"), RhcsaCatalog.JobScript(Arg("name")), mode: "755");
