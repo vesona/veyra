@@ -39,7 +39,7 @@ public sealed partial class SimMachine
     {
         RhcsaCatalog.ToScript(step);
         if (!IsRhcsa) SetUpRhcsa();
-        if (step.Op != RhcsaCatalog.Server && !(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step) || ApplyExamTask(step)))
+        if (step.Op != RhcsaCatalog.Server && !(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step) || ApplyExam4Task(step) || ApplyExamTask(step)))
             throw new InvalidDataException($"'{step.Op}' is not an approved operation.");
         // What a task wrote to /etc/fstab is what the server started with.
         SystemdReadFstab();
@@ -196,5 +196,5 @@ public sealed partial class SimMachine
 
     /// <summary>Answers a check on a machine that was just restarted, which the caller does.</summary>
     internal bool RhcsaHolds(string command) => RhcsaCatalog.Read(command) is var (type, args) && BootStage.Length == 0
-        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? ManualsHolds(type, args) ?? ExamHolds(type, args) ?? false);
+        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? ManualsHolds(type, args) ?? Exam4Holds(type, args) ?? ExamHolds(type, args) ?? false);
 }
