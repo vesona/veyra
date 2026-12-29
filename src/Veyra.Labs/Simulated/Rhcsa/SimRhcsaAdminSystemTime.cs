@@ -170,8 +170,10 @@ public sealed partial class SimCommands
                 if (words.Count != 2) return Fail("Too few arguments.");
                 if (user != "root") return Fail("Failed to set time zone: Interactive authentication required.");
                 if (!SimMachine.Zones.Contains(words[1]) && words[1] != "Etc/UTC") return Fail($"Failed to set time zone: Invalid or not installed time zone '{words[1]}'");
+                var before = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
                 machine.Put("/etc/localtime", "");
                 machine.Files["/etc/localtime"].Link = "../usr/share/zoneinfo/" + words[1];
+                machine.ShiftTimes(SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow()) - before, written: true);
                 machine.Put("/var/lib/veyralab/ran-to", machine.Now.ToString("s", CultureInfo.InvariantCulture));
                 return new Result("");
             case "set-ntp":
@@ -201,7 +203,10 @@ public sealed partial class SimCommands
         if (ntp) return Fail("Failed to set time: Automatic time synchronization is enabled");
         // A time with no date is today's.
         if (wanted.Year == 1) wanted = machine.Now.Date + wanted.TimeOfDay;
+        var was = machine.Now;
         machine.SetClock(wanted);
+        // What is running has run no longer for the clock having moved.
+        machine.ShiftTimes(machine.Now - was, written: false);
         machine.Put("/var/lib/veyralab/ran-to", machine.Now.ToString("s", CultureInfo.InvariantCulture));
         return new Result("");
     }

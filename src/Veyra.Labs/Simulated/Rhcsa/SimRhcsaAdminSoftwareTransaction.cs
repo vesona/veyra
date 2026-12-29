@@ -110,7 +110,7 @@ public sealed partial class SimCommands
         {
             text.Append(section.Key).Append(":\n");
             foreach (var s in section.OrderBy(s => s.Name, StringComparer.Ordinal))
-                text.Append($" {s.Name.PadRight(wide[0])} {s.Arch.PadRight(wide[1])} {s.Evr.PadRight(wide[2])} {Source(s).PadRight(wide[3])} {SizeText(SizeOf(s.Name)),7}\n");
+                text.Append($" {s.Name.PadRight(wide[0])} {s.Arch.PadRight(wide[1])} {s.Evr.PadRight(wide[2])} {Source(s).PadRight(wide[3])} {SizeText(s.Act == Act.Remove ? SizeOf(s.Name) : DownloadOf(s.Name)),7}\n");
         }
         if (groups.Count > 0) text.Append("Installing Groups:\n").Append(string.Concat(groups.Select(g => $" {g}\n")));
         if (removedGroups.Count > 0) text.Append("Removing Groups:\n").Append(string.Concat(removedGroups.Select(g => $" {g}\n")));
@@ -120,6 +120,9 @@ public sealed partial class SimCommands
             : section.StartsWith("Removing unused", StringComparison.Ordinal) ? 5 : section.StartsWith("Removing dep", StringComparison.Ordinal) ? 4 : 1;
         static string Source(Step s) => s.Act == Act.Remove ? "@" + s.Repo : s.Repo;
     }
+
+    // How large the package file is, which is what the table and the download lines show.
+    private static long DownloadOf(string name) => SimMachine.Catalog[name].Download is var known and > 0 ? known : SizeOf(name) / 3;
 
     private Result Transaction(DnfOptions o, List<Step> steps, string stdin, string head, string errors, List<SimMachine.Repo> repos,
         List<string>? groups = null, List<string>? removedGroups = null)
@@ -136,7 +139,7 @@ public sealed partial class SimCommands
         var coming = steps.Where(s => s.Act != Act.Remove).ToList();
         if (coming.Count > 0)
         {
-            var download = coming.Sum(s => SimMachine.Catalog[s.Name].Download is var d and > 0 ? d : SizeOf(s.Name) / 3);
+            var download = coming.Sum(s => DownloadOf(s.Name));
             var local = coming.All(s => repos.FirstOrDefault(r => r.Id == s.Repo)?.BaseUrl.StartsWith("file:", StringComparison.Ordinal) != false);
             text.Append($"Total {(local ? "" : "download ")}size: {SizeText(download)}\nInstalled size: {SizeText(coming.Sum(s => SizeOf(s.Name)))}\n");
         }
@@ -159,7 +162,7 @@ public sealed partial class SimCommands
         {
             text.Append("Downloading Packages:\n");
             foreach (var s in remote)
-                text.Append($"{SimMachine.RpmFileName(s.Name, s.Evr, s.Arch),-60} 1.2 MB/s | {SizeText(SimMachine.Catalog[s.Name].Download is var got and > 0 ? got : SizeOf(s.Name) / 3),7}     00:00    \n");
+                text.Append($"{SimMachine.RpmFileName(s.Name, s.Evr, s.Arch),-60} 1.2 MB/s | {SizeText(DownloadOf(s.Name)),7}     00:00    \n");
         }
         var checkedOnes = o.NoGpg ? [] : remote.Where(s => repos.FirstOrDefault(r => r.Id == s.Repo) is { } repo && Setting(o, repo, "gpgcheck")).ToList();
         if (checkedOnes.Count > 0 && !machine.InstalledPackages().Any(p => p.Name == "gpg-pubkey" && p.Evr.StartsWith("6fedfc85", StringComparison.Ordinal)))

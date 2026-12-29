@@ -72,7 +72,12 @@ public sealed partial class SimMachine
             MakeFolder("/var/log/journal/4f1c2b9a7d8e4c0f9a3b6d2e1c5a8f70", "root", "systemd-journal", "2755");
             Put(JournalOnDisk, "");
         }
-        else Files.Remove(JournalOnDisk);
+        else
+        {
+            Files.Remove(JournalOnDisk);
+            // A journal that is only kept until the next restart lives under /run.
+            if (JournalStorage() != "none") MakeFolder("/run/log/journal/4f1c2b9a7d8e4c0f9a3b6d2e1c5a8f70", "root", "systemd-journal", "2755");
+        }
     }
 
     internal void MakeFolder(string path, string owner = "root", string group = "root", string mode = "755")
@@ -191,7 +196,7 @@ public sealed partial class SimCommands
         var matches = new List<Func<string, (int Level, string Unit, string Facility), bool>>();
         int? count = null, boot = null;
         var (low, high) = (0, 7);
-        bool reverse = false, plain = false, follow = false, quiet = false;
+        bool reverse = false, iso = false, plain = false, follow = false, quiet = false;
         DateTime? since = null, until = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -239,7 +244,7 @@ public sealed partial class SimCommands
                     case "--follow": follow = true; break;
                     case "--dmesg": matches.Add((l, _) => Source(l) == "kernel"); boot ??= 0; break;
                     case "--boot": boot = Boot(equals < 0 ? "" : a[(equals + 1)..]); break;
-                    case "--output": var format = Next(); if (format is not ("cat" or "short" or "short-precise")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; break;
+                    case "--output": var format = Next(); if (format is not ("cat" or "short" or "short-precise" or "short-iso")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; iso = format == "short-iso"; break;
                     case "--quiet": quiet = true; break;
                     case "--list-boots": return ListBoots();
                     case "--disk-usage": return new Result($"Archived and active journals take up {(machine.JournalPersists ? "16M" : "8M")} in the file system.\n");
@@ -272,7 +277,7 @@ public sealed partial class SimCommands
                     if (letter == 't') { if (Value() is not { } tag) return Fail("journalctl: option requires an argument -- 't'"); matches.Add((l, _) => Source(l).Split('[')[0] == tag); break; }
                     if (letter == 'g') { var pattern = new Regex(Value() ?? "", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100)); matches.Add((l, _) => pattern.IsMatch(Message(l))); break; }
                     if (letter == 'p') { if (Level(Value()) is { } wrong) return wrong; break; }
-                    if (letter == 'o') { var format = Value(); if (format is not ("cat" or "short" or "short-precise")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; break; }
+                    if (letter == 'o') { var format = Value(); if (format is not ("cat" or "short" or "short-precise" or "short-iso")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; iso = format == "short-iso"; break; }
                     return Fail($"journalctl: invalid option -- '{letter}'");
                 }
             }
@@ -319,9 +324,18 @@ public sealed partial class SimCommands
         if (follow && count is null) count = 10;
         if (count is { } last) lines = lines.TakeLast(last);
         if (reverse) lines = lines.Reverse();
-        var text = Join(plain ? lines.Select(Message) : lines);
+        var text = Join(plain ? lines.Select(Message) : iso ? lines.Select(IsoStamped) : lines);
         var note = follow ? "journalctl: the simulated server does not follow the log; this is what is in it now.\n" : "";
         return new Result(text.Length == 0 ? "-- No entries --\n" : text, 0, note);
+    }
+
+    // 2026-12-29T21:18:17+00:00 in front, in place of the month and day.
+    private string IsoStamped(string line)
+    {
+        if (line.Length <= 15 || !DateTime.TryParseExact($"{machine.Now.Year} {line[..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var when))
+            return line;
+        var offset = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
+        return when.ToString("s", CultureInfo.InvariantCulture) + (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + line[15..];
     }
 
     private List<(int Start, int End)> Boots()
