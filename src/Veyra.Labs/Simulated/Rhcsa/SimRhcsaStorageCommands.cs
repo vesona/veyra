@@ -12,7 +12,7 @@ public sealed partial class SimCommands
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3",
         "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
-        "pvcreate", "pvs", "pvdisplay", "pvremove", "vgchange", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
+        "pvcreate", "pvs", "pvdisplay", "pvremove", "pvmove", "vgchange", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
         "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvremove",
     ];
 
@@ -36,7 +36,7 @@ public sealed partial class SimCommands
             {
                 "mount" or "umount" => Fail($"{command}: {(args.LastOrDefault() ?? "?")}: must be superuser to use {command}.", 32),
                 "fdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
-                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvremove" or "vgextend"
+                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvremove" or "vgextend" or "vgreduce" or "pvmove" or "pvremove"
                     => Fail("  WARNING: Running as a non-root user. Functionality may be unavailable.\n  Permission denied", 5),
                 _ => Fail($"{command}: Permission denied"),
             };

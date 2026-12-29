@@ -61,6 +61,7 @@ public sealed partial class SimCommands
         {
             "pvcreate" => PvCreate(disks, o),
             "pvremove" => PvRemove(disks, o),
+            "pvmove" => PvMove(disks, o),
             "pvs" => Pvs(disks),
             "pvdisplay" => PvDisplay(disks, o),
             "vgcreate" => VgCreate(disks, o),
@@ -126,6 +127,29 @@ public sealed partial class SimCommands
         }
         machine.WriteDisks(disks);
         return new Result(said.ToString());
+    }
+
+    // Moves everything off a physical volume. Volumes fill the physical volumes in order, so the emptied one goes last.
+    private Result PvMove(DiskSet disks, LvmOptions o)
+    {
+        if (o.Words.Count == 0) return new Result("");
+        var from = disks.Short(Full(o.Words[0]));
+        if (disks.GroupOfPv(from) is not { } vg) return Fail($"  Failed to find physical volume \"{o.Words[0]}\".", 5);
+        var to = o.Words.Skip(1).Select(w => disks.Short(Full(w))).ToList();
+        var stranger = to.FindIndex(pv => !vg.Pvs.Contains(pv));
+        if (stranger >= 0) return Fail($"  Physical Volume \"{o.Words[stranger + 1]}\" not found in Volume Group \"{vg.Name}\".", 5);
+
+        var used = disks.PvExtents(from, vg.ExtentMiB) - FreeOn(disks, vg, from);
+        if (used == 0) return Fail($"  No data to move for {vg.Name}.", 5);
+        var room = vg.Pvs.Where(pv => pv != from && (to.Count == 0 || to.Contains(pv))).Sum(pv => FreeOn(disks, vg, pv));
+        if (room < used)
+            return Fail(room == 0 ? "  No extents available for allocation."
+                : $"  Insufficient free space: {used} extents needed, but only {room} available", 5);
+        vg.Pvs.Remove(from);
+        vg.Pvs.Add(from);
+        machine.WriteDisks(disks);
+        var named = DiskSet.PathOf(from);
+        return new Result($"  {named}: Moved: 12.50%\n  {named}: Moved: 100.00%\n");
     }
 
     private static IEnumerable<string> Pvs_(DiskSet disks) => disks.Signatures.Where(s => s.Value.Type == "LVM2_member").Select(s => s.Key).Order(StringComparer.Ordinal);
