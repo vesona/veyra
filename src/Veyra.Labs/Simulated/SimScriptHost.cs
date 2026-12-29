@@ -316,7 +316,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
     private static bool AsksForInput(string name, List<string> args) => args.Any(a => a is "-" or "--stdin") || name switch
     {
-        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
+        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "passwd" or "sfdisk" or "su" => true,
         "crontab" => args.Count == 0,
         "fdisk" => !args.Contains("-l"),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),

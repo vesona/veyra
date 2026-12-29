@@ -141,6 +141,8 @@ public sealed partial class SimMachine
             else if (!path.StartsWith(VendorUnits, StringComparison.Ordinal) || UnitFileOf(path[VendorUnits.Length..]) is null)
                 Put(path, PackagedText(package.Name, path), mode: IsProgramPath(path) ? "755" : "644");
         }
+        // The web server has an empty folder for its pages, which a list of files cannot show.
+        if (package.Name == "httpd") InstallHttpd();
     }
 
     /// <summary>Takes a package's files away. An edited settings file is kept under another name, as rpm does, and named in the answer.</summary>
