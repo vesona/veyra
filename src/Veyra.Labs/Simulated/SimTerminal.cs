@@ -21,7 +21,8 @@ public sealed class SimulatedLab : ILab
 
     public Task<string[]> RunChecksAsync(IReadOnlyList<string> commands, CancellationToken cancel)
     {
-        // The practice server's checks only read, so one restarted copy answers all of them, as one restart does in an exam.
+        // One restarted copy answers all of the practice server's checks, as one restart does in an exam. A check may try
+        // something out on it, such as running the learner's script, but must leave alone what other checks look at.
         SimMachine? restarted = null;
         return Task.FromResult(commands.Select(c => Machine.IsRhcsa ? Graded(restarted ??= Restarted(), c) : Check(Copy(), c)).ToArray());
     }
