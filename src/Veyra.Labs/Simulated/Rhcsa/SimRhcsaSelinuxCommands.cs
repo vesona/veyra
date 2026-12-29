@@ -90,7 +90,8 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 var had = machine.ContextOf(path);
-                if (machine.TypeOf(path) == machine.ExpectedType(path)) continue;
+                // Files on a share have no labels to restore.
+                if (machine.TypeOf(path) == machine.ExpectedType(path) || machine.TypeOf(path) == "nfs_t") continue;
                 if (user != "root" && machine.Files[path].Owner != user) { errors.Append($"restorecon: set context {path} failed: 'Operation not permitted'\n"); continue; }
                 var kept = machine.Files[path].Label;
                 machine.Restore(path);
@@ -135,6 +136,7 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 if (user != "root" && machine.Files[path].Owner != user) return Fail($"chcon: failed to change context of '{path}' to '{type}': Operation not permitted", 1);
+                if (machine.TypeOf(path) == "nfs_t") return Fail($"chcon: failed to change context of '{path}' to 'system_u:object_r:{type}:s0': Operation not supported", 1);
                 machine.Files[path].Label = type;
                 if (verbose) said.Append($"changing security context of '{path}'\n");
             }

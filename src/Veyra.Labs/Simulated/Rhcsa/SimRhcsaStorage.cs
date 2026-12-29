@@ -108,6 +108,9 @@ public sealed partial class SimMachine
     internal sealed record FstabEntry(string Spec, string Folder, string Type, string Options)
     {
         public bool Has(string option) => Options.Split(',').Contains(option);
+
+        /// <summary>The "pri=" of a swap line. The kernel uses the swap with the highest number first.</summary>
+        public int? Priority => Options.Split(',').FirstOrDefault(o => o.StartsWith("pri=", StringComparison.Ordinal)) is { } set && int.TryParse(set[4..], out var number) ? number : null;
     }
 
     internal List<FstabEntry> FstabEntries() =>
@@ -177,7 +180,7 @@ public sealed partial class SimMachine
         SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
         {
-            var error = entry.Type != "swap" ? MountEntry(entry) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
+            var error = entry.Type != "swap" ? MountEntry(entry) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec, entry.Priority) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
             if (error is null || entry.Has("nofail")) continue;
             Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
             Log("mount", error);
@@ -204,13 +207,14 @@ public sealed partial class SimMachine
         _wasMounted.AddRange(Enumerable.Reverse(Mounted()).Select(m => (m.Folder, disks.Signatures.GetValueOrDefault(m.Device)?.Uuid ?? "lost")));
     }
 
-    internal string? SwapOn(string device, string named)
+    internal string? SwapOn(string device, string named, int? priority = null)
     {
         if (device.Length == 0 && !named.StartsWith("/dev/", StringComparison.Ordinal) && Files.TryGetValue(named, out var file))
         {
             if (!IsSwapFile(named)) return $"swapon: {named}: read swap header failed";
             var on = ActiveSwap();
             if (!on.Contains(named)) SaveSwap([.. on, named]);
+            SetSwapPriority(named, priority);
             // It works, with a warning for a file others can read.
             return null;
         }
@@ -219,6 +223,7 @@ public sealed partial class SimMachine
         if (disks.Signatures.GetValueOrDefault(device)?.Type != "swap") return $"swapon: {DiskSet.PathOf(device)}: read swap header failed";
         var active = ActiveSwap();
         if (!active.Contains(DiskSet.PathOf(device))) SaveSwap([.. active, DiskSet.PathOf(device)]);
+        SetSwapPriority(DiskSet.PathOf(device), priority);
         return null;
     }
 

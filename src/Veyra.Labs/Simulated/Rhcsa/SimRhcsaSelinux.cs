@@ -230,6 +230,7 @@ public sealed partial class SimMachine
         "httpd_sys_content_t" or "httpd_sys_rw_content_t" or "httpd_sys_script_exec_t" or "public_content_t" or "public_content_rw_t"
             or "usr_t" or "etc_t" or "httpd_log_t" or "httpd_config_t" => true,
         "httpd_user_content_t" => BooleanOn("httpd_enable_homedirs"),
+        "nfs_t" => BooleanOn("httpd_use_nfs"),
         _ => false,
     };
 

@@ -56,7 +56,7 @@ public sealed partial class SimCommands
     private Result Lvm(string command, List<string> args, string stdin)
     {
         var disks = machine.ReadDisks();
-        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" => "nLl", "vgcreate" => "s", "pvs" or "vgs" or "lvs" => "o", _ => "" });
+        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" or "lvresize" => "nLlW", "vgcreate" => "s", "pvs" or "vgs" or "lvs" => "o", _ => "" });
         return command switch
         {
             "pvcreate" => PvCreate(disks, o),
@@ -74,6 +74,7 @@ public sealed partial class SimCommands
             "lvdisplay" => LvDisplay(disks, o),
             "lvextend" => LvResize(disks, o, grow: true),
             "lvreduce" => LvResize(disks, o, grow: false),
+            "lvresize" => LvResize(disks, o, grow: null),
             "lvremove" => LvRemove(disks, o, stdin),
             _ => Unknown(command),
         };
@@ -354,9 +355,10 @@ public sealed partial class SimCommands
         return new Result(text.ToString());
     }
 
-    private Result LvResize(DiskSet disks, LvmOptions o, bool grow)
+    // lvextend only grows and lvreduce only shrinks. lvresize (null) does what the new size asks for.
+    private Result LvResize(DiskSet disks, LvmOptions o, bool? grow)
     {
-        var command = grow ? "lvextend" : "lvreduce";
+        var command = grow switch { true => "lvextend", false => "lvreduce", null => "lvresize" };
         if (o.Words.Count == 0) return Fail("  Please provide the logical volume name", 3);
         var named = o.Words[0];
         var device = disks.Short(named.StartsWith('/') || named.Count(c => c == '/') != 1 ? Full(named) : "/dev/" + named);
@@ -367,16 +369,18 @@ public sealed partial class SimCommands
         if (number < 0) return Fail("  Invalid size.", 3);
         var target = relative ? lv.Extents + sign * number : number;
         var extent = vg.ExtentMiB * DiskSet.MiB;
-        if (grow && target <= lv.Extents)
+        if (grow is null && target == lv.Extents) return Fail($"  New size ({target} extents) matches existing size ({lv.Extents} extents).", 5);
+        var larger = grow ?? target > lv.Extents;
+        if (larger && target <= lv.Extents)
             return Fail($"  New size given ({target} extents) not larger than existing size ({lv.Extents} extents)", 5);
-        if (!grow && (target >= lv.Extents || target <= 0)) return Fail($"  New size given ({target} extents) not less than existing size ({lv.Extents} extents)", 5);
-        if (grow && target - lv.Extents > disks.VgFree(vg))
+        if (!larger && (target >= lv.Extents || target <= 0)) return Fail($"  New size given ({target} extents) not less than existing size ({lv.Extents} extents)", 5);
+        if (larger && target - lv.Extents > disks.VgFree(vg))
             return Fail($"  Insufficient free space: {target - lv.Extents} extents needed, but only {disks.VgFree(vg)} available", 5);
         var sig = disks.Signatures.GetValueOrDefault(device);
         var resize = o.Flags.Contains('r');
         var mounted = machine.Mounted().Any(m => m.Device == device);
         if (resize && sig is not null) said.Append($"  File system {sig.Type} found on {vg.Name}/{lv.Name}{(mounted ? $" mounted at {machine.Mounted().Last(m => m.Device == device).Folder}" : "")}.\n");
-        if (!grow)
+        if (!larger)
         {
             var wanted = target * extent / DiskSet.MiB;
             if (sig?.Type == "xfs" && sig.SizeMiB > wanted)
@@ -387,7 +391,7 @@ public sealed partial class SimCommands
         }
         said.Append($"  Size of logical volume {vg.Name}/{lv.Name} changed from {LvmSize(lv.Extents * extent, true)} ({lv.Extents} extents) to {LvmSize(target * extent, true)} ({target} extents).\n");
         lv.Extents = target;
-        if (grow && resize && sig is not null)
+        if (larger && resize && sig is not null)
         {
             sig.SizeMiB = target * extent / DiskSet.MiB;
             said.Append($"  Extended file system {sig.Type} on {vg.Name}/{lv.Name}.\n");
