@@ -88,7 +88,8 @@ public sealed partial class JqFilter
         while (Take("|"))
         {
             var (first, next) = (left, Comma());
-            left = input => first(input).SelectMany(value => next(value));
+            // Each pipe can multiply what came before it, so what comes out is counted too.
+            left = input => first(input).SelectMany(value => next(value)).Select(Counted);
         }
         _depth--;
         return left;
@@ -104,6 +105,9 @@ public sealed partial class JqFilter
         }
         return left;
     }
+
+    private JsonNode? Counted(JsonNode? value) =>
+        ++_made > MostResults ? throw new JqException("the simulated server stops a filter that gives this many results") : value;
 
     // "a // b": b stands in when a gives nothing but null and false.
     private Step Alternative()
@@ -231,7 +235,7 @@ public sealed partial class JqFilter
             if (Take("]")) return _ => [new JsonArray()];
             var items = Pipe();
             Need("]");
-            return input => [new JsonArray([.. items(input).Select(Copy)])];
+            return input => [new JsonArray([.. items(input).Select(v => Copy(Counted(v)))])];
         }
         if (token == "{") return Object();
         if (token == "@tsv") return input => [JsonValue.Create(Row(input, "\t", v => v.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n")))];
@@ -279,7 +283,7 @@ public sealed partial class JqFilter
             else plain.Append(token[i]);
         }
         Flush();
-        return input => pieces.Aggregate((IEnumerable<string>)[""], (made, piece) => piece(input).SelectMany(v => made.Select(m => m + Plain(v))).ToList())
+        return input => pieces.Aggregate((IEnumerable<string>)[""], (made, piece) => piece(input).SelectMany(v => made.Select(m => Limited(m + Plain(v)))).Take(MostResults).ToList())
             .Select(s => (JsonNode?)JsonValue.Create(s));
     }
 
