@@ -25,7 +25,6 @@ public sealed partial class SimMachine
                 Put($"{UnitFolder}{errors}.service", RhcsaCatalog.OneShotUnit(errors));
                 EnableUnit(errors + ".service", true);
                 StartUnit(errors + ".service");
-                SettleOneshots();
                 return true;
             case "rhcsa_system_volatile_journal":
                 Put("/etc/systemd/journald.conf", "[Journal]\nStorage=volatile\n");

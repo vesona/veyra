@@ -1,3 +1,4 @@
+using System.Globalization;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -12,9 +13,6 @@ public sealed partial class SimMachine
     internal const string RhcsaMarker = "/etc/veyra-rhcsa";
     internal const string VendorUnits = "/usr/lib/systemd/system/";
     internal const string ActiveUnits = "/run/veyra/active/";
-
-    // Units whose program went wrong the last time, with systemd's word for how: exit-code or signal.
-    private const string FailedUnits = "/run/veyra/failed/";
 
     /// <summary>Present while the machine has not started properly. It holds why: "emergency", or a stage of an area's own.</summary>
     internal const string BootStageFile = "/var/lib/veyralab/boot-stage";
@@ -61,7 +59,7 @@ public sealed partial class SimMachine
             Files[link].Link = "rocky-release";
         }
         Put("/etc/hostname", "servera\n");
-        Put("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n");
+        Put(SelinuxConfig, SelinuxConfigText("enforcing"));
         foreach (var dir in new[] { "/mnt", "/media", "/run", "/var/log/journal", "/usr/lib/systemd/system", "/var/lib/veyralab" })
             if (!Files.ContainsKey(dir))
             {
@@ -139,20 +137,29 @@ public sealed partial class SimMachine
     /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
     private void StartServices()
     {
-        foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
+        foreach (var unit in UnitNamesOnDisk().Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
+        ReadUnitsAgain();
         BootNetwork();
         BootAdmin();
     }
 
     // ---- services, sockets and the like --------------------------------------------------------
 
-    /// <summary>A unit that comes with the system.</summary>
-    internal static string UnitText(string description, string body = "") => $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n";
+    /// <summary>The text of a unit that comes with the system: Rocky's own where it is known here.</summary>
+    internal static string UnitText(string name, string description, string body = "") => VendorUnitText.TryGetValue(name, out var known)
+        ? known.ReplaceLineEndings("\n") + "\n" + body : $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n";
 
     internal void DefineUnit(string name, string description, bool enabled = false, string body = "")
     {
-        Put(VendorUnits + name, UnitText(description, body));
-        if (enabled) EnableUnit(name, true);
+        var text = UnitText(name, description, body);
+        Put(VendorUnits + name, text);
+        if (!text.Contains("[Install]", StringComparison.Ordinal))
+        {
+            // A part of the system itself: it starts at every boot and cannot be switched off with "disable".
+            Put($"{VendorUnits}sysinit.target.wants/{name}", "");
+            Files[$"{VendorUnits}sysinit.target.wants/{name}"].Link = "../" + name;
+        }
+        else if (enabled) EnableUnit(name, true);
     }
 
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys
@@ -171,20 +178,6 @@ public sealed partial class SimMachine
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
 
-    /// <summary>How a unit failed: exit-code or signal. Null when it did not.</summary>
-    internal string? UnitFailure(string name) => Files.ContainsKey(FailedUnits + name) ? Text(FailedUnits + name) : null;
-
-    internal void MarkFailed(string name, string how)
-    {
-        Files.Remove(ActiveUnits + name);
-        Put(FailedUnits + name, how);
-    }
-
-    internal void ForgetFailure(string name) => Files.Remove(FailedUnits + name);
-
-    private static string JobFailed(string unit) =>
-        $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
-
     internal bool IsUnitEnabled(string name) => Files.Keys.Any(p => p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal));
 
     internal void EnableUnit(string name, bool on)
@@ -196,6 +189,7 @@ public sealed partial class SimMachine
             : (Files.GetValueOrDefault(UnitFileOf(name) ?? "")?.Content.Split('\n').FirstOrDefault(l => l.StartsWith("WantedBy=", StringComparison.Ordinal))?[9..].Trim() is { Length: > 0 } target ? target : "multi-user.target");
         Put($"{UnitFolder}{wanted}.wants/{name}", "");
         Files[$"{UnitFolder}{wanted}.wants/{name}"].Link = UnitFileOf(name) ?? VendorUnits + name;
+        ReadUnitsAgain();
     }
 
     /// <summary>Starts a unit. Null, or what systemd would say about why it did not.</summary>
@@ -203,30 +197,54 @@ public sealed partial class SimMachine
     {
         if (IsUnitMasked(name)) return $"Failed to start {name}: Unit {name} is masked.";
         if (UnitFileOf(name) is null) return $"Failed to start {name}: Unit {name} not found.";
-        ForgetFailure(name);
-        var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
-        if (error is not null)
+        if (!IsUnitLoaded(name) || !Files.ContainsKey(LoadedUnits + name)) ReadUnit(name);
+        if (RefusedUnit(name) is { } refused)
         {
-            Log("systemd[1]", $"{name}: Failed with result 'exit-code'.");
-            Files.Remove(ActiveUnits + name);
-            // "Job for ... failed" is said of a program that ran. A unit file with a mistake in it was never started.
-            if (error.StartsWith("Job for ", StringComparison.Ordinal)) MarkFailed(name, "exit-code");
-            return error;
+            Note("systemd[1]", $"{name}: {refused}", 3, name);
+            return $"Failed to start {name}: Unit {name} {BadSettingEnding}\nSee system logs and 'systemctl status {name}' for details.";
         }
-        Put(ActiveUnits + name, "");
-        Log("systemd[1]", $"Started {name}.");
-        StartedSystem(name);
-        // systemctl waits for the program of a one-off service, so it knows when that one went wrong.
-        return UnitFailure(name) is not null && IsOneshot(name) ? JobFailed(name) : null;
+        var oneshot = UnitSettingsOf(name).GetValueOrDefault("Type") == "oneshot";
+        Files.Remove(EndedUnits + name);
+        if (IsSlowToStart(name)) Note("systemd[1]", $"Starting {NamedUnit(name)}...", 6, name);
+        var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
+        if (error is null)
+        {
+            Put(ActiveUnits + name, Now.ToString("s", CultureInfo.InvariantCulture) + "\n");
+            if (!oneshot) Note("systemd[1]", $"Started {NamedUnit(name)}.", 6, name);
+            error = StartedSystem(name);
+            if (error is null)
+            {
+                if (oneshot) Note("systemd[1]", $"Finished {NamedUnit(name)}.", 6, name);
+                if (name.EndsWith(".timer", StringComparison.Ordinal) && !Files.ContainsKey(LoadedUnits + TimerTarget(name))) ReadUnit(TimerTarget(name));
+                return null;
+            }
+        }
+        if (!error.StartsWith("Job for ", StringComparison.Ordinal)) { Files.Remove(ActiveUnits + name); return error; }
+        if (!IsUnitFailed(name))
+        {
+            NoteExit(name, "1/FAILURE");
+            EndUnit(name, "exit-code", NextPid(), CommandsOf(name).FirstOrDefault() ?? "", "1/FAILURE");
+        }
+        Note("systemd[1]", $"{name}: Failed with result 'exit-code'.", 4, name);
+        Note("systemd[1]", $"Failed to start {NamedUnit(name)}.", 3, name);
+        return error;
     }
+
+    // Units that say when they are ready are announced before and after.
+    private bool IsSlowToStart(string name) => name.EndsWith(".service", StringComparison.Ordinal)
+        && UnitSettingsOf(name).GetValueOrDefault("Type") is "oneshot" or "notify" or "notify-reload" or "forking" or "dbus";
 
     internal void StopUnit(string name)
     {
-        if (!Files.Remove(ActiveUnits + name)) return;
+        if (!IsUnitActive(name)) return;
+        var (named, pid) = (NamedUnit(name), Procs().FirstOrDefault(p => p.Unit == name)?.Pid ?? 0);
+        if (name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"Stopping {named}...", 6, name);
+        EndUnit(name, "success", pid);
         StoppedStorage(name);
         StoppedNetwork(name);
         StoppedAdmin(name);
-        Log("systemd[1]", $"Stopped {name}.");
+        Note("systemd[1]", $"{name}: Deactivated successfully.", 6, name);
+        Note("systemd[1]", $"Stopped {named}.", 6, name);
     }
 
     // ---- grading -------------------------------------------------------------------------------

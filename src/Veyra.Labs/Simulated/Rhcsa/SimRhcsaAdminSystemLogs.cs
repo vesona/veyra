@@ -285,6 +285,8 @@ public sealed partial class SimCommands
                     case "--list-boots": return ListBoots();
                     case "--disk-usage": return new Result($"Archived and active journals take up {(machine.JournalPersists ? "16M" : "8M")} in the file system.\n");
                     case "--vacuum-time" or "--vacuum-size" or "--vacuum-files":
+                        if (Next() is { } amount && !Regex.IsMatch(amount, a.EndsWith("time", StringComparison.Ordinal) ? @"\A\d+\s*(us|ms|s|sec|m|min|minutes?|h|hours?|d|days?|w|weeks?|months?|M|y|years?)?\z" : @"\A\d+(\.\d+)?[KMGT]?\z"))
+                            return Fail($"Failed to parse vacuum {(a.EndsWith("files", StringComparison.Ordinal) ? "files" : a.EndsWith("time", StringComparison.Ordinal) ? "time" : "size")}: {amount}");
                         return user == "root" ? new Result($"Vacuuming done, freed 0B of archived journals from {(machine.JournalPersists ? "/var/log/journal" : "/run/log/journal")}.\n") : Fail("Failed to vacuum: Permission denied");
                     case "--rotate": return user == "root" ? new Result("") : Fail("Failed to rotate: Interactive authentication required.");
                     case "--flush" or "--sync" or "--relinquish-var":

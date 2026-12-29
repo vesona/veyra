@@ -56,7 +56,8 @@ public sealed partial class SimMachine
             Keep(process);
         }
         // Moments kept in files, such as when the machine started and when a timer last ran.
-        foreach (var file in Files.Where(f => f.Key == BootTimeFile || f.Key == RanTo || f.Key.StartsWith("/run/veyra/timer/", StringComparison.Ordinal)).Select(f => f.Value))
+        foreach (var file in Files.Where(f => f.Key == BootTimeFile || f.Key == RanTo || f.Key.StartsWith("/run/veyra/timer/", StringComparison.Ordinal)
+            || f.Key.StartsWith(ActiveUnits, StringComparison.Ordinal) || f.Key.StartsWith(EndedUnits, StringComparison.Ordinal)).Select(f => f.Value))
             file.Content = string.Join('\n', file.Content.Split('\n').Select(l => DateTime.TryParseExact(l, "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
                 ? (at + by).ToString("s", CultureInfo.InvariantCulture) : l));
         if (!written) return;
@@ -110,7 +111,7 @@ public sealed partial class SimMachine
         _ => StartingService(unit),
     };
 
-    private void StartedSystem(string unit)
+    private string? StartedSystem(string unit)
     {
         switch (unit)
         {
@@ -119,7 +120,7 @@ public sealed partial class SimMachine
             case "chronyd.service": StartChrony(); break;
         }
         if (unit.EndsWith(".timer", StringComparison.Ordinal)) StartedTimer(unit);
-        else if (unit.EndsWith(".service", StringComparison.Ordinal)) StartedService(unit);
+        return unit.EndsWith(".service", StringComparison.Ordinal) ? StartedService(unit) : null;
     }
 
     private void StoppedSystem(string unit)

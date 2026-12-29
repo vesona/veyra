@@ -116,7 +116,7 @@ public sealed partial class SimMachine
         if (path.StartsWith(VendorUnits, StringComparison.Ordinal))
         {
             var unit = path[VendorUnits.Length..];
-            return UnitText(UnitDescriptions.GetValueOrDefault(unit, unit));
+            return UnitText(unit, UnitDescriptions.GetValueOrDefault(unit, unit));
         }
         // Every login reads the files in this folder, so what only names the package has to be a comment.
         var mark = path.StartsWith("/etc/profile.d/", StringComparison.Ordinal) ? "# " : "";

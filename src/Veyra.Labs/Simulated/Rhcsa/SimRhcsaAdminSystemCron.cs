@@ -166,7 +166,6 @@ public sealed partial class SimMachine
     internal void RunDue()
     {
         if (Scheduling) return;
-        SettleOneshots();
         var now = Now;
         var until = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0);
         var from = ReadTime(RanTo, now);
@@ -198,7 +197,6 @@ public sealed partial class SimMachine
             }
         }
         RunAtJobs(now);
-        SettleOneshots();
         Syslog();
     }
 }
@@ -263,7 +261,7 @@ public sealed partial class SimCommands
         var lines = table.TrimEnd('\n').Split('\n');
         for (var i = 0; i < lines.Length; i++)
             if (CronFault(lines[i].Trim(), out _) is { } fault)
-                return $"\"{name}\":{i + 1}: {fault}\nInvalid crontab file, can't install.";
+                return $"\"{name}\":{i}: {fault}\nInvalid crontab file, can't install.";
         return null;
     }
 
