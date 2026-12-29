@@ -513,20 +513,24 @@ public sealed partial class SimCommands
         if (o.Words.Count > 0 && chosen.Count == 0) return NoGroup(o.Words[0]);
 
         string Bytes(DiskSet.Vg g, long extents) => Unit(o, extents * g.ExtentMiB * DiskSet.MiB);
+        // A column about physical volumes gives every one of them a line.
+        var perVolume = o.Values.GetValueOrDefault('o')?.Contains("pv_name", StringComparison.Ordinal) == true;
+        var rows = chosen.OrderBy(g => g.Name, StringComparer.Ordinal).SelectMany(g => perVolume ? g.Pvs.Select(pv => (G: g, Pv: pv)) : [(G: g, Pv: "")]);
         return LvmReport(o, ["vg_name", "pv_count", "lv_count", "snap_count", "vg_attr", "vg_size", "vg_free"], name => name switch
         {
-            "vg_name" or "name" => new LvmColumn<DiskSet.Vg>("VG", g => g.Name),
-            "pv_count" => new("#PV", g => $"{g.Pvs.Count}", true),
-            "lv_count" => new("#LV", g => $"{g.Lvs.Count}", true),
+            "vg_name" or "name" => new LvmColumn<(DiskSet.Vg G, string Pv)>("VG", r => r.G.Name),
+            "pv_name" => new("PV", r => DiskSet.PathOf(r.Pv)),
+            "pv_count" => new("#PV", r => $"{r.G.Pvs.Count}", true),
+            "lv_count" => new("#LV", r => $"{r.G.Lvs.Count}", true),
             "snap_count" => new("#SN", _ => "0", true),
             "vg_attr" or "attr" => new("Attr", _ => "wz--n-"),
-            "vg_size" or "size" => new("VSize", g => Bytes(g, disks.VgExtents(g)), true),
-            "vg_free" or "free" => new("VFree", g => Bytes(g, disks.VgFree(g)), true),
-            "vg_extent_size" or "extent_size" => new("Ext", g => Bytes(g, 1), true),
-            "vg_extent_count" => new("#Ext", g => $"{disks.VgExtents(g)}", true),
-            "vg_free_count" => new("Free", g => $"{disks.VgFree(g)}", true),
+            "vg_size" or "size" => new("VSize", r => Bytes(r.G, disks.VgExtents(r.G)), true),
+            "vg_free" or "free" => new("VFree", r => Bytes(r.G, disks.VgFree(r.G)), true),
+            "vg_extent_size" or "extent_size" => new("Ext", r => Bytes(r.G, 1), true),
+            "vg_extent_count" => new("#Ext", r => $"{disks.VgExtents(r.G)}", true),
+            "vg_free_count" => new("Free", r => $"{disks.VgFree(r.G)}", true),
             _ => null,
-        }, chosen.OrderBy(g => g.Name, StringComparer.Ordinal));
+        }, rows);
     }
 
     private Result VgDisplay(DiskSet disks, LvmOptions o)

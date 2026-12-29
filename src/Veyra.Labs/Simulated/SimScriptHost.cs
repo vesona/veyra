@@ -291,9 +291,6 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         return all;
     }
 
-    // Commands that take what to do, or answers to their questions, from the input.
-    private static readonly HashSet<string> TakesAnswers = new(StringComparer.Ordinal) { "at", "batch", "chpasswd", "fdisk", "gdisk", "mail", "parted", "sfdisk" };
-
     // A command that names a file leaves the input alone, so that "while read" keeps its list.
     private bool TakesInput(List<string> words, string directory)
     {
@@ -303,9 +300,9 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         if (at < words.Count && words[at] == "tar")
             return !words.Skip(at + 1).Where((a, i) => i == 0 || a.StartsWith('-')).Any(a => a.Contains('f', StringComparison.Ordinal))
                 || words.Skip(at + 1).Any(a => a == "-" || a.EndsWith("f-", StringComparison.Ordinal));
-        // "crontab -", "passwd --stdin anna" and answers for fdisk come through a pipe.
-        if (at < words.Count && (words.Skip(at + 1).Any(a => a is "-" or "--stdin") || TakesAnswers.Contains(words[at])
-            || words[at] is "cp" or "mv" or "rm" && words.Skip(at + 1).Any(a => a is ['-', not '-', ..] && a.Contains('i')))) return true;
+        // "sudo -u NAME command": the name belongs to the option.
+        if (at > 1 && words[at - 1] == "-u" && at + 1 < words.Count) at++;
+        if (at < words.Count && AsksForInput(words[at], words.Skip(at + 1).ToList())) return true;
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
         // "-" is the input wherever it stands, and "bash -c" hands it to what it runs.
@@ -315,6 +312,17 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         if (name is "grep" or "awk" or "sed") operands = operands.Skip(1);
         return operands.All(a => a == "-" || !_machine.Files.ContainsKey(_commands.Follow(a.StartsWith('/') ? a : directory.TrimEnd('/') + "/" + a)));
     }
+
+    // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
+    private static bool AsksForInput(string name, List<string> args) => args.Any(a => a is "-" or "--stdin") || name switch
+    {
+        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
+        "crontab" => args.Count == 0,
+        "fdisk" => !args.Contains("-l"),
+        "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
+        "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
+        _ => false,
+    };
 
     private async Task<string> Drain(FileDescriptor descriptor, CancellationToken cancel)
     {

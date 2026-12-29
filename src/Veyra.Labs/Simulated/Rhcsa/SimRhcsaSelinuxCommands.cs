@@ -8,7 +8,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimCommands
 {
     internal static readonly string[] RhcsaSelinuxNames =
-        ["ausearch", "chcon", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool"];
+        ["ausearch", "chcon", "fixfiles", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool"];
 
     private Result? RhcsaSelinux(string command, List<string> args, string stdin, string user) => command switch
     {
@@ -20,6 +20,7 @@ public sealed partial class SimCommands
         "getsebool" => GetSebool(args),
         "setsebool" => SetSebool(args, user),
         "restorecon" => Restorecon(args, user),
+        "fixfiles" => FixFiles(args, user),
         "chcon" => Chcon(args, user),
         "matchpathcon" => MatchPathCon(args),
         "semanage" => Semanage(args, user),
@@ -91,13 +92,30 @@ public sealed partial class SimCommands
             {
                 var had = machine.TypeOf(path);
                 var wanted = machine.ExpectedType(path);
-                if (had == wanted) continue;
+                // Files on a share have no labels to restore.
+                if (had == wanted || had == "nfs_t") continue;
                 if (user != "root" && machine.Files[path].Owner != user) { errors.Append($"restorecon: set context {path} failed: 'Operation not permitted'\n"); continue; }
                 if (!dry) machine.SetType(path, wanted);
                 if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {SimMachine.Context(path, had)} to {SimMachine.Context(path, wanted)}\n");
             }
         }
         return new Result(said.ToString(), errors.Length > 0 ? 255 : 0, errors.ToString());
+    }
+
+    // Labels for the whole system: now, or at the next start.
+    private Result FixFiles(List<string> args, string user)
+    {
+        if (user != "root") return Fail("fixfiles: must be root");
+        switch (args.LastOrDefault(a => !a.StartsWith('-')))
+        {
+            case "onboot":
+                machine.Put(SimMachine.AutoRelabel, "");
+                return new Result("System will relabel on next boot\n");
+            case "relabel" or "restore":
+                machine.RelabelAll();
+                return new Result("Relabeling / /boot /boot/efi /dev /run /sys\n");
+            default: return Fail("Usage: fixfiles [-v] [-F] { onboot | relabel | restore }");
+        }
     }
 
     private Result Chcon(List<string> args, string user)
@@ -152,6 +170,7 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 if (user != "root" && machine.Files[path].Owner != user) return Fail($"chcon: failed to change context of '{path}' to '{type}': Operation not permitted", 1);
+                if (machine.TypeOf(path) == "nfs_t") return Fail($"chcon: failed to change context of '{path}' to 'system_u:object_r:{type}:s0': Operation not supported", 1);
                 machine.SetType(path, type);
                 if (verbose) said.Append($"changing security context of '{path}'\n");
             }

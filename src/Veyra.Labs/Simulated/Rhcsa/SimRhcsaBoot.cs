@@ -36,7 +36,8 @@ public sealed partial class SimMachine
     {
         Put("/proc/cmdline", $"BOOT_IMAGE=(hd0,gpt2)/vmlinuz-{Kernel} {KernelArgs()}\n", mode: "444");
         // While nobody can become root, the start stops at the boot menu, where the way back in begins.
-        if (BootStage.Length == 0 && Files.ContainsKey(RootLockedFile)) SetBootStage("grub");
+        // Without its label nobody can read /etc/shadow, so nobody can log in either.
+        if (BootStage.Length == 0 && (Files.ContainsKey(RootLockedFile) || SelinuxEnforcing && TypeOf("/etc/shadow") != "shadow_t")) SetBootStage("grub");
     }
 
     private const string GrubEnvironment = "/boot/grub2/grubenv";
@@ -85,6 +86,13 @@ public sealed partial class SimMachine
             case "rhcsa_systems_target":
                 SetDefaultTarget(step.Args["target"]);
                 return true;
+            case "rhcsa_systems_rescue_only":
+                SetDefaultTarget("rescue.target");
+                SaveShadow(NewShadow("root", "$y$j9T$veyra$nobody-knows-this-password"));
+                Files.Remove(RootPasswordFile);
+                Reboot();
+                Files.Remove("/var/lib/veyralab/boots");
+                return true;
             case "rhcsa_systems_grub":
                 Files[GrubDefault].Content = Regex.Replace(Files[GrubDefault].Content, "^GRUB_TIMEOUT=.*$", "GRUB_TIMEOUT=" + step.Args["timeout"], RegexOptions.Multiline);
                 WriteGrubConfig(updateEntries: false);
@@ -104,9 +112,9 @@ public sealed partial class SimMachine
         "rhcsa_systems_grub_timeout" => Regex.IsMatch(Files.GetValueOrDefault(GrubConfig)?.Content ?? "", $"^set timeout={args["seconds"]}$", RegexOptions.Multiline)
             && GrubValue("GRUB_TIMEOUT") == args["seconds"],
         "rhcsa_systems_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => HasArg(p, args["arg"])),
-        "rhcsa_systems_no_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => !HasArg(p, args["arg"])),
-        "rhcsa_systems_root_password" => !Files.ContainsKey(RootLockedFile)
-            && Regex.IsMatch(Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "", "^SELINUX=enforcing", RegexOptions.Multiline) && Files.GetValueOrDefault(RootPasswordFile)?.Content.Trim() == args["password"],
+        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])),
+        "rhcsa_systems_root_password" => !Files.ContainsKey(RootLockedFile) && TypeOf("/etc/shadow") == "shadow_t"
+            && Regex.IsMatch(Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "", "^SELINUX=enforcing", RegexOptions.Multiline) && PasswordMatches("root", args["password"]),
         _ => null,
     };
 
@@ -121,7 +129,9 @@ public sealed partial class SimCommands
     /// <summary>In the boot menu and the recovery shells every line, an empty one too, is read by RecoveryLine.</summary>
     internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or "rescue-ask";
 
-    private string BootMessage() => machine.BootStage == "grub" ? GrubMenu() : machine.BootStage.StartsWith("rescue-ask ", StringComparison.Ordinal) ? Welcome(machine.BootStage.Split(' ')[1]) : "";
+    /// <summary>What the server's screen shows where the start stopped. Empty when it is up.</summary>
+    internal string BootMessage() => !machine.IsRhcsa ? "" : machine.BootStage == "grub" ? GrubMenu()
+        : machine.BootStage.StartsWith("rescue-ask ", StringComparison.Ordinal) ? Welcome(machine.BootStage.Split(' ')[1]) : "";
 
     private const string RescueEntry = "@rescue";
 
@@ -296,11 +306,16 @@ public sealed partial class SimCommands
                         + (rescue ? "Press Enter for maintenance\n" : "Give root password for maintenance\n") + "(or press Control-D to continue):\n");
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
                     return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
-                if (words.Any(w => w is "rescue" or "single" or "emergency" or "1" or "systemd.unit=rescue.target" or "systemd.unit=emergency.target"))
+                // The last target named is the one that counts.
+                var target = words.LastOrDefault(w => w is "rescue" or "single" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
                 {
-                    if (machine.AtConsole) return StartRescue(added);
+                    null => null, "3" => "multi-user.target", "5" => "graphical.target", "emergency" => "emergency.target",
+                    var unit when unit.StartsWith("systemd.unit=", StringComparison.Ordinal) => unit["systemd.unit=".Length..],
+                    _ => "rescue.target",
+                };
+                if (target is not null && !machine.Files.ContainsKey(SimMachine.RootLockedFile)) return StartInto(target, added);
+                if (target is "rescue.target" or "emergency.target")
                     return To("grub", "Cannot open access to console, the root account is locked.\nSee sulogin(8) man page for more details.\n" + GrubMenu());
-                }
                 return StartedNormally();
             case "rd-locked":
                 // Control-D goes on with the start, which ends at the menu again while nobody knows the password.
@@ -362,6 +377,15 @@ public sealed partial class SimCommands
                         machine.SetBootStage("");
                         return Restarted("Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000\n(The practice server is switched off and on again.)\n");
                     case "getenforce": return new Result("", 127, "bash: getenforce: command not found\n");
+                    // Which target starts is only a link, so it can be set before anything runs.
+                    case "systemctl" when args is ["get-default"]: return new Result(machine.DefaultTargetName + "\n");
+                    case "systemctl" when args is ["set-default", var wanted] && BootLab.Targets.Contains(wanted.Contains('.') ? wanted : wanted + ".target"):
+                        if (!Has("rw")) return new Result("", 1, "Failed to set default target: Read-only file system\n");
+                        return TargetVerb(["set-default", wanted], "root");
+                    case "ln" when args is ["-sf" or "-sfn" or "-snf" or "-fs", var to, BootLab.DefaultTarget] && BootLab.Targets.Contains(to[(to.LastIndexOf('/') + 1)..]):
+                        if (!Has("rw")) return new Result("", 1, "ln: cannot remove '/etc/systemd/system/default.target': Read-only file system\n");
+                        TargetVerb(["set-default", to[(to.LastIndexOf('/') + 1)..]], "root");
+                        return new Result("");
                 }
                 return new Result("", 127, $"bash: {command}: command not found\n");
             default:
@@ -401,14 +425,18 @@ public sealed partial class SimCommands
         var relabel = stage.Contains("relabel");
         machine.SetBootStage("");
         var said = new StringBuilder("... the start goes on ...\n");
-        if (password is not null && relabel)
+        var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
+        // The kernel's own shell runs without a policy, so a file it writes gets no label.
+        if (password is not null && !locked) machine.Files["/etc/shadow"].Label = "unlabeled_t";
+        if (relabel) machine.Put(SimMachine.AutoRelabel, "");
+        if (password is not null && (relabel || !locked))
         {
             var chosen = Encoding.UTF8.GetString(Convert.FromHexString(password[4..]));
             machine.Put(SimMachine.RootPasswordFile, chosen + "\n", mode: "600");
             // The new password is root's password from now on, so su and ssh take it.
             machine.SetPassword("root", chosen);
             machine.Files.Remove(SimMachine.RootLockedFile);
-            said.Append("*** Warning -- SELinux targeted policy relabel is required.\n*** Relabeling could take a very long time.\n... relabeling, then starting again ...\n");
+            if (relabel) said.Append("*** Warning -- SELinux targeted policy relabel is required.\n*** Relabeling could take a very long time.\n... relabeling, then starting again ...\n");
         }
         else if (password is not null)
             machine.Log("kernel", "SELinux: /etc/shadow was written without a label. Logins cannot read it.");
@@ -421,15 +449,17 @@ public sealed partial class SimCommands
     // Enter at the menu: the machine starts as it would have, with whatever was or was not repaired.
     private Result StartedNormally()
     {
+        if (!machine.Files.ContainsKey(SimMachine.RootLockedFile)) return Restarted("... starting Linux ...\n");
         machine.SetBootStage("");
         return new Result($"... {machine.Name} is starting ...\nReconnected. You are logged in as {SimMachine.Learner}.\n");
     }
 
-    private Result Restarted(string said)
+    // "target" is the one the boot menu named for this start.
+    private Result Restarted(string said, string? target = null)
     {
-        var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
-        machine.Reboot();
-        if (locked && machine.BootStage.Length > 0) return new Result(said + GrubMenu());
+        machine.Reboot(target);
+        if (BootMessage().Length > 0) return new Result(said + BootMessage());
+        if (machine.BootStage == "emergency") return new Result(said + "You are in emergency mode, on the console as root. Type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot.\n");
         // The lock is gone, so the machine has started. The learner is at the login again.
         return new Result(said + $"Reconnected. You are logged in as {SimMachine.Learner}.\n");
     }

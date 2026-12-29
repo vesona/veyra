@@ -68,7 +68,7 @@ public sealed partial class SimCommands
                 else missing.Add(spec);
             if (names.Count == 0 && have.Count == 0)
             {
-                errors.Append(o.Exclude.Any(p => Glob(p, spec)) ? $"All matches were filtered out by exclude filtering for argument: {spec}\n" : $"No match for argument: {spec}\n");
+                errors.Append(Excluded(o).Any(p => Glob(p, spec)) ? $"All matches were filtered out by exclude filtering for argument: {spec}\n" : $"No match for argument: {spec}\n");
                 missing.Add(spec);
             }
         }

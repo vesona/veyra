@@ -106,9 +106,12 @@ public sealed partial class SimCommands
         var owner = command == "chown" ? spec[0] : "";
         var group = command == "chgrp" ? operands[0] : spec.Length > 1 ? spec[1] : "";
         // "chown name:" gives the file that account's own group too.
-        if (command == "chown" && spec.Length > 1 && group == "") group = owner;
-        if (owner != "" && !machine.UserExists(owner)) return Fail($"{command}: invalid user: ‘{operands[0]}’");
-        if (group != "" && !machine.GroupExists(group)) return Fail($"{command}: invalid group: ‘{operands[0]}’");
+        if (command == "chown" && spec.Length > 1 && group == "") group = machine.IsRhcsa ? machine.PrimaryGroupOf(owner) : owner;
+        // A number is taken as it is, and stands for the account that has it.
+        if (machine.IsRhcsa && int.TryParse(owner, out var uid)) owner = machine.RhcsaUsers().FirstOrDefault(u => u.Uid == uid)?.Name ?? owner;
+        else if (owner != "" && !machine.UserExists(owner)) return Fail($"{command}: invalid user: ‘{operands[0]}’");
+        if (machine.IsRhcsa && int.TryParse(group, out var gid)) group = machine.RhcsaGroups().FirstOrDefault(g => g.Gid == gid)?.Name ?? group;
+        else if (group != "" && !machine.GroupExists(group)) return Fail($"{command}: invalid group: ‘{operands[0]}’");
         var errors = new StringBuilder();
         foreach (var (name, file) in Targets(operands.Skip(1), recursive))
         {

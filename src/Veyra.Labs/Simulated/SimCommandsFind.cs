@@ -49,6 +49,9 @@ public sealed partial class SimCommands
         // The answers waiting for -ok.
         private readonly Queue<string> _answers = new(Lines(stdin));
 
+        // -xdev: do not look inside what is mounted below the starting folder.
+        private bool _oneFileSystem;
+
         public Result Run(List<string> args)
         {
             while (args.Count > 0 && args[0] is "-L" or "-H" or "-P")
@@ -101,7 +104,8 @@ public sealed partial class SimCommands
             _pruned = false;
             if (!_depthFirst) Visit();
             if (_stopped) return;
-            if (!_pruned && file.IsDirectory && file.Link is null && depth < _maxDepth)
+            var otherFileSystem = _oneFileSystem && depth > 0 && machine.Mounted().Any(m => m.Folder == path);
+            if (!_pruned && file.IsDirectory && file.Link is null && depth < _maxDepth && !otherFileSystem)
             {
                 if (!machine.Allows(file, user, 4) || !machine.Allows(file, user, 1)) _errors.Append($"find: ‘{shown}’: Permission denied\n");
                 else
@@ -193,7 +197,7 @@ public sealed partial class SimCommands
                 case "-readable" or "-writable" or "-executable": _at++; return AccessTest(option);
                 case "-prune": _at++; return _ => { _pruned = !_depthFirst; return true; };
                 case "-quit": _at++; _hasAction = true; return _ => { _stopped = true; return true; };
-                case "-xdev" or "-mount" or "-noleaf" or "-daystart" or "-follow": _at++; _follow |= option == "-follow"; return _ => true;
+                case "-xdev" or "-mount" or "-noleaf" or "-daystart" or "-follow": _at++; _follow |= option == "-follow"; _oneFileSystem |= option is "-xdev" or "-mount"; return _ => true;
                 case "-nouser": _at++; return f => !machine.UserExists(f.File.Owner);
                 case "-nogroup": _at++; return f => !machine.GroupExists(f.File.Group);
                 case "-delete": _at++; _hasAction = _depthFirst = true; return Delete;

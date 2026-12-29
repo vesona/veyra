@@ -30,7 +30,7 @@ public sealed partial class SimCommands
             case "blkid": return user == "root" ? ExamBlkid(args) : new Result("", 2);
             case "mount" when args is [] or ["-l"]: return ExamMountList(null);
             case "mount" when args is ["-t" or "--types", var types]: return ExamMountList(types);
-            case "swapon" when args is [] or ["--show"] or ["-s"] or ["--summary"]: return SwapShow(args);
+            case "swapon" when args is [] or ["-s"] or ["--summary"] || args.Any(a => a.StartsWith("--show", StringComparison.Ordinal)): return SwapShow(args);
             case "udevadm": return new Result("");
         }
         if (user != "root")
@@ -125,6 +125,7 @@ public sealed partial class SimCommands
             var (size, used, available) = SpaceOn(disks, m.Device);
             all.Add((DiskSet.PathOf(m.Device), m.Type, size, used, available, m.Folder));
         }
+        foreach (var path in named) machine.Automount(path + "/.");
         // Every share is shown as a disk of 10 GB with 1.2 GB on it, in KB.
         all.AddRange(machine.NetworkMounts().Select(m => (m.Source, m.Type, 10485760L, 1258240L, 9227520L, m.Target)));
         if (named.Count > 0)
@@ -174,19 +175,25 @@ public sealed partial class SimCommands
     private Result SwapShow(List<string> args)
     {
         var disks = machine.ReadDisks();
-        var active = machine.ActiveSwap();
+        var active = machine.SwapInUse();
         if (active.Count == 0) return new Result("");
         long Bytes(string d) => machine.SwapBytes(disks, d);
         string Kind(string d) => d.StartsWith("/dev/", StringComparison.Ordinal) ? "partition" : "file";
         if (args is ["-s"] or ["--summary"])
-            return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select((d, i) => $"{d,-40}{Kind(d)}\t{Bytes(d) / 1024 - 4}\t\t0\t\t-{i + 2}\n")));
+            return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select(d => $"{d.Path,-40}{Kind(d.Path)}\t{Bytes(d.Path) / 1024 - 4}\t\t0\t\t{d.Priority}\n")));
         // The kernel knows a volume by its number, and that is the name swapon shows.
         var volumes = disks.Volumes().Select(DiskSet.PathOf).ToList();
         string Shown(string d) => volumes.IndexOf(d) is var number and >= 0 ? $"/dev/dm-{number}" : d;
-        List<string[]> rows = [["NAME", "TYPE", "SIZE", "USED", "PRIO"]];
-        rows.AddRange(active.Select((d, i) => new[] { Shown(d), Kind(d), Binary(Bytes(d)), "0B", $"-{i + 2}" }));
+        var shown = args.FirstOrDefault(a => a.StartsWith("--show=", StringComparison.Ordinal))?[7..].ToUpperInvariant().Split(',') ?? ["NAME", "TYPE", "SIZE", "USED", "PRIO"];
+        if (shown.FirstOrDefault(c => c is not ("NAME" or "TYPE" or "SIZE" or "USED" or "PRIO")) is { } unknown) return Fail($"swapon: unknown column: {unknown}");
+        var raw = args.Contains("--bytes");
+        List<string[]> rows = args.Contains("--noheadings") ? [] : [shown];
+        rows.AddRange(active.Select(d => shown.Select(c => c switch
+        {
+            "NAME" => Shown(d.Path), "TYPE" => Kind(d.Path), "SIZE" => raw ? $"{Bytes(d.Path)}" : Binary(Bytes(d.Path)), "USED" => raw ? "0" : "0B", _ => $"{d.Priority}",
+        }).ToArray()));
         // Sizes and priority stand against the right, as swapon prints them.
-        return new Result(Aligned(rows, [2, 3, 4]));
+        return new Result(Aligned(rows, [.. Enumerable.Range(0, shown.Length).Where(i => shown[i] is "SIZE" or "USED" or "PRIO")]));
     }
 
     private Result ExamMountList(string? type)
@@ -197,9 +204,19 @@ public sealed partial class SimCommands
             ("/dev/vda2", "/boot/efi", "vfat", "rw,relatime,fmask=0077"),
         ];
         foreach (var m in machine.Mounted())
-            all.Add((DiskSet.PathOf(m.Device), m.Folder, m.Type, m.Options == "defaults" ? "rw,relatime,seclabel" : "rw,relatime,seclabel," + m.Options));
+            all.Add((DiskSet.PathOf(m.Device), m.Folder, m.Type, ShownOptions(m.Type, m.Options)));
         foreach (var share in machine.NetworkMounts()) all.Add((share.Source, share.Target, share.Type, share.Options));
         return new Result(string.Concat(all.Where(m => OfType(m.Type, type)).Select(m => $"{m.Source} on {m.Folder} type {m.Type} ({m.Options})\n")));
+    }
+
+    // The options as mount and findmnt show them: what is in force, not what only says when to mount.
+    private static string ShownOptions(string type, string given)
+    {
+        var options = given.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var kept = options.Where(o => o is "nosuid" or "nodev" or "noexec" or "sync" or "dirsync" or "nodiratime" or "discard");
+        var own = options.Where(o => o.Split('=')[0] is "uid" or "gid" or "umask" or "fmask" or "dmask");
+        return string.Join(',', [options.LastOrDefault(o => o is "ro" or "rw") ?? "rw", .. kept,
+            options.LastOrDefault(o => o is "noatime" or "relatime" or "strictatime") ?? "relatime", .. type == "vfat" ? own : ["seclabel"]]);
     }
 
     // The list after -t, as in "-t xfs,ext4". It is taken out of the arguments. Null when no type is asked for.
@@ -323,12 +340,13 @@ public sealed partial class SimCommands
             {
                 if (a.Contains('n')) headings = false;
                 if (a.EndsWith('o') && i + 1 < args.Count) columns = args[++i].ToUpperInvariant().Split(',');
+                else if (a.EndsWith('t') && i + 1 < args.Count) type = args[++i];
             }
             else named.Add(a.StartsWith('/') ? Full(a) : a);
         }
         var entries = fstab
             ? SimMachine.ReadFstab(machine.Files.GetValueOrDefault(table)?.Content ?? "").Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
-            : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, "rw,relatime,seclabel")),
+            : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, ShownOptions(m.Type, m.Options))),
                 .. machine.NetworkMounts().Select(m => (m.Target, m.Source, m.Type, m.Options))];
         entries.RemoveAll(e => !OfType(e.Type, type));
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
@@ -346,10 +364,16 @@ public sealed partial class SimCommands
         if (args.Contains("-a") || args.Contains("--all"))
         {
             var errors = machine.FstabEntries().Where(e => e.Type == "swap" && !SimMachine.SystemEntry(e) && !e.Has("noauto"))
-                .Where(e => !machine.ActiveSwap().Contains(e.Spec)).Select(e => machine.SwapOn(disks.Resolve(e.Spec), e.Spec)).Where(w => w is not null).ToList();
+                .Where(e => !machine.ActiveSwap().Contains(e.Spec)).Select(e => machine.SwapOn(disks.Resolve(e.Spec), e.Spec, e.Priority)).Where(w => w is not null).ToList();
             // The system's own swap, when fstab still names it.
             if (machine.FstabEntries().Any(e => e.Type == "swap" && SimMachine.SystemEntry(e))) machine.SwapOnSystem();
             return new Result("", errors.Count > 0 ? 255 : 0, string.Concat(errors.Select(e => e + "\n")));
+        }
+        int? priority = null;
+        if (args.FindIndex(a => a is "-p" or "--priority") is var at and >= 0)
+        {
+            if (at + 1 >= args.Count || !int.TryParse(args[at + 1], out var number)) return Fail($"swapon: failed to parse priority: '{args.ElementAtOrDefault(at + 1)}'");
+            priority = number;
         }
         var named = SwapNamed(args);
         if (named is null) return SwapShow([]);
@@ -359,7 +383,7 @@ public sealed partial class SimCommands
         var shown = file || device.Length == 0 ? named : DiskSet.PathOf(device);
         if (machine.ActiveSwap().Contains(file ? Full(named) : DiskSet.PathOf(device)) || (device.Length > 0 && Held(disks, device)))
             return Fail($"swapon: {shown}: swapon failed: Device or resource busy", 255);
-        if (machine.SwapOn(device, file ? Full(named) : named) is { } why) return Fail(why, 255);
+        if (machine.SwapOn(device, file ? Full(named) : named, priority) is { } why) return Fail(why, 255);
         var open = file && (machine.Files[Full(named)].Mode & 0b111_111) != 0;
         return new Result("", 0, open ? $"swapon: {named}: insecure permissions 0{Convert.ToString(machine.Files[Full(named)].Mode, 8)}, 0600 suggested.\n" : "");
     }

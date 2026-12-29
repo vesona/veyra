@@ -174,7 +174,7 @@ public sealed partial class SimCommands
         var open = command is "gunzip" or "bunzip2" or "unxz";
         var print = command is "zcat" or "bzcat" or "xzcat";
         if (print) open = true;
-        bool keep = false, force = false, verbose = false, list = false;
+        bool keep = false, force = false, verbose = false, list = false, test = false;
         var names = new List<string>();
         foreach (var a in args)
         {
@@ -184,6 +184,7 @@ public sealed partial class SimCommands
             else if (a is "--force") force = true;
             else if (a is "--verbose") verbose = true;
             else if (a is "--list") list = true;
+            else if (a is "--test") test = true;
             else if (a.Length > 1 && a[0] == '-')
                 foreach (var letter in a[1..])
                 {
@@ -193,6 +194,7 @@ public sealed partial class SimCommands
                     else if (letter == 'f') force = true;
                     else if (letter == 'v') verbose = true;
                     else if (letter == 'l') list = true;
+                    else if (letter == 't') test = true;
                     else if (!char.IsAsciiDigit(letter)) return Missing(program, $"invalid option -- '{letter}'");
                 }
             else names.Add(a);
@@ -229,6 +231,13 @@ public sealed partial class SimCommands
                 continue;
             }
             var squeezed = content!.StartsWith(kind.Magic, StringComparison.Ordinal);
+            if (test)
+            {
+                if (squeezed) { if (verbose) errors.Append($"{name}:\t OK\n"); continue; }
+                errors.Append($"\n{program}: {name}: not in {program} format\n");
+                code = 1;
+                continue;
+            }
             if (list)
             {
                 var size = squeezed ? Encoding.UTF8.GetByteCount(content[kind.Magic.Length..]) : 0;

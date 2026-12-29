@@ -333,7 +333,9 @@ public sealed partial class SimCommands
             if (args.Count > 1 && named is null) return Fail($"fdisk: cannot open {args[1]}: No such file or directory");
             return new Result(string.Join("\n", (named is null ? disks.All : [named]).Select(FdiskList)));
         }
-        var target = args.FirstOrDefault(a => !a.StartsWith('-'));
+        // Whether old signatures are wiped changes nothing here, because a new partition never has one.
+        bool TakesValue(string option) => option is "-w" or "-W" or "--wipe" or "--wipe-partitions";
+        var target = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || !TakesValue(args[i - 1]))).FirstOrDefault();
         if (target is null || disks.FindDisk(Full(target)) is not { } disk) return Fail($"fdisk: cannot open {target ?? "(no disk)"}: No such file or directory");
         var session = new FdiskSession(this, disk.Name, disks, stdin.Length > 0);
         var intro = "\nWelcome to fdisk (util-linux 2.40.2).\nChanges will remain in memory only, until you decide to write them.\nBe careful before using the write command.\n\n";
@@ -494,11 +496,7 @@ public sealed partial class SimCommands
             {
                 var number = typed.Length == 0 ? free[0] : int.TryParse(typed, out var n) ? n : -1;
                 if (!free.Contains(number)) return "Value out of range.\n" + Number();
-                // A GPT table offers the start of the largest free stretch, an MBR table the first free one.
-                var gaps = Gaps();
-                if (gaps.Count == 0) return "No free sectors available.\n\n";
-                var offered = gpt ? gaps.MaxBy(g => g.To - g.From) : gaps[0];
-                return First(number, offered.From, gaps[^1].To);
+                return First(number);
             });
             if (Chosen.Table != "dos") return Number();
             var primary = Chosen.Parts.Count;
@@ -508,31 +506,41 @@ public sealed partial class SimCommands
             return head;
         }
 
-        // The free stretches a partition can start in, on whole MiB.
-        private List<(long From, long To)> Gaps()
+        // The free stretches a partition can start in: the first free sector, the one on a whole MiB, and the last one.
+        private List<(long Free, long From, long To)> Gaps()
         {
-            var gaps = new List<(long From, long To)>();
-            var next = 2048L;
+            var gaps = new List<(long Free, long From, long To)>();
+            var free = Chosen.Table == "gpt" ? 34L : 2048L;
             void Add(long to)
             {
-                if (to - next >= 2047) gaps.Add((next, to));
+                var from = (free + 2047) / 2048 * 2048;
+                if (to - from >= 2047) gaps.Add((free, from, to));
             }
-            foreach (var p in Chosen.Parts.OrderBy(p => p.Start))
+            foreach (var part in Chosen.Parts.OrderBy(p => p.Start))
             {
-                Add(p.Start - 1);
-                next = (p.End + 2048) / 2048 * 2048;
+                Add(part.Start - 1);
+                free = Math.Max(free, part.End + 1);
             }
             Add(Chosen.Table == "gpt" ? DiskSet.DiskSectors - 34 : DiskSet.DiskSectors - 1);
             return gaps;
         }
 
-        private string First(int number, long offered, long limit) => Ask($"First sector ({(Chosen.Parts.Count > 0 ? Gaps()[0].From : Chosen.Table == "gpt" ? 34 : 2048)}-{limit}, default {offered}): ", typed =>
+        // As on Rocky 10.3: a GPT table offers the start of the largest free stretch, an MBR table the first free one.
+        private string First(int number)
         {
-            var start = typed.Length == 0 ? offered : long.TryParse(typed, out var s) ? s : -1;
-            if (start < 34 || start > limit) return "Value out of range.\n" + First(number, offered, limit);
-            if (Chosen.Parts.FirstOrDefault(p => start >= p.Start && start <= p.End) is not null) return $"Sector {start} is already allocated.\n" + First(number, offered, limit);
-            return Last(number, start, Chosen.Parts.Where(p => p.Start > start).Select(p => p.Start - 1).DefaultIfEmpty(limit).Min());
-        });
+            var gpt = Chosen.Table == "gpt";
+            var gaps = Gaps();
+            if (gaps.Count == 0) return "No free sectors available.\n\n";
+            var (lowest, highest) = (gaps[0].Free, gaps[^1].To);
+            var offered = (gpt ? gaps.MaxBy(g => g.To - g.From) : gaps[0]).From;
+            return Ask($"First sector ({lowest}-{highest}, default {offered}): ", typed =>
+            {
+                var start = typed.Length == 0 ? offered : long.TryParse(typed, out var s) ? s : -1;
+                if (start < lowest || start > highest) return "Value out of range.\n" + First(number);
+                if (Chosen.Parts.Any(p => p.Start <= start && start <= p.End)) return $"Sector {start} {(gpt ? "already used" : "is already allocated")}.\n" + First(number);
+                return Last(number, start, Chosen.Parts.Where(p => p.Start > start).Select(p => p.Start - 1).DefaultIfEmpty(highest).Min());
+            });
+        }
 
         private string Last(int number, long start, long limit)
         {

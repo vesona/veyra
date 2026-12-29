@@ -87,7 +87,7 @@ public sealed partial class SimCommands
     {
         switch (command)
         {
-            case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue();
+            case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue(machine.DefaultTargetName);
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
                 return new Result("logout\n" + LeftNote());

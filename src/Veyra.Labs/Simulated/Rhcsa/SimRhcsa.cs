@@ -40,7 +40,7 @@ public sealed partial class SimMachine
     {
         RhcsaCatalog.ToScript(step);
         if (!IsRhcsa) SetUpRhcsa();
-        if (step.Op != RhcsaCatalog.Server && !(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step)))
+        if (step.Op != RhcsaCatalog.Server && !(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step) || ApplyExam4Task(step) || ApplyExamTask(step)))
             throw new InvalidDataException($"'{step.Op}' is not an approved operation.");
         // What a task wrote to /etc/fstab is what the server started with.
         SystemdReadFstab();
@@ -124,14 +124,17 @@ public sealed partial class SimMachine
         SetBootStage("");
         Put("/var/lib/veyralab/boots", $"{boots}\n");
         var config = Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "";
-        if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))) Put(Permissive, "");
+        if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))
+            // The kernel's own setting wins over the file.
+            || KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         Log("kernel", KernelStart);
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
-        if (BootStage.Length == 0 && stopAt is null) StartServices();
+        var repair = stopAt is "rescue.target" or "emergency.target";
+        if (BootStage.Length == 0 && !repair) StartServices();
         BootRecovery();
-        if (BootStage.Length == 0 && stopAt is not null) StopAtRescue(stopAt);
+        if (BootStage.Length == 0 && repair) StopAtRescue(stopAt!);
     }
 
     /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
@@ -253,5 +256,5 @@ public sealed partial class SimMachine
 
     /// <summary>Answers a check on a machine that was just restarted, which the caller does.</summary>
     internal bool RhcsaHolds(string command) => RhcsaCatalog.Read(command) is var (type, args) && BootStage.Length == 0
-        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? ManualsHolds(type, args) ?? false);
+        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? ManualsHolds(type, args) ?? Exam4Holds(type, args) ?? ExamHolds(type, args) ?? false);
 }

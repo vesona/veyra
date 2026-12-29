@@ -54,13 +54,13 @@ public sealed partial class SimCommands
     {
         [] => new Result(RunningName() + "\n"),
         ["-s"] => new Result(machine.Name + "\n"),
-        ["-f"] => new Result((machine.Lookup(StaticName())?.Name ?? StaticName()) + "\n"),
+        ["-f"] => new Result((machine.Lookup(RunningName())?.Name ?? RunningName()) + "\n"),
         ["-I"] => new Result(string.Join(' ', machine.OwnAddresses()) + " \n"),
         [var name] when !name.StartsWith('-') && user == "root" => SetRunningName(name),
         _ => Fail("hostname: you must be root to change the host name"),
     };
 
-    // hostname NAME lasts until the next restart, which reads /etc/hostname again.
+    // The name from hostname NAME or hostnamectl --transient. It lasts until the next restart, which reads /etc/hostname again.
     private const string Transient = "/run/veyralab/hostname";
 
     private string RunningName() => machine.Files.GetValueOrDefault(Transient)?.Content.Trim() is { Length: > 0 } name ? name : StaticName();
@@ -92,8 +92,10 @@ public sealed partial class SimCommands
         var label = name.Split('.')[0].ToLowerInvariant();
         if (!SimMachine.HostLabel(label) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             return Fail($"Could not set static hostname: Invalid hostname '{name}'");
+        // A pretty name is only a description.
+        if (args.Contains("--pretty")) return new Result("");
         machine.Files.Remove(Transient);
-        machine.Put("/etc/hostname", name + "\n");
+        machine.Put(args.Contains("--transient") ? Transient : "/etc/hostname", name + "\n");
         machine.Rename(label);
         return new Result("");
     }
@@ -443,6 +445,8 @@ public sealed partial class SimCommands
             if (parts.Length != 2 || parts[0] is not ("connection" or "ipv4" or "ipv6"))
                 return Fail($"Error: invalid <setting>.<property> '{property}'.", 2);
             var (setting, key) = (parts[0], parts[1]);
+            // An empty zone means the default zone, which every connection here is in anyway.
+            if (property == "connection.zone" && value.Length == 0) continue;
             var known = setting == "connection" ? ["id", "interface-name", "autoconnect", "autoconnect-priority"] : IpKeys;
             // nmcli takes any beginning of a name that fits one property only.
             if (!known.Contains(key) && known.Where(k => k.StartsWith(key, StringComparison.Ordinal)).ToList() is [var whole])

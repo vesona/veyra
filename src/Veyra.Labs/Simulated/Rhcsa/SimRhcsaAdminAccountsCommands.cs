@@ -9,11 +9,12 @@ public sealed partial class SimCommands
 {
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaAccountsNames => ["adduser", "chage", "chpasswd", "chsh", "getent", "gpasswd", "groupadd", "groupdel", "groupmems", "groupmod", "groups",
-        "id", "passwd", "su", "sudo", "umask", "useradd", "userdel", "usermod", "vigr", "vipw", "visudo"];
+        "id", "passwd", "runuser", "su", "sudo", "umask", "useradd", "userdel", "usermod", "vigr", "vipw", "visudo"];
 
     private Result? RhcsaAccounts(string command, List<string> args, string stdin, string user) => command switch
     {
         "useradd" or "adduser" => RhUserAdd(args, user),
+        "runuser" => RunUser(args, stdin, user),
         "usermod" => RhUserMod(args, user),
         "userdel" => RhUserDel(args, user),
         "groupadd" => RhGroupAdd(args, user),
@@ -257,6 +258,13 @@ public sealed partial class SimCommands
             if (file.Owner == from) file.Owner = to;
     }
 
+    // The files of an account outside its home folder go back to the bare number the account had.
+    private void LeaveFiles(string owner, int uid, string home)
+    {
+        foreach (var (path, file) in machine.Files)
+            if (file.Owner == owner && path != home && !path.StartsWith(home + "/", StringComparison.Ordinal)) file.Owner = uid.ToString(CultureInfo.InvariantCulture);
+    }
+
     private void Regroup(string from, string to)
     {
         foreach (var file in machine.Files.Values)
@@ -354,6 +362,12 @@ public sealed partial class SimCommands
             foreach (var group in machine.RhcsaGroups().Where(g => g.Members.Contains(name)).ToList())
                 machine.SaveGroup(group with { Members = [.. group.Members.Select(m => m == name ? next.Name : m)] });
             Reown(name, next.Name);
+        }
+        if (next.Uid != account.Uid)
+        {
+            // Only the home folder follows to the new number. Files elsewhere keep the old one, until chown.
+            LeaveFiles(next.Name, account.Uid, account.Home);
+            Reown(next.Uid.ToString(CultureInfo.InvariantCulture), next.Name);
         }
         if (given.ContainsKey('G'))
             foreach (var group in machine.RhcsaGroups())
@@ -494,6 +508,12 @@ public sealed partial class SimCommands
         if (next.Gid != group.Gid)
             foreach (var account in machine.RhcsaUsers().Where(u => u.Gid == group.Gid).ToList()) machine.SaveUser(account with { Gid = next.Gid });
         if (next.Name != name) Regroup(name, next.Name);
+        if (next.Gid != group.Gid)
+        {
+            // A group's files are not looked for at all: each keeps the old number.
+            Regroup(next.Name, group.Gid.ToString(CultureInfo.InvariantCulture));
+            Regroup(next.Gid.ToString(CultureInfo.InvariantCulture), next.Name);
+        }
         return new Result("");
     }
 

@@ -46,6 +46,9 @@ public sealed partial class SimMachine
         return (sections, false);
     }
 
+    /// <summary>The packages /etc/dnf/dnf.conf tells dnf not to see.</summary>
+    internal string[] DnfExcluded() => $"{DnfMain().GetValueOrDefault("exclude")} {DnfMain().GetValueOrDefault("excludepkgs")}".Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+
     internal IReadOnlyDictionary<string, string> DnfMain() =>
         Ini(Files.GetValueOrDefault("/etc/dnf/dnf.conf")?.Content ?? "").Sections.FirstOrDefault(s => s.Id == "main").Options ?? [];
 
