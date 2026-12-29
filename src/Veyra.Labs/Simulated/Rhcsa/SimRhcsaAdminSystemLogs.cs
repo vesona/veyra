@@ -13,14 +13,60 @@ public sealed partial class SimMachine
     internal const string BootLine = " kernel: Linux version ";
     private const string KernelStart = "Linux version 6.12.0-124.el10.x86_64";
 
+    // The settings are those of Rocky Linux 10.3; the comments are ours.
+    private const string RsyslogConf = """
+        # rsyslog configuration file
+
+        #### GLOBAL DIRECTIVES ####
+
+        global(workDirectory="/var/lib/rsyslog")
+
+        #### MODULES ####
+
+        # Lines start with the traditional time stamp
+        module(load="builtin:omfile" Template="RSYSLOG_TraditionalFileFormat")
+
+        # Messages are read from the journal, not from a socket
+        module(load="imuxsock"
+               SysSock.Use="off")
+        module(load="imjournal"
+               UsePid="system"
+               FileCreateMode="0644"
+               StateFile="imjournal.state")
+
+        # Files in /etc/rsyslog.d/ add their own rules
+        include(file="/etc/rsyslog.d/*.conf" mode="optional")
+
+        # Receiving messages from other machines
+        #module(load="imudp")
+        #input(type="imudp" port="514")
+        #module(load="imtcp")
+        #input(type="imtcp" port="514")
+
+        #### RULES ####
+
+        #kern.* action(type="omfile" file="/dev/console")
+        *.info;mail.none;authpriv.none;cron.none action(type="omfile" file="/var/log/messages")
+        authpriv.* action(type="omfile" file="/var/log/secure")
+        mail.* action(type="omfile" file="/var/log/maillog" sync="on")
+        cron.* action(type="omfile" file="/var/log/cron")
+        *.emerg action(type="omusrmsg" users="*")
+        uucp,news.crit action(type="omfile" file="/var/log/spooler")
+        local7.* action(type="omfile" file="/var/log/boot.log")
+
+        """;
+
+    // A rule in the older form, "cron.* /var/log/cron", or the newer one, "cron.* action(type="omfile" file="/var/log/cron")".
+    [GeneratedRegex(@"^\s*(?<what>[^\s#]+\.[^\s#]+)\s+(?:-?(?<file>/\S+)|action\(\s*(?=[^)]*\btype=""omfile"")[^)]*?\bfile=""(?<file>[^""]+)""[^)]*\))\s*(?:#.*)?$", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex SyslogRule();
+
     private void SetUpLogs()
     {
         Put("/usr/lib/systemd/journald.conf", "# See journald.conf(5) for details.\n\n[Journal]\n#Storage=auto\n#Compress=yes\n#SystemMaxUse=\n#RuntimeMaxUse=\n#MaxRetentionSec=0\n#ForwardToSyslog=no\n");
-        Put("/etc/rsyslog.conf", "# rsyslog configuration file\n\nmodule(load=\"imuxsock\")\nmodule(load=\"imjournal\" StateFile=\"imjournal.state\")\n\n"
-            + "global(workDirectory=\"/var/lib/rsyslog\")\n\ninclude(file=\"/etc/rsyslog.d/*.conf\" mode=\"optional\")\n\n#### RULES ####\n\n"
-            + "*.info;mail.none;authpriv.none;cron.none                /var/log/messages\nauthpriv.*                                              /var/log/secure\n"
-            + "mail.*                                                  -/var/log/maillog\ncron.*                                                  /var/log/cron\n"
-            + "*.emerg                                                 :omusrmsg:*\nlocal7.*                                                /var/log/boot.log\n");
+        Put("/etc/rsyslog.conf", RsyslogConf);
+        // The folder is there from the start, and empty.
+        Put("/etc/rsyslog.d/.keep", "");
+        Files.Remove("/etc/rsyslog.d/.keep");
         foreach (var name in new[] { "messages", "secure", "cron", "maillog" }) Put("/var/log/" + name, "", "root", "root", "600");
     }
 
@@ -150,9 +196,8 @@ public sealed partial class SimMachine
         Put(SyslogAt, Journal.Count.ToString(CultureInfo.InvariantCulture));
         if (!IsUnitActive("rsyslog.service")) return;
         var rules = Files.Keys.Where(f => f.StartsWith("/etc/rsyslog.d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal)
-            .Append("/etc/rsyslog.conf").SelectMany(f => Text(f).Split('\n'))
-            .Select(l => l.Trim().Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
-            .Where(w => w.Length == 2 && w[0].Contains('.') && w[1].TrimStart('-').StartsWith('/')).Select(w => (Selector: w[0], Path: w[1].TrimStart('-'))).ToList();
+            .Append("/etc/rsyslog.conf").SelectMany(f => SyslogRule().Matches(Text(f)))
+            .Select(m => (Selector: m.Groups["what"].Value, Path: m.Groups["file"].Value)).ToList();
         var facts = JournalFacts();
         var added = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
         foreach (var line in Journal.Skip(done))
