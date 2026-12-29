@@ -220,6 +220,12 @@ public static partial class CheckCatalog
                 return new($"sha256sum {LabService.ProgramPath}", o => o.TrimStart().StartsWith(expected, StringComparison.Ordinal));
             case "rival_stopped":
                 return RivalGone(check, "is-active", o => o is "inactive" or "failed");
+            // Both the saved rules and the ones in force.
+            case "port_closed_to_others":
+                var guarded = check.Args.GetValueOrDefault("port", "");
+                if (!Port().IsMatch(guarded)) throw new InvalidDataException("port_closed_to_others needs a valid port.");
+                return new($"sudo cat {NetworkFaults.ConfigPath}; echo {RulesDivider}; sudo nft list ruleset", o => o.Split(RulesDivider) is [var written, var inForce]
+                    && NetworkFaults.ClosedToOthers(written, int.Parse(guarded)) && NetworkFaults.ClosedToOthers(inForce, int.Parse(guarded)));
             case "port_open_at_boot" or "firewall_kept":
                 var watched = check.Args.GetValueOrDefault("port", "");
                 if (check.Type == "port_open_at_boot" && !Port().IsMatch(watched)) throw new InvalidDataException("port_open_at_boot needs a valid port.");

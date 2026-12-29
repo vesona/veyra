@@ -163,8 +163,15 @@ public static partial class NetworkFaults
     [GeneratedRegex(@"\Act state \{? ?(established|related)( ?, ?(established|related))? ?\}?( accept)?\z")] private static partial Regex Replies();
     // Everything from the server to itself, whether said by the interface or by the address. IPv4, as 127.0.0.1 is asked.
     [GeneratedRegex(@"\A(?:(?:meta )?(iif|iifname) ""?lo""?|ip (saddr|daddr) 127\.0\.0\.(1|0/8)) accept\z")] private static partial Regex AllFromHere();
-    [GeneratedRegex(@"\b(?:meta )?(iif|iifname) ""?lo""?(\s|\z)")] private static partial Regex FromLoopback();
+    [GeneratedRegex(@"(?:\b(?:meta )?(iif|iifname) ""?lo""?|\bip (saddr|daddr) 127\.\S+|\bip6 (saddr|daddr) ::1)(\s|\z)")] private static partial Regex FromLoopback();
     [GeneratedRegex(@"\A(?:meta l4proto (?:icmp|ipv6-icmp|icmpv6|\{ ?icmp, ?ipv6-icmp ?\})|ip protocol icmp|ip6 nexthdr (?:icmpv6|ipv6-icmp)|icmp type .+|icmpv6 type .+)( accept)?\z")] private static partial Regex Icmp();
+
+    /// <summary>Whether another computer is turned away from the port. A rule for loopback alone does not let it in.</summary>
+    public static bool ClosedToOthers(string ruleset, int port)
+    {
+        var chains = Chains(ServiceNames(ruleset));
+        return chains.Any(c => c.Hook == "input" && Refuses(c, port, chains));
+    }
 
     /// <summary>
     /// The fix opened one door: the protection that was there before is still there. An input chain still turns
@@ -172,8 +179,7 @@ public static partial class NetworkFaults
     /// </summary>
     public static bool StillGuards(string ruleset)
     {
-        var chains = Chains(ServiceNames(ruleset));
-        return chains.Any(c => c.Hook == "input" && Refuses(c, 23, chains));
+        return ClosedToOthers(ruleset, 23);
     }
 }
 
