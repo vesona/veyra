@@ -185,7 +185,7 @@ public static partial class RhcsaCatalog
                 test "$(tr -d " \n" < /home/student/jdoe-count.txt)" = 4
                 """,
             OwnedCopies => """
-                test "$(find /root/mlopez-files -type f | wc -l)" = 3 && for f in $(find /srv/projects -type f -user mlopez); do c=/root/mlopez-files/${f##*/}; cmp -s "$f" "$c" && test "$(stat -c "%U %a %Y" "$f")" = "$(stat -c "%U %a %Y" "$c")" || exit 1; done
+                test "$(find /root/mlopez-files -type f | wc -l)" = 3 && for f in $(find /srv/projects -type f -user mlopez); do c=$(find /root/mlopez-files -type f -name "${f##*/}"); cmp -s "$f" "$c" && test "$(stat -c "%U %a %Y" "$f")" = "$(stat -c "%U %a %Y" "$c")" || exit 1; done
                 """,
             LargeList => """
                 test "$(sed "/^$/d" /root/large-files.txt | sort)" = "$(printf "%s\n" /srv/projects/atlas/build/output.bin /srv/projects/borealis/data/samples.csv)"
