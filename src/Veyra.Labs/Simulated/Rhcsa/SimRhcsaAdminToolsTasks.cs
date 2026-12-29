@@ -138,12 +138,8 @@ public sealed partial class SimMachine
         Files[path].Modified = Now.AddDays(-days);
     }
 
-    private void Account(string name)
-    {
-        Groups.TryAdd(name, []);
-        UserShells[name] = "/bin/bash";
-        Folder("/home/" + name, name, "700");
-    }
+    // The account files are the accounts here.
+    private void Account(string name) => AddRhcsaUser(name);
 
     // ---- grading -------------------------------------------------------------------------------
 
