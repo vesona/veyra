@@ -21,9 +21,25 @@ public sealed partial class SimMachine
         get
         {
             var utc = Clock.GetUtcNow();
-            return utc.UtcDateTime + ZoneOffset(ZoneName, utc);
+            return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
         }
     }
+
+    // What timedatectl set-time moved the clock by, in seconds. It counts while nothing keeps the clock in step.
+    private const string ClockMoved = "/var/lib/veyralab/clock-moved";
+
+    private TimeSpan SetByHand() => Files.TryGetValue(ClockMoved, out var moved) && !IsUnitActive("chronyd.service")
+        && long.TryParse(moved.Content, CultureInfo.InvariantCulture, out var seconds) ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
+
+    /// <summary>Sets the clock to a time read in the machine's own zone.</summary>
+    internal void SetClock(DateTime wanted)
+    {
+        var utc = Clock.GetUtcNow();
+        var seconds = (long)(wanted - (utc.UtcDateTime + ZoneOffset(ZoneName, utc))).TotalSeconds;
+        Put(ClockMoved, seconds.ToString(CultureInfo.InvariantCulture));
+    }
+
+    internal void ForgetSetClock() => Files.Remove(ClockMoved);
 
     internal string ZoneName => Files.GetValueOrDefault("/etc/localtime")?.Link is { } link && link.IndexOf("zoneinfo/", StringComparison.Ordinal) is var at and >= 0
         ? link[(at + 9)..] : "Etc/UTC";

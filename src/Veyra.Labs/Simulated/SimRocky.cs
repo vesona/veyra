@@ -169,8 +169,9 @@ public sealed partial class SimCommands
     private Result SetEnforce(List<string> args, string user)
     {
         if (user != "root") return Fail("setenforce:  security_setenforce() failed:  Permission denied");
-        if (args is ["0" or "Permissive"]) machine.Put(SimMachine.Permissive, "");
-        else if (args is ["1" or "Enforcing"]) machine.Files.Remove(SimMachine.Permissive);
+        var mode = args is [var word] ? word.ToLowerInvariant() : "";
+        if (mode is "0" or "permissive") machine.Put(SimMachine.Permissive, "");
+        else if (mode is "1" or "enforcing") machine.Files.Remove(SimMachine.Permissive);
         else return Fail("usage:  setenforce [ Enforcing | Permissive | 1 | 0 ]");
         return new Result("");
     }

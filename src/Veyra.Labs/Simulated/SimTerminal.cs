@@ -310,7 +310,7 @@ public sealed partial class SimTerminal : ITerminalSession
             OpenEditor(edit.Path, "root", edit.Content, edit.Save, edit.Nano);
             return;
         }
-        var said = (result.Output + result.Error).Replace("\n", "\r\n");
+        var said = (result.Mixed ?? result.Output + result.Error).Replace("\n", "\r\n");
         // passwd's question in a recovery shell is answered on its own line, with no shell prompt in front.
         if (_commands.TypingRecoveryPassword && said.EndsWith(": \r\n", StringComparison.Ordinal)) { _output(said[..^2]); return; }
         if (!ShowPage(said)) _output(said + Prompt());
