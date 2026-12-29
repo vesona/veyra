@@ -17,9 +17,7 @@ public sealed partial class SimCommands
     {
         if (Nesting != 0 || Pending is not { } asking) return null;
         Pending = null;
-        _toTerminal = Interactive;
         var result = asking.Answer(line.Trim());
-        _toTerminal = false;
         _status = result.Code;
         return result;
     }
@@ -34,7 +32,14 @@ public sealed partial class SimCommands
         }
         if (Interactive && Nesting == 0 && _toTerminal)
         {
-            Pending = new(question, false, then);
+            // Answered at the terminal, the command may ask again, so it is still "at the terminal" then.
+            Pending = new(question, false, line =>
+            {
+                _toTerminal = Interactive;
+                var result = then(line.Trim());
+                _toTerminal = false;
+                return result;
+            });
             return new Result(before);
         }
         return Before(before + question + "\n", then(""));
