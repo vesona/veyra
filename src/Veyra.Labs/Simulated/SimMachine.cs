@@ -15,9 +15,16 @@ public sealed class SimFile
     public string? Link;
     /// <summary>When the content last changed, as ls -l and find -mmin see it.</summary>
     public DateTime Modified = DateTime.Now;
+    /// <summary>Its number as ls -i shows it, given out when first asked for. Names that share it are hard links.</summary>
+    internal int Inode;
 }
 
-public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null);
+public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null)
+{
+    /// <summary>Kept on the practice server, so that hard links are still one file after a save.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Inode { get; init; }
+}
 
 /// <summary>Everything about a simulated machine, so an unfinished problem survives a restart of the app.</summary>
 public sealed record SimState(Dictionary<string, SimFileState> Files, string[] Journal, bool Enabled, bool Active, bool Failed, int ListeningPort, string DbHost,
@@ -114,7 +121,8 @@ public sealed partial class SimMachine
     }
 
     private SimState Snapshot() => new(
-        Files.ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified)),
+        NumberHardLinks().ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified)
+        { Inode = IsRhcsa && f.Value.Inode > 0 ? f.Value.Inode : null }),
         [.. Journal], Enabled, Active, Failed, ListeningPort, _dbHost,
         Groups.ToDictionary(g => g.Key, g => g.Value.ToArray()), TimerEnabled, TimerActive, BackupFailed,
         new(Units), [.. NamedGroups],
@@ -143,8 +151,13 @@ public sealed partial class SimMachine
         }
         if (state.MachineName is { } called) Name = called;
         Files.Clear();
+        var linked = new Dictionary<int, SimFile>();
         foreach (var (path, f) in state.Files)
-            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now };
+        {
+            if (f.Inode is { } number && linked.TryGetValue(number, out var same)) { Files[path] = same; continue; }
+            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0 };
+            if (f.Inode is { } first) linked[first] = Files[path];
+        }
         Journal.Clear();
         Journal.AddRange(state.Journal);
         (Enabled, Active, Failed, ListeningPort, _dbHost) = (state.Enabled, state.Active, state.Failed, state.ListeningPort, state.DbHost);

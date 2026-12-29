@@ -1,0 +1,292 @@
+using System.Globalization;
+using System.Text;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>ssh: finding the other machine, its host key, and proving who is asking.</summary>
+public sealed partial class SimCommands
+{
+    private sealed class SshOptions
+    {
+        public readonly List<string> Identities = [];
+        public string? User;
+        public int Port;
+        public bool Batch;
+        public string Strict = "ask";
+
+        /// <summary>One "-o Name=value". False when it is one this server does not have.</summary>
+        public bool Set(string option)
+        {
+            var at = option.IndexOfAny(['=', ' ']);
+            if (at < 0) return false;
+            var (name, value) = (option[..at].ToLowerInvariant(), option[(at + 1)..].Trim());
+            if (name == "stricthostkeychecking") Strict = value;
+            else if (name == "batchmode") Batch = value == "yes";
+            else if (name == "port" && int.TryParse(value, out var port)) Port = port;
+            else if (name == "user") User ??= value;
+            else if (name == "identityfile") Identities.Add(value);
+            else return name is "connecttimeout" or "userknownhostsfile" or "loglevel" or "passwordauthentication" or "pubkeyauthentication" or "preferredauthentications";
+            return true;
+        }
+    }
+
+    // The names under which this login went out by ssh, by how deep it is, to say so on the way back.
+    private readonly Dictionary<int, string> _sshLogins = [];
+    private string _left = "";
+
+    private void NoteLeaving() => _left = _sshLogins.Remove(_logins.Count, out var host) ? $"Connection to {host} closed.\n" : "";
+
+    /// <summary>What ssh says once its session has ended, to show after "logout".</summary>
+    internal string LeftNote()
+    {
+        var note = _left;
+        _left = "";
+        return note;
+    }
+
+    // The machine the learner started on, which knows the others.
+    private SimMachine FirstMachine => _logins.Count > 0 ? _logins.Last().Machine : machine;
+
+    private SimMachine? FindHost(string host)
+    {
+        var name = host.ToLowerInvariant();
+        if (name is "localhost" or "127.0.0.1" or "::1") return machine;
+        var line = (machine.Files.GetValueOrDefault("/etc/hosts")?.Content ?? "").Split('\n')
+            .Select(l => l.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+            .FirstOrDefault(w => w.Length > 1 && w.Contains(name));
+        var known = line is null ? [name] : line.ToList();
+        var first = FirstMachine;
+        foreach (var each in first.Peers.Values.Prepend(first).Prepend(machine))
+            if (known.Any(k => k == each.Name || k == each.Name + ".lab.example.com")) return each;
+        return null;
+    }
+
+    private string AddressOf(SimMachine of) => of.Name == "serverb" ? "192.168.122.11" : "192.168.122.10";
+
+    /// <summary>A shell of its own on a machine, as one user, in their home folder.</summary>
+    private SimCommands On(SimMachine target, string user)
+    {
+        var shell = new SimCommands(target) { Interactive = false, Nesting = Nesting + 1, Spent = Spent };
+        shell._loginUser = user;
+        shell.Cwd = HomeOf(user);
+        return shell;
+    }
+
+    // ~/.ssh/config: a short name for a server, with its user, port and key.
+    private string FromClientConfig(string host, SshOptions options, string user)
+    {
+        var (content, _) = Read(HomeOf(user) + "/.ssh/config", user);
+        var applies = false;
+        var real = host;
+        foreach (var line in Lines(content ?? ""))
+        {
+            var words = line.Trim().Split((char[])[' ', '\t', '='], StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length < 2 || words[0].StartsWith('#')) continue;
+            var key = words[0].ToLowerInvariant();
+            if (key == "host") applies = words.Skip(1).Any(w => Glob(w, true).IsMatch(host));
+            else if (!applies) continue;
+            else if (key == "hostname") real = words[1];
+            else if (key == "user") options.User ??= words[1];
+            else if (key == "port" && options.Port == 0 && int.TryParse(words[1], out var port)) options.Port = port;
+            else if (key == "identityfile") options.Identities.Add(words[1]);
+        }
+        return real;
+    }
+
+    /// <summary>
+    /// Connects and logs in, asking on the way whatever ssh would ask, then carries on with the other machine and the
+    /// name logged in as. <paramref name="closing"/> is what the program on top of ssh adds when it fails.
+    /// </summary>
+    private Result Connect(string spec, SshOptions options, string user, Func<SimMachine, string, Result> then, string closing = "")
+    {
+        var at = spec.LastIndexOf('@');
+        var typed = spec[(at + 1)..];
+        if (at > 0) options.User = spec[..at];
+        var host = FromClientConfig(typed, options, user);
+        var remoteUser = options.User ?? user;
+        var port = options.Port == 0 ? 22 : options.Port;
+        var errors = new StringBuilder();
+        Result Lost(string why) => new("", 255, errors + why + "\n" + closing);
+
+        var target = FindHost(host);
+        if (target is null) return Lost($"ssh: Could not resolve hostname {host}: Name or service not known");
+        if (!target.SshListens(port)) return Lost($"ssh: connect to host {host} port {port}: Connection refused");
+
+        var hostKey = (target.Files.GetValueOrDefault("/etc/ssh/ssh_host_ed25519_key.pub")?.Content ?? "").Split(' ') is [var type, var blob, ..] ? $"{type} {blob}" : "ssh-ed25519 none";
+        var known = port == 22 ? host : $"[{host}]:{port}";
+        var knownFile = HomeOf(user) + "/.ssh/known_hosts";
+        var lines = Lines(Read(knownFile, user).Content ?? "");
+        var entry = lines.FirstOrDefault(l => l.Split(' ')[0].Split(',').Contains(known));
+        var print = Fingerprint(hostKey.Split(' ')[1]);
+        void Remember()
+        {
+            SshFolder(machine, user);
+            Write(knownFile, $"{known} {hostKey}\n", user, append: true);
+            errors.Append($"Warning: Permanently added '{known}' (ED25519) to the list of known hosts.\n");
+        }
+
+        if (entry is not null && !entry.EndsWith(hostKey, StringComparison.Ordinal) && options.Strict != "no")
+            return Lost("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                + "IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\n" + $"The fingerprint for the ED25519 key sent by the remote host is\n{print}.\n"
+                + $"Add correct host key in {knownFile} to get rid of this message.\nOffending ED25519 key in {knownFile}:{lines.IndexOf(entry) + 1}\nHost key verification failed.");
+        if (entry is not null) return Login();
+        if (options.Strict is "no" or "accept-new") { Remember(); return Login(); }
+        if (!CanAsk || options.Batch || options.Strict == "yes") return Lost("Host key verification failed.");
+
+        var question = $"The authenticity of host '{known} ({AddressOf(target)})' can't be established.\nED25519 key fingerprint is {print}.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
+        Result Answered(string answer)
+        {
+            if (answer == "yes" || answer == print) { Remember(); return Login(); }
+            if (answer == "no") return Lost("Host key verification failed.");
+            return Ask("Please type 'yes', 'no' or the fingerprint: ", false, Answered);
+        }
+        return Ask(question, false, Answered);
+
+        Result Login()
+        {
+            var said = errors.ToString();
+            errors.Clear();
+            var result = Authenticate(target, host, remoteUser, user, options, then, closing);
+            return result with { Error = said + result.Error };
+        }
+    }
+
+    private bool AllowedIn(SimMachine target, string name)
+    {
+        var groups = target.GroupsOf(name).ToHashSet(StringComparer.Ordinal);
+        string[] Listed(string key) => target.Sshd(key, name, "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool Named(string[] list) => list.Any(p => Glob(p.Split('@')[0], false).IsMatch(name));
+        bool InGroup(string[] list) => list.Any(p => groups.Any(Glob(p, false).IsMatch));
+        return target.UserExists(name) && !Named(Listed("denyusers")) && !InGroup(Listed("denygroups"))
+            && (Listed("allowusers") is not { Length: > 0 } only || Named(only))
+            && (Listed("allowgroups") is not { Length: > 0 } members || InGroup(members));
+    }
+
+    // Whether the server takes this public key for this account. As sshd, it ignores files others could have written.
+    private static bool Trusts(SimMachine target, string name, string blob)
+    {
+        var home = HomeOf(name);
+        foreach (var listed in target.Sshd("authorizedkeysfile", name, ".ssh/authorized_keys").Split(' '))
+        {
+            var path = listed.Replace("%h", home, StringComparison.Ordinal).Replace("%u", name, StringComparison.Ordinal);
+            if (!path.StartsWith('/')) path = home + "/" + path;
+            if (!target.Files.TryGetValue(path, out var file) || !file.Content.Split('\n').Any(l => !l.TrimStart().StartsWith('#') && l.Split(' ').Contains(blob))) continue;
+            if (target.Sshd("strictmodes", name, "yes") == "yes")
+            {
+                var loose = new[] { home, path[..path.LastIndexOf('/')], path }.FirstOrDefault(p =>
+                    target.Files.TryGetValue(p, out var f) && ((f.Mode & 0b000_010_010) != 0 || (f.Owner != name && f.Owner != "root")));
+                if (loose is not null)
+                {
+                    target.Log("sshd-session[1311]", $"Authentication refused: bad ownership or modes for {(target.Files[loose].IsDirectory ? "directory" : "file")} {loose}");
+                    continue;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private Result Authenticate(SimMachine target, string host, string remoteUser, string user, SshOptions options, Func<SimMachine, string, Result> then, string closing)
+    {
+        // The other machine keeps its account files up to date before they are asked anything.
+        new SimCommands(target).SyncAccountFiles();
+        var root = target.Sshd("permitrootlogin", remoteUser, "prohibit-password");
+        var allowed = AllowedIn(target, remoteUser) && !(remoteUser == "root" && root == "no");
+        var keys = target.Sshd("pubkeyauthentication", remoteUser, "yes") == "yes";
+        var passwords = target.Sshd("passwordauthentication", remoteUser, "yes") == "yes";
+        var methods = "publickey,gssapi-keyex,gssapi-with-mic" + (passwords ? ",password" : "");
+        var warnings = new StringBuilder();
+        Result Denied() => new("", 255, $"{warnings}{remoteUser}@{host}: Permission denied ({methods}).\n{closing}");
+
+        Result In()
+        {
+            target.Log("sshd-session[1311]", $"Accepted login for {remoteUser} from {AddressOf(machine)} port 50522 ssh2");
+            var shell = (target.Files.GetValueOrDefault("/etc/passwd")?.Content ?? "").Split('\n')
+                .FirstOrDefault(l => l.StartsWith(remoteUser + ":", StringComparison.Ordinal))?.Split(':')[^1] ?? "";
+            if (shell.EndsWith("nologin", StringComparison.Ordinal) || shell.EndsWith("/false", StringComparison.Ordinal))
+                return new Result("This account is currently not available.\n", 1, warnings.ToString());
+            var result = then(target, remoteUser);
+            return result with { Error = warnings + result.Error };
+        }
+
+        var offered = options.Identities.Count > 0 ? options.Identities.ToList()
+            : new[] { "id_rsa", "id_ecdsa", "id_ed25519" }.Select(n => $"{HomeOf(user)}/.ssh/{n}").ToList();
+        foreach (var identity in offered)
+        {
+            var path = Full(identity);
+            if (!machine.Files.TryGetValue(path, out var file))
+            {
+                if (options.Identities.Count > 0) warnings.Append($"Warning: Identity file {identity} not accessible: No such file or directory.\n");
+                continue;
+            }
+            if (file.Owner == user && (file.Mode & 0b000_111_111) != 0)
+            {
+                warnings.Append("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
+                    + $"Permissions 0{Convert.ToString(file.Mode, 8)} for '{path}' are too open.\nIt is required that your private key files are NOT accessible by others.\nThis private key will be ignored.\n");
+                continue;
+            }
+            if (Read(path, user).Content is not { } content || ReadKey(content) is not { } key) continue;
+            if (!allowed || !keys || !Trusts(target, remoteUser, key.Blob)) continue;
+            if (key.Pass.Length == 0) return In();
+            if (!CanAsk || options.Batch) continue;
+            var tries = 0;
+            Result Phrase(string typed) => Hash(typed) == key.Pass ? In()
+                : ++tries < 3 ? Ask($"Enter passphrase for key '{path}': ", true, Phrase) : Password();
+            return Ask($"Enter passphrase for key '{path}': ", true, Phrase, errors: warnings.ToString());
+        }
+        return Password();
+
+        Result Password()
+        {
+            if (!passwords || !CanAsk || options.Batch) return Denied();
+            var prompt = $"{remoteUser}@{host}'s password: ";
+            var tries = 0;
+            Result Typed(string typed)
+            {
+                if (allowed && !(remoteUser == "root" && root != "yes") && !target.LockedUsers.GetValueOrDefault(remoteUser) && target.PasswordFits(remoteUser, typed)) return In();
+                return ++tries < 3 ? Ask(prompt, true, Typed, errors: "Permission denied, please try again.\n") : Denied();
+            }
+            return Ask(prompt, true, Typed, errors: warnings.ToString());
+        }
+    }
+
+    private Result Ssh(List<string> args, string stdin, string user)
+    {
+        const string Use = "usage: ssh [-i identity_file] [-l login_name] [-o option] [-p port]\n           destination [command [argument ...]]";
+        var options = new SshOptions();
+        var i = 0;
+        for (; i < args.Count && args[i].StartsWith('-'); i++)
+        {
+            var a = args[i];
+            if (a.Length == 2 && a[1] is 'i' or 'l' or 'p' or 'o' && i + 1 < args.Count)
+            {
+                var value = args[++i];
+                if (a[1] == 'i') options.Identities.Add(value);
+                else if (a[1] == 'l') options.User = value;
+                else if (a[1] == 'o') { if (!options.Set(value)) return Fail($"ssh: the practice server does not have -o {value}", 255); }
+                else if (!int.TryParse(value, out options.Port)) return Fail($"Bad port '{value}'", 255);
+            }
+            else if (a is not ("-t" or "-q" or "-n" or "-4" or "-T")) return Fail($"ssh: the practice server does not have {a}\n{Use}", 255);
+        }
+        if (i >= args.Count) return Fail(Use, 255);
+        var spec = args[i];
+        var command = string.Join(' ', args.Skip(i + 1));
+        var named = spec[(spec.LastIndexOf('@') + 1)..];
+        return Connect(spec, options, user, (target, remoteUser) =>
+        {
+            if (command.Length > 0) return On(target, remoteUser).Run(command, remoteUser, stdin);
+            if (!CanAsk) return Fail("Pseudo-terminal will not be allocated because stdin is not a terminal.\nssh: inside a script, give ssh a command to run: ssh HOST COMMAND", 255);
+            Enter(target, remoteUser);
+            _sshLogins[_logins.Count] = named;
+            return new Result("");
+        });
+    }
+
+    // ~/.ssh, made as ssh makes it.
+    private static void SshFolder(SimMachine on, string user)
+    {
+        var folder = HomeOf(user) + "/.ssh";
+        if (on.Files.ContainsKey(folder) || !on.Files.ContainsKey(HomeOf(user))) return;
+        on.Files[folder] = new SimFile { IsDirectory = true, Owner = user, Group = user, Mode = SimMachine.Octal("700"), Modified = on.Now };
+    }
+}

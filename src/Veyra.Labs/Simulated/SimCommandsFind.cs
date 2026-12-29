@@ -17,7 +17,7 @@ public sealed partial class SimCommands
     /// actions joined by -a (or nothing), -o, ! and parentheses, left to right. Without an action, what matches is
     /// printed. The expression is read once into a single function, which is then asked about every file.
     /// </summary>
-    private sealed class FindRun(SimCommands shell, SimMachine machine, string user)
+    private sealed partial class FindRun(SimCommands shell, SimMachine machine, string user)
     {
         private readonly StringBuilder _output = new();
         private readonly StringBuilder _errors = new();
@@ -171,7 +171,7 @@ public sealed partial class SimCommands
                 case "-maxdepth" or "-mindepth" or "-name" or "-iname" or "-path" or "-wholename" or "-ipath" or "-type" or "-user" or "-group"
                     or "-perm" or "-size" or "-mtime" or "-mmin" or "-atime" or "-amin" or "-ctime" or "-cmin" or "-newer":
                     return WithValue(option);
-                default: return Wrong($"find: unknown predicate `{option}'");
+                default: return machine.IsRhcsa && PracticeTest(option) is { } more ? more : Wrong($"find: unknown predicate `{option}'");
             }
         }
 
@@ -258,6 +258,7 @@ public sealed partial class SimCommands
             if (_at + 1 >= _words.Count) return Wrong($"find: missing argument to `{option}'");
             var value = _words[_at + 1];
             _at += 2;
+            if (machine.IsRhcsa && TimeTest(option, value) is { } timed) return timed;
             return option switch
             {
                 "-maxdepth" or "-mindepth" => Depth(option, value),

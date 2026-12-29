@@ -62,7 +62,7 @@ public sealed partial class SimTerminal
     /// <summary>The text Tab would add at the end of the line, or nothing.</summary>
     private string Suggestion()
     {
-        if (!Suggest() || _cursor != _line.Length || _line.Length == 0) return "";
+        if (!Suggest() || _commands.Waiting is not null || _cursor != _line.Length || _line.Length == 0) return "";
         var line = _line.ToString();
         string ghost;
         lock (_machine.Gate)

@@ -34,6 +34,7 @@ public sealed partial class SimCommands
     public bool Leave()
     {
         if (_logins.Count == 0) return false;
+        NoteLeaving();
         (machine, _loginUser, var cwd) = _logins.Pop();
         Cwd = cwd;
         return true;
@@ -66,7 +67,7 @@ public sealed partial class SimCommands
         {
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
-                return new Result("logout\n");
+                return new Result("logout\n" + LeftNote());
             case "sudo" when args is ["-i"] or ["-s"] or ["su"] or ["su", "-"] or ["su", "-", "root"] or ["bash"]:
                 if (user == "root") return new Result("");
                 if (locked || !machine.MaySudo(user, "/usr/bin/bash")) return Fail($"{user} is not in the sudoers file.");

@@ -86,7 +86,7 @@ public sealed partial class SimTerminal : ITerminalSession
         return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
     }
 
-    private int PromptWidth() => _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
+    private int PromptWidth() => _commands.Waiting is { } asked ? asked.Length : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
 
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
     private string RhcsaPrompt()
@@ -98,6 +98,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private string Prompt()
     {
+        if (_commands.Waiting is { } question) return question;
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
         return $"\x1b[1;32m{SimMachine.Learner}@{_machine.Name}\x1b[0m:\x1b[1;34m{cwd}\x1b[0m$ ";
@@ -109,6 +110,7 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             (_columns, _rows) = (columns, rows);
             _editor?.Draw();
+            _vim?.Draw();
         }
     }
 
@@ -130,7 +132,8 @@ public sealed partial class SimTerminal : ITerminalSession
                 // Pasted text can use CRLF; treat it as one Enter.
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
-                if (_editor is not null) _editor.Key(key);
+                if (_vim is not null) _vim.Key(key);
+                else if (_editor is not null) _editor.Key(key);
                 else Key(key);
             }
         }
@@ -156,7 +159,7 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
+            case "\x03": _commands.CancelQuestion(); ClearGhost(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
             case "\t": Complete(); break;
@@ -166,6 +169,8 @@ public sealed partial class SimTerminal : ITerminalSession
                 else
                 {
                     _line.Insert(_cursor++, key);
+                    // A password is not shown as it is typed.
+                    if (_commands.Secret) break;
                     if (_cursor == _line.Length) _output(Suggest() ? key + "\x1b[K" + Ghost() : key);
                     else Redraw();
                 }
@@ -196,6 +201,14 @@ public sealed partial class SimTerminal : ITerminalSession
         _line.Clear();
         _cursor = 0;
         _output("\r\n");
+        if (_commands.Waiting is not null)
+        {
+            _cut = false;
+            var said = _commands.Answer(line);
+            _changed?.Invoke();
+            _output((said.Output + said.Error).Replace("\n", "\r\n") + Prompt());
+            return;
+        }
         // Running the part that fitted could do something else than what was typed.
         if (_cut)
         {
@@ -214,6 +227,7 @@ public sealed partial class SimTerminal : ITerminalSession
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
+        if (_machine.IsRhcsa && OpenVim(rest, sudo)) return;
         if ((rest is ["nano", _] || (sudo && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
             var user = sudo ? "root" : _commands.User;
@@ -227,7 +241,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (line)
         {
             case "exit" or "logout" when _commands.Leave():
-                _output("logout\r\n" + Prompt());
+                _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
                 return;
             case "exit" or "logout":
                 _done = true;
