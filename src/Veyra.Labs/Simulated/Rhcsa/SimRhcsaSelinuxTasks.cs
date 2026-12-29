@@ -58,8 +58,13 @@ public sealed partial class SimMachine
                 // As it is now, and after a relabel: chcon alone does not survive one. Both on a copy, since a check only reads.
                 var copy = new SimMachine(Clock);
                 copy.Import(Export());
-                bool Served() => new SimCommands(copy).Run($"curl -s http://localhost:{Arg("port")}/{args.GetValueOrDefault("page", "")}")
-                    .Output.Contains("veyra-ok", StringComparison.Ordinal);
+                // The page is changed on the copy first, so that a second copy of the site kept somewhere else does not pass.
+                const string mark = "veyra-ok, served from its own folder";
+                var page = args.GetValueOrDefault("page", "");
+                if (!copy.Files.TryGetValue($"{Arg("root")}/{(page.Length > 0 ? page : "index.html")}", out var source)) return false;
+                source.Content = mark + "\n";
+                bool Served() => new SimCommands(copy).Run($"curl -s http://localhost:{Arg("port")}/{page}")
+                    .Output.Contains(mark, StringComparison.Ordinal);
                 if (!Served()) return false;
                 foreach (var (path, _) in copy.Under(Arg("root")).ToList()) copy.Restore(path);
                 return Served();

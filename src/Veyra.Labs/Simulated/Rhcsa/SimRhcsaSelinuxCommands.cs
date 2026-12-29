@@ -192,11 +192,16 @@ public sealed partial class SimCommands
             else if (a is "--off" or "-0") off = true;
             else if (a is "-f" or "--ftype" or "-S" or "--store" or "-s" or "--seuser" or "-r" or "--range") Next();
             else if (a is "-n" or "--noheading") continue;
-            else if (a.Length > 2 && a[0] == '-' && a[1] != '-' && a[1..].All(c => "lCan".Contains(c)))
+            // Letters written together, as in -lC or -at TYPE. A letter that takes a value comes last.
+            else if (Regex.IsMatch(a, @"\A-[almdCn]+[tp]?\z") && a.Length > 2)
             {
-                if (a.Contains('l')) verb = 'l';
-                if (a.Contains('a')) verb = 'a';
-                local |= a.Contains('C');
+                foreach (var letter in a[1..])
+                {
+                    if (letter is 'a' or 'l' or 'm' or 'd') verb = letter;
+                    else if (letter == 'C') local = true;
+                    else if (letter == 't') type = Next();
+                    else if (letter == 'p') protocol = Next();
+                }
             }
             else if (a.StartsWith('-')) return Fail($"semanage: error: unrecognized arguments: {a}", 2);
             else rest.Add(a);

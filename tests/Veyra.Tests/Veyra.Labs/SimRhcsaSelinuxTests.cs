@@ -70,4 +70,31 @@ public sealed class SimRhcsaSelinuxTests
         shell.Run("stat -c %C /etc/hosts").Output.Should().Be("system_u:object_r:etc_t:s0\n");
         shell.Run("getenforce").Output.Should().Be("Enforcing\n");
     }
+
+    [Fact]
+    public void Semanage_takes_letters_written_together()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("semanage fcontext -at httpd_sys_content_t '/srv/site(/.*)?'").Code.Should().Be(0);
+        shell.Run("semanage fcontext -lC").Output.Should().Contain("/srv/site");
+        shell.Run("semanage port -at http_port_t -p tcp 82").Code.Should().Be(0);
+        shell.Run("semanage port -l | grep ^http_port_t").Output.Should().Contain("82");
+    }
+
+    [Fact]
+    public void A_copy_of_the_site_somewhere_else_does_not_count()
+    {
+        var lab = new SimulatedLab();
+        lab.Machine.Apply(new StepSpec { Op = "rhcsa_selinux_web", Args = new() { ["root"] = "/srv/website", ["port"] = "80" } });
+        var shell = new SimCommands(lab.Machine);
+        shell.Run("sudo -i");
+        const string Check = "rhcsa_selinux_page root=/srv/website port=80";
+
+        shell.Run("cp /srv/website/index.html /var/www/html/; mv /etc/httpd/conf.d/veyra-site.conf /root/; systemctl restart httpd");
+        shell.Run("curl -s http://localhost/").Output.Should().Contain("veyra-ok");
+        lab.Machine.RhcsaHolds(Check).Should().BeFalse();
+
+        shell.Run("mv /root/veyra-site.conf /etc/httpd/conf.d/; semanage fcontext -a -t httpd_sys_content_t '/srv/website(/.*)?'; restorecon -R /srv/website; systemctl restart httpd");
+        lab.Machine.RhcsaHolds(Check).Should().BeTrue();
+    }
 }
