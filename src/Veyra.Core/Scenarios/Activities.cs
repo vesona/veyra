@@ -64,9 +64,11 @@ internal static class ActivityCatalog
         Activity[] activities =
         [
             new CredentialSprayActivity(),
-            new KerberoastingActivity(),
+            new KerberoastingActivity("adversary.credential-access.kerberoasting", CausalLabel.Malicious),
+            new KerberoastingActivity("benign.kerberos.legacy-tickets", CausalLabel.BenignSuspicious),
             new OrdinaryTicketsActivity(),
-            new DomainAdminActivity(),
+            new DomainAdminActivity("adversary.persistence.domain-admin", CausalLabel.Malicious),
+            new DomainAdminActivity("benign.identity.domain-admin", CausalLabel.BenignSuspicious),
             new RemoteSessionActivity("adversary.remote-session.rdp", CausalLabel.Malicious),
             new RemoteSessionActivity("benign.remote-session.rdp", CausalLabel.BenignSuspicious),
             new DiscoveryCommandsActivity("adversary.discovery.commands", CausalLabel.Malicious),
