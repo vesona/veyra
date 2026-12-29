@@ -281,7 +281,7 @@ public sealed partial class SimMachine
                     && (!args.TryGetValue("label", out var label) || disks.Signatures.GetValueOrDefault(mounted.Device)?.Label == label);
             // The filesystem itself, not only the volume under it, is at least this large.
             case "rhcsa_storage_fs_size":
-                return mounted.Device is not null && disks.Signatures.GetValueOrDefault(mounted.Device) is { } grown && grown.SizeMiB >= Number("min");
+                return mounted.Device is not null && disks.Signatures.GetValueOrDefault(mounted.Device) is { } grown && grown.SizeMiB >= Number("min") && (!args.ContainsKey("max") || grown.SizeMiB <= Number("max"));
             case "rhcsa_storage_file":
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.

@@ -81,7 +81,7 @@ public static partial class RhcsaCatalog
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
             "rhcsa_system_cron_line" => $"{tables} | grep -qF {path}",
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
-                + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; done; exit 1 )",
+                + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes")),
             "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",

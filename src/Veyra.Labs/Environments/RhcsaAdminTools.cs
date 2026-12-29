@@ -48,6 +48,7 @@ public static partial class RhcsaCatalog
     internal const string PathUsage = "rhcsa_tools_path_usage";
     internal const string UsersChecked = "rhcsa_tools_users_checked";
     internal const string SysReport = "rhcsa_tools_sys_report";
+    internal const string LinesEnding = "rhcsa_tools_lines_ending";
 
     private static string? ToolsScript(string op, IReadOnlyDictionary<string, string> args) => op switch
     {
@@ -199,7 +200,10 @@ public static partial class RhcsaCatalog
                 {kind} -t {path} 2>/dev/null && l=$(tar -tf {path}) && for f in $(find {source} -type f ! -name "*_key"); do r=${f#{source}/}; echo "$l" | grep -q "$r\$" || exit 1; done
                 """,
             Restored => """
-                f=$(find /root/restore -name settings.ini | head -n1) && test -n "$f" && test "$(cat "$f")" = "$(printf "%s\n" "[release]" version=4.0 cache=/var/cache/webshop)"
+                test "$(find /root/restore -type f | wc -l)" = 1 && f=$(find /root/restore -name settings.ini) && test -n "$f" && test "$(cat "$f")" = "$(printf "%s\n" "[release]" version=4.0 cache=/var/cache/webshop)"
+                """,
+            LinesEnding => """
+                test "$(sort {path})" = "$(grep "{ending}$" {source} | sort)"
                 """,
             LinkTo => """
                 test -L {path} && test "$(readlink -f {path})" = "$(readlink -f {target})"
