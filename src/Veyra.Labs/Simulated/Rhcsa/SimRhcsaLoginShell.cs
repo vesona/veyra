@@ -72,7 +72,7 @@ public sealed partial class SimCommands
     private Result? StartShell(string user, string kind)
     {
         if (kind != "keep") SetVariables(kind == "su" ? _variables.Where(v => _exported.Contains(v.Key)).ToList() : [], kind == "su" ? _exported.ToList() : []);
-        (_aliases, _functions, _declarations) = (new(CommonAliases, StringComparer.Ordinal), "", "");
+        (_aliases, _functions, _declarations, _options, _parameters) = (new(CommonAliases, StringComparer.Ordinal), "", "", "", "");
         if (kind == "sudo") (_variables["PATH"], _) = (SudoPath, _exported.Add("PATH"));
         if (!machine.IsRhcsa) return null;
         var login = kind is "login" or "keep";
