@@ -114,7 +114,7 @@ public sealed partial class SimCommands
                 child._variables.Clear();
                 child._exported.Clear();
             }
-            child.Cwd = login ? homeThere ? home : "/" : Cwd;
+            child.Cwd = login && homeThere ? home : Cwd;
             child.KeepMask(account.Name, mask);
             var result = child.RunScript(run, account.Name);
             // A question asked inside is answered at this terminal.
@@ -126,8 +126,8 @@ public sealed partial class SimCommands
             var here = Cwd;
             var hello = Enter(machine, account.Name, login ? "login" : "su");
             (said, warning) = (said + hello?.Output, warning + hello?.Error);
-            if (!login) Cwd = here;
-            else if (!homeThere) Cwd = "/";
+            // Without a home folder to go to, the shell stays where it was.
+            if (!login || !homeThere) Cwd = here;
             KeepMask(account.Name, mask);
         }
         return new Result(said, 0, warning);

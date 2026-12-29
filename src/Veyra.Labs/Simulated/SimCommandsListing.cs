@@ -145,7 +145,8 @@ public sealed partial class SimCommands
         var labels = has('Z') && machine.IsRhcsa;
         if (!has('l'))
         {
-            var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path)} " : "") + Marked(e)).ToList();
+            var contexts = labels ? entries.Select(e => machine.ContextOf(e.Path).Length).DefaultIfEmpty(0).Max() : 0;
+            var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path).PadLeft(contexts)} " : "") + Marked(e)).ToList();
             return shownNames.Count == 0 ? "" : has('1') || !_toTerminal ? Join(shownNames) : Columns(shownNames, 80);
         }
         var text = new StringBuilder();
@@ -156,10 +157,11 @@ public sealed partial class SimCommands
         var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
         var owners = rows.Select(r => r.File.Owner.Length).DefaultIfEmpty(1).Max();
         var groups = rows.Select(r => r.File.Group.Length).DefaultIfEmpty(1).Max();
+        var labelWidth = labels ? rows.Select(r => machine.ContextOf(r.Path).Length).DefaultIfEmpty(0).Max() : 0;
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

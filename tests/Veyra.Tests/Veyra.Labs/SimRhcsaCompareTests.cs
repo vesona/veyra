@@ -365,4 +365,73 @@ public sealed class SimRhcsaCompareTests
     [InlineData("# note\\nabc * * * * x", "2: bad minute")]
     public void Crontab_names_the_line_the_real_one_names(string table, string said) =>
         AsRoot($"printf '{table}\\n' > /tmp/j; crontab /tmp/j").Should().Contain($"\"/tmp/j\":{said}\r\nInvalid crontab file, can't install.");
+
+    [Theory]
+    [InlineData("printf 'Tq9-vLm2x\\nTq9-vLm2x\\n' | sudo passwd ann")]
+    [InlineData("bash -c 'printf \"Tq9-vLm2x\\nTq9-vLm2x\\n\" | passwd ann'")]
+    public void A_password_can_come_through_a_pipe(string line)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("useradd ann");
+        shell.Run(line).Code.Should().Be(0);
+        shell.Run("passwd -S ann").Output.Should().StartWith("ann P ");
+        shell.Run("bash -c 'echo Tq9-vLm2x | su - ann -c whoami'").Output.Should().Be("ann\n");
+    }
+
+    [Fact]
+    public void With_noclobber_a_file_is_only_replaced_on_purpose()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("set -o noclobber; echo a > /tmp/f");
+        SimCommands.Result refused = shell.Run("echo b > /tmp/f");
+        refused.Code.Should().Be(1);
+        refused.Error.Should().Be("bash: /tmp/f: cannot overwrite existing file\n");
+        shell.Run("echo c >> /tmp/f; cat /tmp/f; echo d > /dev/null").Output.Should().Be("a\nc\n");
+        shell.Run("echo d >| /tmp/f; cat /tmp/f").Output.Should().Be("d\n");
+        shell.Run("set +C; echo e > /tmp/f; cat /tmp/f").Output.Should().Be("e\n");
+    }
+
+    [Fact]
+    public void Read_waits_for_a_line_at_the_prompt()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("read -p 'Name: ' first rest; echo \"[$first][$rest]\"").Output.Should().BeEmpty();
+        shell.Waiting.Should().Be("Name: ");
+        shell.Answer("Ann B  Lee").Output.Should().Be("[Ann][B  Lee]\n");
+        shell.Run("echo $first").Output.Should().Be("Ann\n");
+        shell.Run("read -sp 'Password: ' word");
+        shell.Secret.Should().BeTrue();
+        shell.Answer("abc");
+        shell.Run("echo $word").Output.Should().Be("abc\n");
+    }
+
+    [Theory]
+    [InlineData("Europe/Berlin", "CET", "CEST")]
+    [InlineData("America/New_York", "EST", "EDT")]
+    [InlineData("Asia/Dubai", "+04", "+04")]
+    [InlineData("Australia/Sydney", "AEDT", "AEST")]
+    [InlineData("UTC", "UTC", "UTC")]
+    public void A_time_zone_has_its_short_name(string zone, string january, string july)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run($"timedatectl set-timezone {zone}");
+        shell.Run("date -d '2027-01-05 12:00' '+%H:%M %Z'; date -d '2027-07-05 12:00' '+%H:%M %Z'").Output.Should().Be($"12:00 {january}\n12:00 {july}\n");
+        shell.Run("timedatectl").Output.Should().MatchRegex($@"Time zone: {zone} \((\+04|[A-Z]+), [+-]\d{{4}}\)");
+    }
+
+    [Fact]
+    public void Without_a_home_folder_a_login_stays_where_it_was()
+    {
+        SimCommands.Result said = OnPracticeServer().Run("useradd -M nohome; cd /etc; su - nohome -c pwd");
+        said.Output.Should().Be("/etc\n");
+        said.Error.Should().Be("su: warning: cannot change directory to /home/nohome: No such file or directory\n");
+    }
+
+    [Fact]
+    public void Security_labels_line_up_in_a_listing()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("ls -Z /etc/hosts /etc/shadow").Output.Should().Be("system_u:object_r:net_conf_t:s0 /etc/hosts\n  system_u:object_r:shadow_t:s0 /etc/shadow\n");
+        shell.Run("ls -lZ /etc/hosts /etc/shadow").Output.Should().Contain("system_u:object_r:shadow_t:s0   ");
+    }
 }
