@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 namespace Veyra.Labs.Simulated;
 
 /// <summary>One command a sudo rule allows or, written with "!", takes away.</summary>
-internal sealed record SudoGrant(string RunAs, string Command, bool NoPassword, bool Denied);
+internal sealed record SudoGrant(string RunAs, string Command, bool NoPassword, bool Denied)
+{
+    /// <summary>The rule it comes from: "sudo -l" gives each rule a line of its own.</summary>
+    public int Rule { get; init; }
+}
 
 /// <summary>What is wrong with a line of a sudo file, as visudo says it.</summary>
 internal sealed record SudoMistake(string Path, int Line, int Column, string Reason, string Text)
@@ -79,11 +83,10 @@ public sealed partial class SimMachine
             var rule = SudoUserRule().Match(line);
             if (!rule.Success)
             {
-                var bad = line.IndexOf("NOPASSWD", StringComparison.Ordinal);
-                if (bad < 0) bad = line.IndexOf(' ') is var space and > 0 ? space + 1 : line.Length;
-                mistakes.Add(new(path, number, offset + bad + 1, "syntax error", raw));
+                mistakes.Add(new(path, number, offset + (SudoSyntaxFault(line) ?? line.Length) + 1, "syntax error", raw));
                 continue;
             }
+            if (SudoSyntaxFault(line) is { } fault) { mistakes.Add(new(path, number, offset + fault + 1, "syntax error", raw)); continue; }
             foreach (var item in SplitCommands(rule.Groups["commands"].Value))
             {
                 var command = SudoTags().Replace(item, "").TrimStart('!').Trim();
@@ -96,6 +99,52 @@ public sealed partial class SimMachine
         return mistakes;
     }
 
+    // Where visudo's marker points: the first word it did not expect, or the end of a line that stops too soon.
+    private static int? SudoSyntaxFault(string line)
+    {
+        var at = 0;
+        void Space() { while (at < line.Length && line[at] is ' ' or '\t') at++; }
+        bool Take(char c) { Space(); if (at >= line.Length || line[at] != c) return false; at++; return true; }
+        // A list of names with commas between them.
+        bool Names(string ends)
+        {
+            do
+            {
+                Space();
+                var from = at;
+                while (at < line.Length && !(ends + ", \t").Contains(line[at])) at++;
+                if (at == from) return false;
+            }
+            while (Take(','));
+            return true;
+        }
+        if (!Names("=:") || !Names("=:") || !Take('=')) { Space(); return Math.Min(at, line.Length); }
+        do
+        {
+            if (Take('('))
+            {
+                if (!(Names(":)") | true) || Take(':') && !(Names(")") | true) || !Take(')')) { Space(); return at; }
+            }
+            Space();
+            while (SudoTags().Match(line, at) is { Success: true } tag && tag.Index == at) { at += tag.Length; Space(); }
+            while (at < line.Length && line[at] == '!') at++;
+            Space();
+            var from = at;
+            if (at < line.Length && line[at] is not (>= 'A' and <= 'Z'))
+            {
+                // A command with its arguments runs on to the next comma.
+                while (at < line.Length && line[at] != ',') at += line[at] == '\\' ? 2 : 1;
+                at = Math.Min(at, line.Length);
+            }
+            else while (at < line.Length && (char.IsAsciiLetterOrDigit(line[at]) || line[at] == '_')) at++;
+            if (at == from) return at;
+            Space();
+        }
+        while (Take(','));
+        // After a colon another list of machines would have to come, with its own "=".
+        return at >= line.Length ? null : line[at] == ':' ? line.Length : at;
+    }
+
     private static IEnumerable<string> SplitCommands(string list) => list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>What the rules grant this user, in the order they are read, so that the last one to match counts.</summary>
@@ -105,7 +154,7 @@ public sealed partial class SimMachine
         var uid = "#" + RhcsaId(user).ToString(CultureInfo.InvariantCulture);
         var users = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var commands = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        var grants = new List<SudoGrant>();
+        var (grants, rules) = (new List<SudoGrant>(), 0);
         bool Names(string who) => who == "ALL" || who == user || who == uid || who.StartsWith('%') && groups.Contains(who[1..])
             || users.TryGetValue(who, out var members) && members.Any(m => m == user || m.StartsWith('%') && groups.Contains(m[1..]));
         foreach (var path in SudoFiles())
@@ -126,6 +175,7 @@ public sealed partial class SimMachine
                 if (!rule.Success || !SplitCommands(rule.Groups["who"].Value).Any(Names)) continue;
                 var runAs = rule.Groups["runas"].Success ? rule.Groups["runas"].Value.Trim() : "root";
                 var free = false;
+                rules++;
                 foreach (var item in SplitCommands(rule.Groups["commands"].Value))
                 {
                     // A tag stays in force for the commands after it on the same line.
@@ -136,7 +186,7 @@ public sealed partial class SimMachine
                     var denied = command.StartsWith('!');
                     command = command.TrimStart('!').Trim();
                     foreach (var each in commands.TryGetValue(command, out var listed) ? listed : [command])
-                        grants.Add(new(runAs, each.TrimStart('!'), free, denied || each.StartsWith('!')));
+                        grants.Add(new(runAs, each.TrimStart('!'), free, denied || each.StartsWith('!')) { Rule = rules });
                 }
             }
         }

@@ -232,7 +232,7 @@ public sealed partial class SimCommands
         }
 
         var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }
-            || (list || args.Contains("-v")) && grants.Any(g => g.NoPassword) || _sudoers.Contains(SudoKey(user));
+            || (list || args.Contains("-v")) && grants.Any(g => g.NoPassword) || _sudoers.Contains(SudoKey(user)) || _sudoAnswered;
         Result Answer()
         {
             if (free) return Go(stdin);
@@ -242,7 +242,7 @@ public sealed partial class SimCommands
             {
                 if (machine.PasswordMatches(user, password) && machine.AccountRefusal(user) is null)
                 {
-                    _sudoers.Add(SudoKey(user));
+                    if (grants.Count > 0) _sudoers.Add(SudoKey(user));
                     return Go(piped ? "" : stdin);
                 }
                 return ++tries < 3 ? Question("Sorry, try again.\n", "") : Fail("sudo: 3 incorrect password attempts");
@@ -253,20 +253,63 @@ public sealed partial class SimCommands
         return bad.Length == 0 ? result : result with { Error = bad + result.Error };
     }
 
+    // The password for the sudo in a longer line has been typed already.
+    private bool _sudoAnswered;
+
+    /// <summary>
+    /// "sudo dnf list | grep http" asks for the password before anything of the line runs, so that the rest of the line
+    /// gets what sudo's command says. A line that is one sudo command asks for itself.
+    /// </summary>
+    private Result? AskSudoFirst(string line, string user, string input)
+    {
+        if (Nesting > 0 || !Interactive || _sudoAnswered || user == "root" || !line.Contains("sudo", StringComparison.Ordinal) || _sudoers.Contains(SudoKey(user))) return null;
+        var tokens = Tokenize(line);
+        if (!tokens.Any(t => t.Operator)) return null;
+        var at = -1;
+        for (var i = 0; i < tokens.Count && at < 0; i++)
+            if (!tokens[i].Operator && tokens[i].Text == "sudo" && (i == 0 || tokens[i - 1].Operator && tokens[i - 1].Text is "|" or "||" or "&&" or ";" or "|&")) at = i;
+        if (at < 0) return null;
+        var words = tokens.Skip(at + 1).TakeWhile(t => !t.Operator).Select(t => t.Text).ToList();
+        var target = "root";
+        while (words.Count > 0 && words[0].StartsWith('-'))
+        {
+            if (words[0].Any(c => c is 'n' or 'k' or 'K' or 'S' or 'l' or 'v') && !words[0].StartsWith("--", StringComparison.Ordinal)) return null;
+            if (words[0] is "-u" or "-g" && words.Count > 1) { if (words[0] == "-u") target = words[1]; words.RemoveAt(0); }
+            words.RemoveAt(0);
+        }
+        if (words.Count == 0 || machine.FindUser(target) is null || target == user) return null;
+        var command = words[0].Contains('/') ? Full(words[0]) : (SbinPrograms.Contains(words[0]) ? "/sbin/" : "/bin/") + words[0];
+        if (machine.SudoDecision(user, string.Join(' ', words.Skip(1).Prepend(command)), target) is { NoPassword: true, Denied: false }) return null;
+        var tries = 0;
+        return Question("");
+
+        Result Question(string said) => Ask(said, $"[sudo] password for {user}: ", true, "", password =>
+        {
+            if (!machine.PasswordMatches(user, password) || machine.AccountRefusal(user) is not null)
+                return ++tries < 3 ? Question("Sorry, try again.\n") : Fail("sudo: 3 incorrect password attempts");
+            if (machine.SudoGrants(user).Count > 0) _sudoers.Add(SudoKey(user));
+            _sudoAnswered = true;
+            try { return Interpret(line, user, input); }
+            finally { _sudoAnswered = false; }
+        });
+    }
+
     private Result ListRules(string who, string? command)
     {
         if (command is not null)
             return machine.SudoDecision(who, command) is { Denied: false } || who == "root" ? new Result(command + "\n") : new Result("", 1);
         var grants = machine.SudoGrants(who);
         if (grants.Count == 0) return new Result($"User {who} is not allowed to run sudo on {machine.Name}.\n");
-        var text = new StringBuilder($"Matching Defaults entries for {who} on {machine.Name}:\n    !visiblepw, always_set_home, match_group_by_gid, always_query_group_plugin, env_reset, "
-            + "secure_path=/sbin\\:/bin\\:/usr/sbin\\:/usr/bin\n\n" + $"User {who} may run the following commands on {machine.Name}:\n");
+        var text = new StringBuilder($"Matching Defaults entries for {who} on {machine.Name}:\n    !visiblepw, always_set_home, match_group_by_gid, always_query_group_plugin,\n    env_reset, env_keep=\"COLORS DISPLAY HOSTNAME HISTSIZE KDEDIR LS_COLORS\",\n"
+            + "    env_keep+=\"MAIL PS1 PS2 QTDIR USERNAME LANG LC_ADDRESS LC_CTYPE\",\n    env_keep+=\"LC_COLLATE LC_IDENTIFICATION LC_MEASUREMENT LC_MESSAGES\",\n"
+            + "    env_keep+=\"LC_MONETARY LC_NAME LC_NUMERIC LC_PAPER LC_TELEPHONE\",\n    env_keep+=\"LC_TIME LC_ALL LANGUAGE LINGUAS _XKB_CHARSET XAUTHORITY\",\n"
+            + "    secure_path=/sbin\\:/bin\\:/usr/sbin\\:/usr/bin\n\n" + $"User {who} may run the following commands on {machine.Name}:\n");
         for (var i = 0; i < grants.Count;)
         {
-            var runAs = grants[i].RunAs;
+            var (runAs, rule) = (grants[i].RunAs, grants[i].Rule);
             text.Append("    (").Append(runAs.Replace(":", " : ", StringComparison.Ordinal)).Append(") ");
             var free = false;
-            for (var first = true; i < grants.Count && grants[i].RunAs == runAs; i++, first = false)
+            for (var first = true; i < grants.Count && grants[i].Rule == rule; i++, first = false)
             {
                 if (!first) text.Append(", ");
                 if (grants[i].NoPassword != free) text.Append((free = grants[i].NoPassword) ? "NOPASSWD: " : "PASSWD: ");
@@ -293,7 +336,9 @@ public sealed partial class SimCommands
             output.Append(chosen.Contains('G') ? string.Join(' ', groups.Select(g => names ? g : machine.RhcsaGid(g).ToString(CultureInfo.InvariantCulture)))
                 : chosen.Contains('u') ? names ? who : machine.RhcsaId(who).ToString(CultureInfo.InvariantCulture)
                 : chosen.Contains('g') ? names ? groups[0] : machine.RhcsaGid(groups[0]).ToString(CultureInfo.InvariantCulture)
-                : $"uid={machine.RhcsaId(who)}({who}) gid={Tagged(groups[0])} groups={string.Join(',', groups.Select(Tagged))}").Append('\n');
+                : $"uid={machine.RhcsaId(who)}({who}) gid={Tagged(groups[0])} groups={string.Join(',', groups.Select(Tagged))}"
+                    // About oneself, id adds the SELinux context of the login.
+                    + (operands.Count == 0 && JobPath is null ? " context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023" : "")).Append('\n');
         }
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
@@ -373,7 +418,8 @@ public sealed partial class SimCommands
         if (user != "root") return Fail($"visudo: {path}: Permission denied");
         if (check)
         {
-            var files = given is null ? machine.SudoFiles() : [path];
+            // The main file brings the ones it includes with it.
+            var files = path == SimMachine.SudoersPath ? machine.SudoFiles() : [path];
             var output = new StringBuilder();
             var errors = new StringBuilder();
             foreach (var each in files)

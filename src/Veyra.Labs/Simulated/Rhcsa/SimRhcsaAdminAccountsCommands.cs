@@ -83,9 +83,9 @@ public sealed partial class SimCommands
 
     // Only root can change the account files.
     private static Result? NotRoot(string command, string user, string file = "/etc/passwd") => user == "root" ? null
-        : Fail($"{command}: Permission denied.\n{command}: cannot lock {file}; try again later.");
+        : Fail($"{command}: Permission denied.\n{command}: cannot lock {file}; try again later.", file == "/etc/group" ? 10 : 1);
 
-    private static bool ValidName(string name) => AccountNamePattern().IsMatch(name) && !name.All(char.IsAsciiDigit);
+    private static bool ValidName(string name) => name is not ("." or "..") && AccountNamePattern().IsMatch(name) && !name.All(char.IsAsciiDigit);
 
     /// <summary>A date as chage and useradd -e take it, in days since 1970. -1 and nothing mean none (null).</summary>
     private bool ReadDay(string given, out int? day)
@@ -103,9 +103,19 @@ public sealed partial class SimCommands
             // As the real tools, a day or month that does not exist runs on into the next one.
             var (year, month, d) = (int.Parse(iso.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(iso.Groups[2].Value, CultureInfo.InvariantCulture),
                 int.Parse(iso.Groups[3].Value, CultureInfo.InvariantCulture));
-            if (year < 1970 || month > 99 || d > 99) return false;
+            if (year is < 1970 or > 9000 || month > 99 || d > 99) return false;
             day = (int)(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1) - DateTime.UnixEpoch).TotalDays;
         }
+        else if (SlashDate().Match(text) is { Success: true } slashes)
+        {
+            // Read as month/day/year, or year/month/day: 31/12/2030 is taken for the 31st month and ends up in July 2032.
+            var parts = slashes.Groups.Cast<Group>().Skip(1).Select(g => int.Parse(g.Value, CultureInfo.InvariantCulture)).ToArray();
+            var (year, month, d) = parts[0] > 999 ? (parts[0], parts[1], parts[2]) : (parts[2], parts[0], parts[1]);
+            if (year is < 1970 or > 9000 || month > 99 || d > 99) return false;
+            day = (int)(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1) - DateTime.UnixEpoch).TotalDays;
+        }
+        else if (DateTime.TryParseExact(text, ["d MMM yyyy", "MMM d yyyy", "d MMMM yyyy", "MMMM d yyyy", "MMMM d, yyyy", "MMM d, yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var named))
+            day = (int)(named - DateTime.UnixEpoch).TotalDays;
         else if (RelativeDate().Match(text) is { Success: true } relative && int.TryParse(relative.Groups[1].Value, out var count) && Math.Abs(count) < 10000)
         {
             var date = machine.Now.Date;
@@ -195,7 +205,7 @@ public sealed partial class SimCommands
         var shell = given.TryGetValue('s', out var s) ? s : defaults["SHELL"];
         var comment = given.GetValueOrDefault('c') ?? "";
         if (comment.Contains(':') || comment.Contains('\n')) return Fail($"useradd: invalid comment '{comment}'", 3);
-        if (shell.Length > 0 && !machine.Files.ContainsKey(SimMachine.UsrPath(shell)) && !shell.EndsWith("sh", StringComparison.Ordinal) && !SimMachine.IsNoLoginShell(shell))
+        if (shell.Length > 0 && !HasProgram(shell))
             said.Append($"useradd: Warning: missing or non-executable shell '{shell}'\n");
 
         if (ownGroup) machine.SaveGroup(new(name, gid, []));
@@ -264,6 +274,7 @@ public sealed partial class SimCommands
             ("password", 'p'), ("shell", 's'), ("uid", 'u'), ("lock", 'L'), ("unlock", 'U'), ("non-unique", 'o'), ("remove", 'r'));
         if (error is not null) return BadUsage("usermod", error, usage);
         if (operands is not [var name]) return Fail($"Usage: {usage}", 2);
+        if (machine.FindUser(name) is not { } account) return Fail($"usermod: user '{name}' does not exist", 6);
         if (options.Count == 0) return Fail($"usermod: no options\nUsage: {usage}", 2);
         var given = new Dictionary<char, string>();
         foreach (var (option, value) in options) given[option] = value;
@@ -271,7 +282,6 @@ public sealed partial class SimCommands
             return Fail($"usermod: -{(given.ContainsKey('a') ? 'a' : 'r')} flag is only allowed with the -G flag\nUsage: {usage}", 2);
         if (given.ContainsKey('m') && !given.ContainsKey('d')) return Fail($"usermod: -m flag is only allowed with the -d flag\nUsage: {usage}", 2);
         if (NotRoot("usermod", user) is { } no) return no;
-        if (machine.FindUser(name) is not { } account) return Fail($"usermod: user '{name}' does not exist", 6);
         var entry = machine.FindShadow(name) ?? machine.NewShadow(name, "!");
         var (next, shadow) = (account, entry);
         var said = new StringBuilder();
@@ -312,7 +322,7 @@ public sealed partial class SimCommands
         if (given.TryGetValue('s', out var shell))
         {
             next = next with { Shell = shell };
-            if (shell.Length > 0 && !SimMachine.IsNoLoginShell(shell) && !machine.Files.GetValueOrDefault("/etc/shells")!.Content.Split('\n').Contains(shell))
+            if (shell.Length > 0 && !HasProgram(shell))
                 said.Append($"usermod: Warning: missing or non-executable shell '{shell}'\n");
         }
         if (given.TryGetValue('c', out var comment))
@@ -559,7 +569,8 @@ public sealed partial class SimCommands
         return new Result("");
     }
 
-    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?\z")] private static partial Regex AccountNamePattern();
+    [GeneratedRegex(@"\A[A-Za-z0-9_.][A-Za-z0-9_.-]{0,31}\$?\z")] private static partial Regex AccountNamePattern();
     [GeneratedRegex(@"\A(\d{4})-(\d{1,2})-(\d{1,2})\z")] private static partial Regex IsoDate();
+    [GeneratedRegex(@"\A(\d{1,4})/(\d{1,2})/(\d{1,4})\z")] private static partial Regex SlashDate();
     [GeneratedRegex(@"\A([+-]?\d+)\s*(day|week|month|year)s?\z")] private static partial Regex RelativeDate();
 }

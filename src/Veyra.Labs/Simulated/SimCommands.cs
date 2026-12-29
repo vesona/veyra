@@ -117,7 +117,7 @@ public sealed partial class SimCommands(SimMachine start)
             var rest = Interpret(line[(cut + 1)..].Trim(), user);
             return new Result(started.Output + rest.Output, rest.Code, started.Error + rest.Error);
         }
-        if (machine.IsRhcsa && FullShell(line, user) is { } full) return full;
+        if (machine.IsRhcsa && (AskSudoFirst(line, user, input) ?? FullShell(line, user)) is { } full) return full;
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;
