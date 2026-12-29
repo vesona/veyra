@@ -8,6 +8,8 @@ public sealed partial class SimTerminal
     // What Ctrl+R is looking for, or null when it is not searching.
     private string? _search;
     private int _found;
+    // The rows below the prompt that the drawn line takes.
+    private int _rowsDrawn;
 
     /// <summary>Takes the line that was entered. Returns false when there is nothing to run yet.</summary>
     private bool Entered(ref string line)

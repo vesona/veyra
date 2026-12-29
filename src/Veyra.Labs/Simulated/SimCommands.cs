@@ -24,7 +24,7 @@ public sealed partial class SimCommands(SimMachine start)
     public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
-    internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(["apropos", "mandb", "whatis"]);
+    internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(["apropos", "mandb", "whatis"]);
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 

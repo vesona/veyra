@@ -72,7 +72,7 @@ public sealed partial class SimTerminal
             var (word, matches) = Completions(line);
             // With several matches Tab fills what they share, as bash does, so only that is shown.
             if (matches.Count > 1) ghost = Common(matches)[word.Length..];
-            else if (_history.LastOrDefault(h => h.Length > line.Length && h.StartsWith(line, StringComparison.Ordinal)) is { } earlier) ghost = earlier[line.Length..];
+            else if (_history.LastOrDefault(h => h.Length > line.Length && h.StartsWith(line, StringComparison.Ordinal) && !h.Contains('\n')) is { } earlier) ghost = earlier[line.Length..];
             else ghost = matches.Count == 1 ? matches[0][word.Length..] : "";
         }
         // One that would run onto the next row is not shown: the cursor could not be put back.
@@ -85,6 +85,7 @@ public sealed partial class SimTerminal
     /// <summary>Removes a suggestion before the line is left behind.</summary>
     private void ClearGhost()
     {
+        _rowsDrawn = 0;
         if (Suggest() && _cursor == _line.Length) _output("\x1b[K");
     }
 

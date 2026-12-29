@@ -75,6 +75,12 @@ public sealed partial class SimCommands
         return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => cell.PadRight(widths[i]))).TrimEnd() + "\n"));
     }
 
+    private static string Aligned(IReadOnlyList<string[]> rows, int[] right)
+    {
+        var widths = Enumerable.Range(0, rows[0].Length).Select(i => rows.Max(r => r[i].Length)).ToArray();
+        return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => right.Contains(i) ? cell.PadLeft(widths[i]) : cell.PadRight(widths[i]))).TrimEnd() + "\n"));
+    }
+
     private string MountOf(DiskSet disks, string device)
     {
         var path = DiskSet.PathOf(device);
@@ -88,15 +94,26 @@ public sealed partial class SimCommands
         var fs = args.Contains("-f") || args.Contains("--fs");
         var only = args.FirstOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal));
         if (only is not null && disks.Short(only).Length == 0 && !only.StartsWith("/dev/vda", StringComparison.Ordinal)) return Fail($"lsblk: {only}: not a block device", 32);
-        List<string[]> rows = [fs ? ["NAME", "FSTYPE", "LABEL", "UUID", "FSAVAIL", "FSUSE%", "MOUNTPOINTS"] : ["NAME", "MAJ:MIN", "RM", "SIZE", "RO", "TYPE", "MOUNTPOINTS"]];
+        List<string[]> rows = [fs ? ["NAME", "FSTYPE", "FSVER", "LABEL", "UUID", "FSAVAIL", "FSUSE%", "MOUNTPOINTS"] : ["NAME", "MAJ:MIN", "RM", "SIZE", "RO", "TYPE", "MOUNTPOINTS"]];
         var minor = 0;
         void Add(string shown, string device, string numbers, long bytes, string type, string mounted)
         {
             if (!fs) { rows.Add([shown, numbers, "0", Binary(bytes), "0", type, mounted]); return; }
-            var sig = disks.Signatures.GetValueOrDefault(device);
-            var usage = mounted.StartsWith('/') ? SpaceOn(disks, device) : ((long Size, long Used, long Available)?)null;
-            rows.Add([shown, sig?.Type ?? "", sig?.Label ?? "", sig?.Uuid ?? "", usage is { } u ? Binary(u.Available * 1024) : "",
-                usage is { } v ? Percent(v.Used, v.Available) : "", mounted]);
+            // The system's own partitions are not among the practice disks, so what they hold is written out here.
+            var (kind, label, uuid, avail, used) = device switch
+            {
+                "vda2" => ("vfat", "EFI", "07AF-A9AC", "191M", "5%"),
+                "vda3" => ("swap", "", "5b9e1c3a-6f0e-4d0a-9a51-2f4f7a1d8c22", "", ""),
+                "vda4" => ("xfs", "rocky", "726bc781-b6f1-49ed-b938-17929071430d", "16G", "10%"),
+                _ => ("", "", "", "", ""),
+            };
+            if (disks.Signatures.GetValueOrDefault(device) is { } sig)
+            {
+                (kind, label, uuid) = (sig.Type, sig.Label, sig.Uuid);
+                if (mounted.StartsWith('/') && SpaceOn(disks, device) is var usage) (avail, used) = (Binary(usage.Available * 1024), Percent(usage.Used, usage.Available));
+            }
+            var version = kind switch { "ext4" => "1.0", "vfat" => "FAT32", "swap" => "1", _ => "" };
+            rows.Add([shown, kind, version, label, uuid, avail, used, mounted]);
         }
         if (only is null || only == "/dev/vda")
         {
@@ -132,7 +149,8 @@ public sealed partial class SimCommands
             }
             if (whole) Volumes(disk.Name, "");
         }
-        return new Result(Table(rows));
+        // util-linux sets numbers to the right; names and words stay to the left.
+        return new Result(Aligned(rows, fs ? [4 + 1, 5 + 1] : [2, 3, 4]));
     }
 
     private Result ExamBlkid(List<string> args)

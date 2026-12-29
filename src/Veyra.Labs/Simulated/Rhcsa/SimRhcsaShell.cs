@@ -58,7 +58,8 @@ public sealed partial class SimCommands
 
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
-        RhcsaLogins(command, args, stdin, user)
+        RhcsaMore(command, args, stdin, user)
+        ?? RhcsaLogins(command, args, stdin, user)
         ?? Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
         ?? RhcsaManuals(command, args, stdin, user)
@@ -122,6 +123,9 @@ public sealed partial class SimCommands
         return new Result(said.ToString());
     }
 
+    // The links that make a unit start at boot.
+    private List<string> Wants(string name) => [.. machine.Files.Keys.Where(p => p.StartsWith(SimMachine.UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal))];
+
     private Result RhcsaSystemctl(List<string> args, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
@@ -164,12 +168,12 @@ public sealed partial class SimCommands
                     if (!machine.IsUnitEnabled(name))
                     {
                         machine.EnableUnit(name, true);
-                        said.Append($"Created symlink for {name} → {path}.\n");
+                        said.Append(string.Concat(Wants(name).Select(w => $"Created symlink '{w}' → '{path}'.\n")));
                     }
                     if (now && machine.StartUnit(name) is { } failed) { errors.Append(failed + "\n"); code = 1; }
                     break;
                 case "disable":
-                    if (machine.IsUnitEnabled(name)) said.Append($"Removed the symlink for {name}.\n");
+                    said.Append(string.Concat(Wants(name).Select(w => $"Removed '{w}'.\n")));
                     machine.EnableUnit(name, false);
                     if (now) machine.StopUnit(name);
                     break;

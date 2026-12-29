@@ -65,4 +65,30 @@ public sealed class SimRhcsaEverydayTests
     [InlineData("systemctl status ssh\t", "sshd.service ")]
     [InlineData("ls --almost\t", "--almost-all ")]
     public void Everyday_habits_work(string keys, string printed) => Typed(keys).Should().Contain(printed);
+
+    // The faint suggestion cannot show a command of several lines: it drew over the screen.
+    [Fact]
+    public void A_here_document_is_not_suggested_and_is_recalled_whole()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 100, 30, s => shown.Append(s), () => { }) { Suggest = () => true };
+        foreach (string key in (string[])["cat <<EOF\r", "hi\r", "EOF\r"])
+        {
+            terminal.Write(key);
+        }
+
+        shown.Clear();
+        foreach (char key in "cat ")
+        {
+            terminal.Write(key.ToString());
+        }
+
+        shown.ToString().Should().NotContain("EOF");
+        shown.Clear();
+        terminal.Write("\x1b[A");
+        terminal.Write("\x1b[B");
+        shown.ToString().Should().Contain("cat <<EOF\r\nhi\r\nEOF").And.Contain("\x1b[2A\r");
+    }
 }

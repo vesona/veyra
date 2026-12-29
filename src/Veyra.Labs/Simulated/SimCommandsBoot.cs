@@ -176,7 +176,9 @@ public sealed partial class SimCommands
         if (verb == "set-default")
         {
             machine.SetDefaultTarget(target);
-            return new Result($"Removed \"{BootLab.DefaultTarget}\".\nCreated symlink {BootLab.DefaultTarget} → {BootLab.TargetFolder}{target}.\n");
+            return new Result(machine.IsRhcsa
+                ? $"Removed '{BootLab.DefaultTarget}'.\nCreated symlink '{BootLab.DefaultTarget}' → '{BootLab.TargetFolder}{target}'.\n"
+                : $"Removed \"{BootLab.DefaultTarget}\".\nCreated symlink {BootLab.DefaultTarget} → {BootLab.TargetFolder}{target}.\n");
         }
         // Going on to the normal target starts what is enabled for it, as long as its disk is there.
         if (target is "multi-user.target" or "graphical.target" && MountsForStart())

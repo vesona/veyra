@@ -21,7 +21,18 @@ public sealed partial class SimCommands
     };
 
     /// <summary>The variables Tab can fill in after a "$".</summary>
-    internal IEnumerable<string> VariableNames() => Environment(User).Select(v => v.Name).Concat(_variables.Keys).Distinct().Order(StringComparer.Ordinal);
+    internal IEnumerable<string> VariableNames() => Environment(User).Select(v => v.Name).Concat(["HOSTNAME", "HOSTTYPE"]).Concat(_variables.Keys).Distinct().Order(StringComparer.Ordinal);
+
+    // What the shell itself says about a name it cannot run starts with "bash: ", and a path says the file is not there.
+    private Result AsLoginShell(List<string> args, Result result)
+    {
+        var name = args[0];
+        if (Nesting > 0 || result.Code is not (1 or 127)) return result;
+        if (args is ["sudo", var asked, ..] && result.Error == $"{asked}: command not found\n") return result with { Error = $"sudo: {asked}: command not found\n" };
+        if (result.Error != $"{name}: command not found\n") return result;
+        var why = name.Contains('/') && !machine.Files.ContainsKey(Follow(Full(name))) ? "No such file or directory" : "command not found";
+        return result with { Error = $"bash: {name}: {why}\n" };
+    }
 
     // Puts an alias in place of the command's name. bash does this only for what is typed, not in scripts.
     private void ExpandAlias(List<string> args)
