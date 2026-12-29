@@ -205,7 +205,11 @@ public sealed partial class SimTerminal : ITerminalSession
     {
         if (_commands.Pending is { Secret: true }) return;
         var back = _line.Length - _cursor;
-        _output("\r" + Prompt() + _line + "\x1b[K" + (back > 0 ? $"\x1b[{back}D" : Ghost()));
+        // A recalled here-document takes several rows: the next drawing starts again at its first.
+        var up = _rowsDrawn > 0 ? $"\x1b[{_rowsDrawn}A" : "";
+        var line = _line.ToString();
+        _rowsDrawn = line.Count(c => c == '\n');
+        _output(up + "\r" + Prompt() + line.Replace("\n", "\r\n") + "\x1b[J" + (back > 0 ? $"\x1b[{back}D" : Ghost()));
     }
 
     private void Recall(int index)
