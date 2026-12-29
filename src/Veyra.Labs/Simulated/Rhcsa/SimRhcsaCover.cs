@@ -58,6 +58,18 @@ public sealed partial class SimMachine
             case "rhcsa_cover_file":
                 Put(A("path"), A("text").Replace('+', ' ') + "\n", A("owner"), A("group"), A("mode"));
                 return true;
+            case "rhcsa_cover_journal":
+                MakeFolder("/var/log/journal", "root", "systemd-journal", "2755");
+                DecideJournal();
+                var yesterday = RhcsaCatalog.JournalErrors(step.Args).SelectMany(e =>
+                {
+                    var at = Now.Date.AddDays(-1) + TimeSpan.Parse(e.At, System.Globalization.CultureInfo.InvariantCulture);
+                    return new[] { (at, 6, "starting a run"), (at, 3, $"the run failed with error {e.Code}") };
+                });
+                NoteEarlier(A("name"), [.. yesterday]);
+                Note(A("name"), "starting a run");
+                Note(A("name"), $"the run failed with error {A("last")}", 3);
+                return true;
             default: return false;
         }
     }
@@ -77,6 +89,8 @@ public sealed partial class SimMachine
                     && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace(',', '\n');
             case "rhcsa_cover_sshd":
                 return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
+            case "rhcsa_cover_answer":
+                return Files.TryGetValue(A("path"), out var answer) && answer.Content.Trim() == A("text");
             case "rhcsa_cover_mode":
                 return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
             default: return null;

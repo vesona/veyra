@@ -15,9 +15,19 @@ public static partial class RhcsaCatalog
             "rhcsa_cover_job" => WriteFile("/usr/local/bin/" + A("name"), JobScript(A("name")), "755")
                 + WriteFile($"/etc/systemd/system/{A("name")}.service", JobUnit(A("name"))) + "systemctl daemon-reload\n",
             "rhcsa_cover_file" => WriteFile(A("path"), A("text").Replace('+', ' ') + "\n", A("mode")) + $"chown {A("owner")}:{A("group")} {A("path")}\n",
+            // Errors of yesterday, at three times of the day, and one of now. The clock is set back for them for a moment.
+            "rhcsa_cover_journal" => "mkdir -p /var/log/journal\nsystemd-tmpfiles --create --prefix /var/log/journal\njournalctl --flush\nsystemctl stop chronyd\nnow=$(date +%s)\n"
+                + string.Concat(JournalErrors(args).Select(e => $"date -s \"$(date -d @$(( now - 86400 )) +%F) {e.At}\" >/dev/null\n{LogError(A("name"), e.Code)}sleep 1\n"))
+                + $"date -s @$now >/dev/null\nsystemctl start chronyd\n{LogError(A("name"), A("last"))}journalctl --sync\n",
             _ => null,
         };
     }
+
+    /// <summary>What the program wrote yesterday, the earliest first.</summary>
+    internal static (string At, string Code)[] JournalErrors(IReadOnlyDictionary<string, string> args) =>
+        [("08:12", args["early"]), (args["at"], args["code"]), ("21:47", args["late"])];
+
+    private static string LogError(string name, string code) => $"logger -t {name} -p daemon.info \"starting a run\"\nlogger -t {name} -p daemon.err \"the run failed with error {code}\"\n";
 
     private static string? CoverCheck(string type, IReadOnlyDictionary<string, string> args)
     {
@@ -29,6 +39,7 @@ public static partial class RhcsaCatalog
             // In "args" and "says" a "+" stands for a space, and in "says" a "," for the end of a line.
             "rhcsa_cover_script" => $"test -x {A("path")} && out=$(runuser -u student -- {A("path")} {A("args").Replace('+', ' ')}) && test \"$(echo \"$out\" | tr \"\\n\" ,)\" = \"{A("says").Replace('+', ' ')},\"",
             "rhcsa_cover_sshd" => $"systemctl is-active --quiet sshd && sshd -T | grep -qix \"{A("setting")} {A("value")}\"",
+            "rhcsa_cover_answer" => $"test \"$(tr -d \"[:space:]\" < {A("path")})\" = \"{A("text")}\"",
             "rhcsa_cover_mode" => $"test \"$(stat -c %U:%G:%a {A("path")})\" = {A("owner")}:{A("group")}:{A("mode")}",
             _ => null,
         };

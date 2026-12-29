@@ -70,4 +70,24 @@ public sealed class SimRhcsaRescueTests
         shell.Run("");
         Assert.Equal("student", shell.Run("whoami").Output.Trim());
     }
+
+    [Fact]
+    public void The_journal_of_yesterday_can_be_searched_by_program_time_and_priority()
+    {
+        SimMachine machine = new SimulatedLab().Machine;
+        machine.Apply(new StepSpec
+        {
+            Op = "rhcsa_cover_journal",
+            Args = new() { ["name"] = "payroll-sync", ["at"] = "13:25", ["code"] = "4107", ["early"] = "4113", ["late"] = "4171", ["last"] = "4110" },
+        });
+        SimCommands shell = new(machine);
+        string Errors(string more) => shell.Run("sudo journalctl -q -t payroll-sync -p err -o cat " + more + " | grep -oE '[0-9]+$' | xargs").Output.Trim();
+        Assert.Equal("4113 4107 4171 4110", Errors(""));
+        Assert.Equal("4113 4107 4171", Errors("--since yesterday --until today"));
+        Assert.Equal("4107", Errors("--since \"$(date -d yesterday +%F) 13:00\" --until \"$(date -d yesterday +%F) 14:00\""));
+        Assert.Equal("4110", Errors("-n 1"));
+        Assert.Equal("2030-05-31", shell.Run("date -d 2030-05-31 +%F").Output.Trim());
+        Assert.Equal(shell.Run("date -d '-1 day' +%F").Output, shell.Run("date --date='1 day ago' +%F").Output);
+        Assert.Contains("invalid date", shell.Run("date -d someday").Error);
+    }
 }
