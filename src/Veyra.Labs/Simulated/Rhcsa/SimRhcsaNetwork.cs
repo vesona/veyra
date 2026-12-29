@@ -94,6 +94,8 @@ public sealed partial class SimMachine
     /// <summary>The profile's settings, under names such as "ipv4.addresses". Lists are joined by commas.</summary>
     internal IEnumerable<Dictionary<string, string>> Profiles() => Files.Keys
         .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
+        // NetworkManager passes over a file that others may read, since it can hold passwords.
+        .Where(p => (Files[p].Mode & Octal("077")) == 0)
         .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
 
     internal bool ProfileFileTaken(string id) => Files.ContainsKey($"{ProfileFolder}{id}.nmconnection");
@@ -351,7 +353,10 @@ public sealed partial class SimMachine
         "rhcsa_network_gateway" => ActiveOn(args["device"]) is { } g
             && (g.GetValueOrDefault("ipv4.gateway") == args["gateway"] || g.GetValueOrDefault("ipv6.gateway") == args["gateway"]),
         "rhcsa_network_dns" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
-        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])),
+        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"]))
+            && (!args.TryGetValue("device", out var card) || ActiveOn(card) is { } settings
+                && new[] { "ipv4", "ipv6" }.Any(f => Listed(settings.GetValueOrDefault(f + ".dns-search")).Contains(args["domain"]))),
+        "rhcsa_network_only_address" => AddressesOn(args["device"]).Where(a => !a.Contains(':')).ToList() is [var only] && SameAddress(only, args["address"]),
         "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
         "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],
         "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"],

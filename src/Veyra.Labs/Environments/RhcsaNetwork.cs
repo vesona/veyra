@@ -56,7 +56,10 @@ public static partial class RhcsaCatalog
             $"c=$(nmcli -g GENERAL.CONNECTION dev show {args["device"]}) && test \"$(nmcli -g {args.GetValueOrDefault("family", "ipv4")}.method con show \"$c\")\" = manual",
         "rhcsa_network_gateway" => $"{{ ip route; ip -6 route; }} | grep -qiw \"via {args["gateway"]} dev {args["device"]}\"",
         "rhcsa_network_dns" => $"grep -qx \"nameserver {args["server"]}\" /etc/resolv.conf",
-        "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}",
+        // Another card may search the same domain already, so a task can name the card whose settings must hold it.
+        "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}"
+            + (args.TryGetValue("device", out var card) ? $" && c=$(nmcli -g GENERAL.CONNECTION dev show {card}) && nmcli -g ipv4.dns-search,ipv6.dns-search con show \"$c\" | tr \", \" \"\\n\" | grep -qx {args["domain"]}" : ""),
+        "rhcsa_network_only_address" => $"test \"$(ip -o -4 addr show dev {args["device"]} | awk \"{{ print \\$4 }}\")\" = {args["address"]}",
         "rhcsa_network_hostname" => $"test \"$(cat /etc/hostname)\" = {args["name"]}",
         "rhcsa_network_resolves" => $"[ \"$(getent ahosts {args["name"]} | awk \"NR==1 {{print \\$1}}\")\" = {args["address"]} ]",
         "rhcsa_network_profile_untouched" => $"nmcli -g ipv4.addresses con show {args["name"]} | grep -qw {args["address"]}",
@@ -77,7 +80,8 @@ public static partial class RhcsaCatalog
         // The folders may be closed to root, as server exports usually are, so only the mount itself is judged.
         "rhcsa_network_automounted" =>
             $"systemctl is-enabled -q autofs && ! grep -v ^# /etc/fstab | grep -qw {args["target"]} && {{ ls {args["target"]}/. >/dev/null 2>&1; "
-            + $"findmnt -n -t nfs,nfs4 -o SOURCE {args["target"]} | grep -q \":{args["source"].Split(':')[^1]}/*$\"; }}",
+            + $"findmnt -n -t nfs,nfs4 -o SOURCE {args["target"]} | grep -q \":{args["source"].Split(':')[^1]}/*$\"; }}"
+            + (args.GetValueOrDefault("writable") == "yes" ? $" && findmnt -n -t nfs,nfs4 -o OPTIONS {args["target"]} | grep -qw ^rw" : ""),
         "rhcsa_network_connection" => $"test \"$(nmcli -g GENERAL.CONNECTION dev show {args["device"]})\" = {args["name"]}",
         _ => null,
     };

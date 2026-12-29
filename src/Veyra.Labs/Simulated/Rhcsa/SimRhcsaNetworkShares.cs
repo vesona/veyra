@@ -231,7 +231,8 @@ public sealed partial class SimMachine
                     target = $"{folder}/{key}";
                 }
                 if (NetworkMounts().Any(m => m.Target == target)) return;
-                var options = words[1].StartsWith('-') ? words[1][1..] : "";
+                // -fstype=nfs says what the map would take anyway.
+                var options = words[1].StartsWith('-') ? string.Join(',', words[1][1..].Split(',').Where(o => o is not ("fstype=nfs" or "fstype=nfs4"))) : "";
                 var source = words[^1].Replace("&", key, StringComparison.Ordinal);
                 var made = !Files.ContainsKey(target);
                 if (made) Files[target] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
@@ -288,7 +289,7 @@ public sealed partial class SimMachine
         // After a restart nothing is mounted until it is used.
         if (!IsUnitEnabled("autofs.service") || NfsFstab().Any(f => f.Target == target) || NetworkMounts().Any(m => m.Target == target)) return false;
         Automount(target + "/.");
-        return NetworkMounts().Any(m => m.Target == target && From(m.Source));
+        return NetworkMounts().Any(m => m.Target == target && From(m.Source) && (args.GetValueOrDefault("writable") != "yes" || m.Options.Split(',').Contains("rw")));
     }
 
     // "serverb:/share" and "serverb.lab.example:/share/" are the same share.
