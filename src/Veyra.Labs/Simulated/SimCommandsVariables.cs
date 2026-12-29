@@ -14,6 +14,15 @@ public sealed partial class SimCommands
     private int _substitutions;
     private readonly StringBuilder _substitutionErrors = new();
 
+    /// <summary>
+    /// Text without the control characters the prompt marks its words with. A learner who pastes one, or prints one with
+    /// $( ), must not be read as having written a variable or a pattern.
+    /// </summary>
+    private static string Unmarked(string text) => text.AsSpan().IndexOfAny(Marks) < 0 ? text : new string([.. text.Where(c => !Marks.Contains(c))]);
+
+    private static readonly System.Buffers.SearchValues<char> Marks = System.Buffers.SearchValues.Create(
+        [VarMark, VarEnd, HomeMark, StarMark, AnyMark, SetMark, SplitVarMark, SubMark, QuotedSubMark, SubEnd, FieldBreak, SumMark, OpenBrace, CloseBrace, CommaMark]);
+
     /// <summary>Reads $(command) or `command` at line[i], leaving i on its last character.</summary>
     private static string? Substitution(string line, ref int i, bool quoted)
     {
@@ -60,7 +69,7 @@ public sealed partial class SimCommands
             if (word[i] is not (SubMark or QuotedSubMark)) { result.Append(word[i]); continue; }
             var end = word.IndexOf(SubEnd, i + 1);
             var inner = word[(i + 1)..end];
-            var text = inner.StartsWith(SumMark) ? Arithmetic(inner[1..], user) : Capture(inner, user);
+            var text = inner.StartsWith(SumMark) ? Arithmetic(inner[1..], user) : Unmarked(Capture(inner, user));
             if (word[i] == SubMark && split)
                 foreach (var c in text) result.Append(c is ' ' or '\t' or '\n' ? FieldBreak : c);
             else result.Append(text);

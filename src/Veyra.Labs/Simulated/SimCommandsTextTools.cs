@@ -16,7 +16,7 @@ public sealed partial class SimCommands
         "uniq" => Uniq(args, stdin, user),
         "cut" => Cut(args, stdin, user),
         "tr" => Tr(args, stdin),
-        "find" => Find(args, user),
+        "find" => Find(args, user, stdin),
         "awk" => Awk(args, stdin, user),
         "jq" => Jq(args, stdin, user),
         "sqlite3" => Sqlite(args, stdin, user),
@@ -166,23 +166,16 @@ public sealed partial class SimCommands
         return source with { Output = text.ToString() };
     }
 
+    // Set while a command's input is a file, as in "wc < f": wc then knows its size before it counts.
+    private bool _inputIsFile;
+
     private Result Wc(List<string> args, string stdin, string user)
     {
-        var chosen = new HashSet<char>();
-        var files = new List<string>();
-        foreach (var a in args)
-        {
-            if (a is "--lines") chosen.Add('l');
-            else if (a is "--words") chosen.Add('w');
-            else if (a is "--bytes") chosen.Add('c');
-            else if (a.Length > 1 && a[0] == '-')
-                foreach (var o in a[1..])
-                {
-                    if (!"lwcmL".Contains(o)) return BadOption("wc", o);
-                    chosen.Add(o);
-                }
-            else files.Add(a);
-        }
+        var options = new GivenOptions();
+        if (ReadOptions("wc", args, "lwcmL", "", "lines=l words=w bytes=c chars=m max-line-length=L", options) is { } wrong) return wrong;
+        var chosen = options.Given.Select(o => o.Letter).ToHashSet();
+        var files = options.Operands;
+        var folders = false;
         if (chosen.Count == 0) chosen.UnionWith("lwc");
         var columns = "lwmcL".Where(chosen.Contains).ToList();
         int[] Count(string text) => columns.Select(c => c switch
@@ -200,12 +193,15 @@ public sealed partial class SimCommands
         foreach (var name in files.Count == 0 ? ["-"] : files)
         {
             var (content, error) = name == "-" ? (stdin, null) : Read(Full(name), user);
-            if (error is not null) { errors.Append($"wc: {name}: {error}\n"); continue; }
+            if (error is not null) errors.Append($"wc: {name}: {error}\n");
+            // A folder is counted all the same, as nothing.
+            if (error == "Is a directory") { folders = true; rows.Add((new int[columns.Count], name)); }
+            if (error is not null) continue;
             size += Encoding.UTF8.GetByteCount(content!);
             rows.Add((Count(content!), files.Count == 0 ? "" : name));
         }
         var width = columns.Count == 1 && files.Count <= 1 ? 1
-            : files.Count == 0 || files.Contains("-") ? 7 : size.ToString(CultureInfo.InvariantCulture).Length;
+            : folders || (files.Count == 0 || files.Contains("-")) && !_inputIsFile ? 7 : size.ToString(CultureInfo.InvariantCulture).Length;
         if (files.Count > 1)
             rows.Add((columns.Select((c, i) => c == 'L' ? rows.Select(r => r.Counts[i]).DefaultIfEmpty().Max() : rows.Sum(r => r.Counts[i])).ToArray(), "total"));
         var output = Join(rows.Select(r => string.Join(' ', r.Counts.Select(n => n.ToString(CultureInfo.InvariantCulture).PadLeft(width))) + (r.Name == "" ? "" : " " + r.Name)));
@@ -217,31 +213,19 @@ public sealed partial class SimCommands
     private Result Cut(List<string> args, string stdin, string user)
     {
         const string Help = "\nTry 'cut --help' for more information.";
-        string? delimiter = null, list = null;
-        var mode = ' ';
-        var onlyDelimited = false;
-        var files = new List<string>();
-        for (var i = 0; i < args.Count; i++)
-        {
-            var a = args[i];
-            if (a.StartsWith("--", StringComparison.Ordinal) && a.IndexOf('=') is var equals and > 0)
-                a = a[..equals] switch { "--delimiter" => "-d", "--fields" => "-f", "--characters" => "-c", "--bytes" => "-b", _ => a[..equals] } + a[(equals + 1)..];
-            else if (a == "--only-delimited") a = "-s";
-            if (a.Length < 2 || a[0] != '-') { files.Add(a); continue; }
-            if (a == "-s") { onlyDelimited = true; continue; }
-            var o = a[1];
-            if (o is not ('d' or 'f' or 'c' or 'b')) return BadOption("cut", o);
-            var value = a.Length > 2 ? a[2..] : i + 1 < args.Count ? args[++i] : null;
-            if (value is null) return Fail($"cut: option requires an argument -- '{o}'{Help}");
-            if (o == 'd') delimiter = value;
-            else if (mode != ' ') return Fail("cut: only one list may be specified" + Help);
-            else (mode, list) = (o, value);
-        }
-        if (list is null) return Fail("cut: you must specify a list of bytes, characters, or fields" + Help);
+        var options = new GivenOptions();
+        // O and C stand for the two long options that have no letter.
+        if (ReadOptions("cut", args, "snzC", "dfcbO", "delimiter=d fields=f characters=c bytes=b only-delimited=s zero-terminated=z output-delimiter=O complement=C", options) is { } wrong) return wrong;
+        var lists = options.Given.Where(o => o.Letter is 'f' or 'c' or 'b').ToList();
+        if (lists.Count > 1) return Fail("cut: only one type of list may be specified" + Help);
+        if (lists.Count == 0) return Fail("cut: you must specify a list of bytes, characters, or fields" + Help);
+        var (mode, list) = lists[0];
+        var delimiter = options.Of('d');
         if (delimiter is not null && mode != 'f') return Fail("cut: an input delimiter may be specified only when operating on fields" + Help);
+        if (options.Has('s') && mode != 'f') return Fail("cut: suppressing non-delimited lines makes sense\n\tonly when operating on fields" + Help);
         if (delimiter is { Length: > 1 }) return Fail("cut: the delimiter must be a single character" + Help);
         var ranges = new List<(int From, int To)>();
-        foreach (var part in list.Split(','))
+        foreach (var part in list.Split([',', ' ']))
         {
             var m = Regex.Match(part, @"\A(\d*)(-?)(\d*)\z");
             if (!m.Success || (m.Groups[1].Value == "" && m.Groups[3].Value == ""))
@@ -253,39 +237,52 @@ public sealed partial class SimCommands
             if (to < from) return Fail("cut: invalid decreasing range" + Help);
             ranges.Add((from, to));
         }
-        bool Wanted(int n) => ranges.Any(r => n >= r.From && n <= r.To);
+        bool Wanted(int n) => ranges.Any(r => n >= r.From && n <= r.To) != options.Has('C');
         var split = delimiter is null ? '\t' : delimiter.Length == 0 ? '\0' : delimiter[0];
-        var source = Input(files, stdin, user, n => $"cut: {n}");
-        var lines = Lines(source.Output);
+        var between = options.Of('O');
+        var end = options.Has('z') ? '\0' : '\n';
+        var source = Input(options.Operands, stdin, user, n => $"cut: {n}");
+        var lines = end == '\n' ? Lines(source.Output) : [.. source.Output.TrimEnd('\0').Split('\0')];
         var picked = mode != 'f'
-            ? lines.Select(l => new string(l.Where((_, i) => Wanted(i + 1)).ToArray()))
-            : lines.Where(l => !onlyDelimited || l.Contains(split))
-                .Select(l => !l.Contains(split) ? l : string.Join(split, l.Split(split).Where((_, i) => Wanted(i + 1))));
-        return source with { Output = Join(picked) };
+            ? lines.Select(Letters)
+            : lines.Where(l => !options.Has('s') || l.Contains(split))
+                .Select(l => !l.Contains(split) ? l : string.Join(between ?? split.ToString(), l.Split(split).Where((_, i) => Wanted(i + 1))));
+        return source with { Output = string.Concat(picked.Select(l => l + end)) };
+
+        // --output-delimiter stands between the ranges that were asked for, not between the letters.
+        string Letters(string line)
+        {
+            var text = new StringBuilder();
+            for (var i = 0; i < line.Length; i++)
+            {
+                if (!Wanted(i + 1)) continue;
+                var starts = !options.Has('C') && ranges.Exists(r => r.From == i + 1) && !ranges.Exists(r => r.From < i + 1 && r.To >= i + 1);
+                if (between is not null && text.Length > 0 && (starts || !Wanted(i))) text.Append(between);
+                text.Append(line[i]);
+            }
+            return text.ToString();
+        }
     }
 
     private static Result Tr(List<string> args, string stdin)
     {
         const string Help = "\nTry 'tr --help' for more information.";
-        bool delete = false, squeeze = false, complement = false;
-        var sets = new List<string>();
-        foreach (var a in args)
-        {
-            if (a.Length < 2 || a[0] != '-' || sets.Count > 0) { sets.Add(a); continue; }
-            foreach (var o in a[1..])
-            {
-                if (o == 'd') delete = true;
-                else if (o == 's') squeeze = true;
-                else if (o is 'c' or 'C') complement = true;
-                else return BadOption("tr", o);
-            }
-        }
+        var options = new GivenOptions();
+        if (ReadOptions("tr", args, "dscCt", "", "delete=d squeeze-repeats=s complement=c truncate-set1=t", options, stops: true) is { } wrong) return wrong;
+        var (delete, squeeze, complement) = (options.Has('d'), options.Has('s'), options.Has('c') || options.Has('C'));
+        var sets = options.Operands;
         if (sets.Count == 0) return Fail("tr: missing operand" + Help);
         if (sets.Count == 1 && delete == squeeze)
             return Fail($"tr: missing operand after ‘{sets[0]}’\nTwo strings must be given when {(delete ? "both deleting and squeezing repeats" : "translating")}.{Help}");
         if (sets.Count > 2 || (sets.Count == 2 && delete && !squeeze)) return Fail($"tr: extra operand ‘{sets[^1]}’{Help}");
+        if (sets.Select(TrBackwards).FirstOrDefault(r => r is not null) is { } backwards)
+            return Fail($"tr: range-endpoints of '{backwards}' are in reverse collating sequence order");
         var from = TrSet(sets[0]);
-        var to = sets.Count > 1 ? TrSet(sets[1]) : "";
+        // "[x*]" fills the second set up to the length of the first, and "[x*3]" is xxx.
+        var to = sets.Count > 1 ? Regex.Replace(sets[1], @"\[(\\?.)\*(\d*)\]", m => string.Concat(Enumerable.Repeat(m.Groups[1].Value,
+            m.Groups[2].Value.Length > 0 && Whole(m.Groups[2].Value, out var times) && times > 0 ? Math.Min(times, 1000) : Math.Max(0, from.Length - TrSet(sets[1].Remove(m.Index, m.Length)).Length)))) : "";
+        to = TrSet(to);
+        if (options.Has('t') && to.Length < from.Length && to.Length > 0) from = from[..to.Length];
         bool First(char c) => from.Contains(c) != complement;
         IEnumerable<char> text = stdin;
         if (delete) text = text.Where(c => !First(c));
@@ -303,10 +300,15 @@ public sealed partial class SimCommands
         return new Result(squeezed.ToString());
     }
 
+    // A range such as z-a, or null when there is none.
+    private static string? TrBackwards(string set) =>
+        Regex.Matches(Regex.Replace(set, @"\[:\w+:\]|\\.", "\n"), "([a-zA-Z0-9])-([a-zA-Z0-9])").FirstOrDefault(m => m.Groups[1].Value[0] > m.Groups[2].Value[0])?.Value;
+
     /// <summary>Expands the ranges, classes and escapes of a tr set.</summary>
     private static string TrSet(string set)
     {
         var ascii = Enumerable.Range(0, 128).Select(i => (char)i).ToList();
+        set = Regex.Replace(set, @"\[=(.)=\]", "$1");
         set = Regex.Replace(set, @"\[:(upper|lower|digit|alpha|alnum|space|punct|blank|cntrl|xdigit|graph|print):\]", m => new string(ascii.Where(c => m.Groups[1].Value switch
         {
             "upper" => char.IsAsciiLetterUpper(c),
@@ -327,7 +329,16 @@ public sealed partial class SimCommands
         {
             if (set[i] != '\\' || i + 1 >= set.Length) { chars.Add((set[i], false)); continue; }
             var c = set[++i];
-            chars.Add((c switch { 'n' => '\n', 't' => '\t', 'r' => '\r', _ => c }, true));
+            // \101 is a character by its number in octal.
+            var end = i;
+            while (end < set.Length && end - i < 3 && set[end] is >= '0' and <= '7') end++;
+            if (end > i)
+            {
+                chars.Add(((char)(Convert.ToInt32(set[i..end], 8) & 0xFF), true));
+                i = end - 1;
+                continue;
+            }
+            chars.Add((c switch { 'n' => '\n', 't' => '\t', 'r' => '\r', 'a' => '\a', 'b' => '\b', 'f' => '\f', 'v' => '\v', _ => c }, true));
         }
         var result = new StringBuilder();
         for (var i = 0; i < chars.Count; i++)
@@ -346,43 +357,49 @@ public sealed partial class SimCommands
 
     private Result Nl(List<string> args, string stdin, string user)
     {
-        var all = args.Remove("-ba");
-        var bad = args.FirstOrDefault(a => a.Length > 1 && a[0] == '-');
-        if (bad is not null) return BadOption("nl", bad[1]);
-        var number = 0;
-        return Filter(args, stdin, user, n => $"nl: {n}",
-            lines => lines.Select(l => all || l.Length > 0 ? $"{++number,6}\t{l}" : "       ").ToList());
+        var options = new GivenOptions();
+        if (ReadOptions("nl", args, "p", "bdfhilnsvw", "body-numbering=b section-delimiter=d footer-numbering=f header-numbering=h line-increment=i join-blank-lines=l number-format=n no-renumber=p "
+            + "number-separator=s starting-line-number=v number-width=w", options) is { } wrong) return wrong;
+        var style = options.Of('b') ?? "t";
+        if (style is not ("a" or "t" or "n") && !style.StartsWith('p')) return Missing("nl", $"invalid body numbering style: ‘{style}’");
+        var format = options.Of('n') ?? "rn";
+        if (format is not ("ln" or "rn" or "rz")) return Missing("nl", $"invalid line numbering format: ‘{format}’");
+        int width = 6, step = 1, number = 1;
+        if (options.Of('w') is { } w && (!Whole(w, out width) || width is 0 or > 1000)) return Fail($"nl: invalid line number field width: ‘{w}’");
+        if (options.Of('i') is { } by && !int.TryParse(by, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out step)) return Fail($"nl: invalid line number increment: ‘{by}’");
+        if (options.Of('v') is { } from && !int.TryParse(from, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number)) return Fail($"nl: invalid starting line number: ‘{from}’");
+        var separator = options.Of('s') ?? "\t";
+        var pattern = style[0] == 'p' ? PosixPattern.Compile(style[1..], false, PatternReader.Grep, out _) : null;
+        return Filter(options.Operands, stdin, user, n => $"nl: {n}", lines => lines.Select(line =>
+        {
+            if (!(style[0] switch { 'a' => true, 't' => line.Length > 0, 'p' => pattern?.IsMatch(line) == true, _ => false }))
+                return new string(' ', width + separator.Length) + line;
+            var shown = number.ToString(CultureInfo.InvariantCulture);
+            number = unchecked(number + step);
+            return (format switch { "ln" => shown.PadRight(width), "rz" => shown.PadLeft(width, '0'), _ => shown.PadLeft(width) }) + separator + line;
+        }).ToList());
     }
 
     private Result Column(List<string> args, string stdin, string user)
     {
-        var table = false;
-        string? separators = null;
-        var files = new List<string>();
-        for (var i = 0; i < args.Count; i++)
-        {
-            var a = args[i];
-            if (a is "-t" or "--table") table = true;
-            else if (a.StartsWith("-s") || a.StartsWith("-ts"))
-            {
-                table |= a.StartsWith("-ts");
-                var value = a[(a.IndexOf('s') + 1)..];
-                if (value == "" && ++i >= args.Count) return Fail("column: option requires an argument -- 's'\nTry 'column --help' for more information.");
-                separators = value == "" ? args[i] : value;
-            }
-            else if (a.Length > 1 && a[0] == '-') return BadOption("column", a[1]);
-            else files.Add(a);
-        }
-        var source = Input(files, stdin, user, n => $"column: {n}");
+        var options = new GivenOptions();
+        if (ReadOptions("column", args, "txenL", "sNocR", "table=t separator=s output-separator=o table-columns=N output-width=c table-right=R fillrows=x", options) is { } wrong) return wrong;
+        var separators = options.Of('s');
+        var source = Input(options.Operands, stdin, user, n => $"column: {n}");
         var lines = Lines(source.Output).Where(l => l.Trim().Length > 0).ToList();
-        if (table)
+        if (options.Has('t'))
         {
             var rows = lines.Select(l => separators is null
                 ? l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
                 : l.Split(separators.ToCharArray())).ToList();
+            if (options.Of('N') is { } names) rows.Insert(0, names.Split(','));
             var widths = Enumerable.Range(0, rows.Select(r => r.Length).DefaultIfEmpty().Max())
                 .Select(c => rows.Max(r => c < r.Length ? r[c].Length : 0)).ToList();
-            return source with { Output = Join(rows.Select(r => string.Concat(r.Select((v, c) => c == r.Length - 1 ? v : v.PadRight(widths[c] + 2))))) };
+            var right = (options.Of('R') ?? "").Split(',').Select(n => Whole(n, out var number) ? number - 1 : -1).ToHashSet();
+            var gap = options.Of('o') ?? "  ";
+            // Every row gets all the columns, so a short one is filled up to where the last begins.
+            return source with { Output = Join(rows.Select(r => string.Join(gap, widths.Select((width, c) => (Text: c < r.Length ? r[c] : "", width, c))
+                .Select(v => right.Contains(v.c) ? v.Text.PadLeft(v.width) : v.c == widths.Count - 1 ? v.Text : v.Text.PadRight(v.width))))) };
         }
         if (lines.Count == 0) return source with { Output = "" };
         // Without -t the lines fill an 80 column screen downwards, padded with tabs.

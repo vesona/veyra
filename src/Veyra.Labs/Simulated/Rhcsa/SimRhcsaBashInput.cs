@@ -19,14 +19,15 @@ internal static partial class BashInput
         var open = 0;
         foreach (Match match in BlockWord().Matches(bare))
             open += match.Groups[1].Value is "fi" or "done" or "esac" or "}" ? -1 : 1;
-        return open > 0;
+        // An open bracket waits too, but in a case the ")" of a pattern closes nothing.
+        return open > 0 || (!CaseWord().IsMatch(bare) && bare.Count(c => c == '(') > bare.Count(c => c == ')'));
     }
 
     /// <summary>The lines typed so far with the next one, joined the way bash keeps them.</summary>
     public static string Join(string before, string next)
     {
         var (bare, quote, heredoc) = Scan(before);
-        if (quote != '\0' || heredoc || HereStart().IsMatch(bare) || bare.TrimStart().StartsWith("case ", StringComparison.Ordinal))
+        if (quote != '\0' || heredoc || HereStart().IsMatch(bare) || CaseWord().IsMatch(bare))
             return before + "\n" + next;
         if (TrailingBackslash(before)) return before[..^1] + next;
         var end = before.TrimEnd();
@@ -55,8 +56,8 @@ internal static partial class BashInput
         {
             if (waiting.Count > 0)
             {
-                var (end, tabs) = waiting.Peek();
-                if ((tabs ? line.TrimStart('\t') : line) == end) waiting.Dequeue();
+                var (last, tabs) = waiting.Peek();
+                if ((tabs ? line.TrimStart('\t') : line) == last) waiting.Dequeue();
                 continue;
             }
             var start = bare.Length;
@@ -70,6 +71,12 @@ internal static partial class BashInput
                     bare.Append('_');
                 }
                 else if (c is '\'' or '"') { quote = c; bare.Append('_'); }
+                else if (c == '(' && line[i..].StartsWith("((", StringComparison.Ordinal) && line.IndexOf("))", i, StringComparison.Ordinal) is > 0 and var end)
+                {
+                    // << in a sum moves bits; it starts no here-document.
+                    bare.Append('_', end + 2 - i);
+                    i = end + 1;
+                }
                 else if (c == '\\') { i++; bare.Append("__"); }
                 else if (c == '#' && (i == 0 || line[i - 1] is ' ' or '\t' or ';')) break;
                 else bare.Append(c);
@@ -113,7 +120,10 @@ internal static partial class BashInput
         return missing.Length > 0 ? (null, missing) : (expanded, "");
     }
 
-    [GeneratedRegex(@"(?:^|[;&|\n]|\b(?:then|do|else)\b)\s*(if|for|while|until|case|\{|\}|fi|done|esac)(?=$|[\s;])")]
+    [GeneratedRegex(@"\bcase\s")]
+    private static partial Regex CaseWord();
+
+    [GeneratedRegex(@"(?<=(?:^|[;&|\n(){]|\b(?:then|do|else)\b|\bfunction\s+\w+)\s*)(if|for|while|until|case|\{|\}|fi|done|esac)(?=$|[\s;])")]
     private static partial Regex BlockWord();
 
     [GeneratedRegex(@"(?<!<)<<(?!<)")]
@@ -125,7 +135,7 @@ internal static partial class BashInput
     [GeneratedRegex(@"(?:\||&&|;|\{|\(|\bthen|\bdo|\belse)$")]
     private static partial Regex JoinsWithSpace();
 
-    [GeneratedRegex(@"'[^']*'|(?<![^\s;])#[^\n]*|\\.|\[!(?=.*\])|\$\{?!|!(?<event>!|\$|\*|-?\d+|[A-Za-z_./][\w./-]*)")]
+    [GeneratedRegex(@"'[^']*'|\\.|(?<![^\s;])#[^\n]*|(?<![\[{$])!(?<event>!|\$|\*|-?\d+|[A-Za-z_./][\w./-]*)")]
     private static partial Regex Event();
 
     [GeneratedRegex(@"(?:'[^']*'|""(?:\\.|[^""\\])*""|\\.|[^\s'""\\])+")]

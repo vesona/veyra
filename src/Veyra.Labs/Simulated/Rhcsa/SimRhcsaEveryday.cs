@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>Everyday commands a Rocky learner types that no other practice area owns.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "unalias", "whereis"];
+    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "sha1sum", "sha384sum", "sha512sum", "unalias", "whereis"];
 
     // What a fresh Rocky account has, from /etc/profile.d and its .bashrc.
     private static readonly Dictionary<string, string> CommonAliases = new(StringComparer.Ordinal)
@@ -53,7 +53,10 @@ public sealed partial class SimCommands
         "alias" => AliasCommand(args),
         "unalias" => Unalias(args),
         "cal" => Calendar(args),
-        "md5sum" => Md5(args, user),
+        "md5sum" => Md5(args, stdin, user),
+        "sha1sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA1.HashData(bytes))),
+        "sha384sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA384.HashData(bytes))),
+        "sha512sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA512.HashData(bytes))),
         "whereis" => WhereIs(args),
         "touch" when args is ["-t" or "-d", _, _, ..] => TouchAt(args, user),
         _ => null,
@@ -120,21 +123,10 @@ public sealed partial class SimCommands
         return lines;
     }
 
-    private Result Md5(List<string> args, string user)
-    {
-        var output = new StringBuilder();
-        var errors = new StringBuilder();
-        foreach (var name in args.Where(a => !a.StartsWith('-')))
-        {
-            var (content, error) = Read(Full(name), user);
-            if (error is not null) { errors.Append(CultureInfo.InvariantCulture, $"md5sum: {name}: {error}\n"); continue; }
 #pragma warning disable CA5351 // It is what md5sum computes; nothing is protected by it.
-            var sum = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(content!)));
+    private Result Md5(List<string> args, string stdin, string user) =>
+        Checksums("md5sum", args, stdin, user, bytes => Convert.ToHexStringLower(MD5.HashData(bytes)));
 #pragma warning restore CA5351
-            output.Append(CultureInfo.InvariantCulture, $"{sum}  {name}\n");
-        }
-        return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
-    }
 
     private Result WhereIs(List<string> args)
     {
@@ -167,8 +159,8 @@ public sealed partial class SimCommands
             if (!DateTime.TryParseExact(digits + seconds, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
                 return Fail($"touch: invalid date format ‘{stamp}’");
         }
-        else if (!DateTime.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
-            return Fail($"touch: invalid date format ‘{stamp}’");
+        else if (ReadTime(stamp) is { } read) time = read;
+        else return Fail($"touch: invalid date format ‘{stamp}’");
 
         var names = args.Skip(2).ToList();
         var result = Touch(names, user, create: true);

@@ -18,7 +18,6 @@ public sealed partial class SimMachine
     // A repair target that was saved as the default, or on the kernel's saved line, is where every start ends.
     private string? SavedRescue()
     {
-        if (!AtConsole) return null;
         var named = KernelArgs().Split(' ').FirstOrDefault(w => w.StartsWith("systemd.unit=", StringComparison.Ordinal))?["systemd.unit=".Length..] ?? DefaultTargetName;
         return named is "rescue.target" or "emergency.target" ? named : null;
     }
@@ -36,10 +35,12 @@ public sealed partial class SimMachine
         StopAtRescue(target);
     }
 
-    internal void LeaveRescue()
+    /// <summary>Goes on from the repair shell to a target. Where that is a repair target too, the server asks for the password again.</summary>
+    internal void LeaveRescue(string target)
     {
         SetBootStage("");
-        StartServices();
+        if (target is "rescue.target" or "emergency.target") StopAtRescue(target);
+        else StartServices();
     }
 
     private bool ApplyCoverTask(StepSpec step)
@@ -107,32 +108,36 @@ public sealed partial class SimCommands
 
     private static string Welcome(string target) =>
         $"You are in {target[..^".target".Length]} mode. After logging in, type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot, or \"exit\"\nto continue bootup.\n"
-        + (target == "emergency.target" ? "(On a real server / is read-only here until you run mount -o remount,rw /.)\n" : "") + AskRoot;
+        + (target == "emergency.target" ? "(On a real server / is read-only here until you run mount -o remount,rw /.)\n" : "")
+        + "(Here, type ctrl-d for Control-D, or reset to go back to the boot menu.)\n" + AskRoot;
 
-    // The boot menu's line ended in words that ask for one of the two repair targets.
-    private Result StartRescue(string words)
+    // The boot menu's line named a target for this one start. systemd goes to the rescue target when it does not know the name.
+    private Result StartInto(string target, string words)
     {
-        var target = words.Split(' ').Any(w => w is "emergency" or "systemd.unit=emergency.target") ? "emergency.target" : "rescue.target";
-        machine.Reboot(target);
+        var started = Restarted("... starting Linux ...\n", BootLab.Targets.Contains(target) ? target : "rescue.target");
         machine.Files["/proc/cmdline"].Content = $"{machine.Files["/proc/cmdline"].Content.TrimEnd()} {words}\n";
-        return new Result("... starting Linux ...\n" + BootMessage());
+        return started;
     }
 
     private Result RescuePassword(string typed)
     {
-        if (typed.Trim().Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Trim().Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase)) return LeaveRescue();
+        if (typed.Trim() == "reset")
+        {
+            machine.SetBootStage("grub");
+            return new Result(GrubMenu());
+        }
+        if (typed.Trim().Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Trim().Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase)) return LeaveRescue(machine.DefaultTargetName);
         if (!machine.PasswordMatches("root", typed)) return new Result("Login incorrect\n\n" + AskRoot);
         machine.SetBootStage("rescue " + machine.BootStage.Split(' ')[1]);
         Cwd = Home;
         return new Result("");
     }
 
-    // Leaving the repair shell goes on to the default target.
-    private Result LeaveRescue()
+    private Result LeaveRescue(string target)
     {
-        machine.LeaveRescue();
+        machine.LeaveRescue(target);
         Cwd = Home;
-        return new Result($"... {machine.Name} goes on starting ...\nYou are logged in as {SimMachine.Learner}.\n");
+        return new Result(BootMessage() is { Length: > 0 } stopped ? stopped : $"... {machine.Name} goes on starting ...\nYou are logged in as {SimMachine.Learner}.\n");
     }
 
     /// <summary>Going to a repair target and back with systemctl. Null leaves the line to the other verbs.</summary>
@@ -149,7 +154,7 @@ public sealed partial class SimCommands
         if (words is ["is-active", var asked] && asked.EndsWith(".target", StringComparison.Ordinal))
             return machine.IsTargetActive(asked) || !machine.InRescue && TargetList().Output.Contains($" {asked} ", StringComparison.Ordinal) ? new Result("active\n") : new Result("inactive\n", 3);
         if (user != "root" || target.Length == 0) return null;
-        if (machine.InRescue && target is "multi-user.target" or "graphical.target") return machine.InRescue ? LeaveRescue() : null;
+        if (machine.InRescue && BootLab.Targets.Contains(target)) return LeaveRescue(target);
         if (!machine.AtConsole || target is not ("rescue.target" or "emergency.target")) return null;
         LeaveAll();
         machine.IsolateRescue(target);

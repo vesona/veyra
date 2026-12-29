@@ -25,7 +25,6 @@ public sealed partial class SimMachine
                 Put($"{UnitFolder}{errors}.service", RhcsaCatalog.OneShotUnit(errors));
                 EnableUnit(errors + ".service", true);
                 StartUnit(errors + ".service");
-                SettleOneshots();
                 return true;
             case "rhcsa_system_volatile_journal":
                 Put("/etc/systemd/journald.conf", "[Journal]\nStorage=volatile\n");
@@ -94,7 +93,7 @@ public sealed partial class SimMachine
             case "rhcsa_system_tuned":
                 return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
-            case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Arg("minute"), Arg("hour"), Arg("days"));
+            case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), WeekDays(Arg("days")));
             case "rhcsa_system_cron_line":
                 return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
             case "rhcsa_system_at":
@@ -112,14 +111,12 @@ public sealed partial class SimMachine
         }
     }
 
-    // "days" is a range of week days, 0 being Sunday. Every line for this program together must give exactly those times.
-    private bool CronMatches(string user, string path, string minute, string hour, string days)
+    // Every line for this program together must give exactly these times of day, on exactly these days.
+    private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on)
     {
         if (!IsUnitActive("crond.service") || !IsUnitEnabled("crond.service")) return false;
         var lines = CronLines().Where(l => l.User == user && l.Line.Contains(path, StringComparison.Ordinal)).Select(l => l.Line).ToList();
         if (lines.Count == 0) return false;
-        var ends = days.Split('-');
-        var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
         // Four whole weeks from a Sunday, checked at the times that could matter.
         var sunday = new DateTime(2027, 1, 3);
         var due = new HashSet<DateTime>();
@@ -134,11 +131,11 @@ public sealed partial class SimMachine
                     if (!line.StartsWith('@') && (!SimCommands.CronField(words[0], m % 60, 0) || !SimCommands.CronField(words[1], m / 60, 1))) continue;
                     var at = sunday.AddDays(day).AddMinutes(m);
                     if (SimCommands.CronDue(line, at) is not null) due.Add(at);
-                    if (due.Count > 1000) return false;
+                    if (due.Count > 366 * minutes.Length * hours.Length) return false;
                 }
         }
-        var time = new TimeSpan(int.Parse(hour, CultureInfo.InvariantCulture), int.Parse(minute, CultureInfo.InvariantCulture), 0);
-        var wanted = Enumerable.Range(0, 364).Select(d => sunday.AddDays(d)).Where(d => (int)d.DayOfWeek >= first && (int)d.DayOfWeek <= last).Select(d => d + time).ToHashSet();
+        var wanted = Enumerable.Range(0, 364).Select(d => sunday.AddDays(d)).Where(on)
+            .SelectMany(d => hours.SelectMany(h => minutes.Select(m => d.AddMinutes(h * 60 + m)))).ToHashSet();
         return due.SetEquals(wanted);
     }
 

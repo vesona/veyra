@@ -61,7 +61,7 @@ public sealed partial class SimCommands
             || (c == 'd' && flags.Contains("--directory")) || (c == 'h' && flags.Contains("--human-readable"));
         var self = Has('d');
         var recurse = Has('R') || flags.Contains("--recursive");
-        var names = operands.Count == 0 ? ["."] : operands;
+        List<string> names = operands.Count == 0 ? ["."] : machine.IsRhcsa && !flags.Any(f => f.Contains('U')) ? [.. operands.Order(SimNameOrder.Instance)] : operands;
         var errors = new StringBuilder();
         var code = 0;
         var files = new List<(string Name, string Path)>();
@@ -77,6 +77,15 @@ public sealed partial class SimCommands
             }
             // A link to a folder is listed as the folder, unless -l asks about the link itself.
             var followed = Follow(path);
+            // "link/" is the folder behind the link, also for ls -ld, and -L asks about what is behind any link.
+            var behindLink = name.EndsWith('/') || Has('L') || flags.Contains("--dereference");
+            if (behindLink && WhyNotBehind(name, followed) is { } why)
+            {
+                errors.Append($"ls: cannot access '{name}': {why}\n");
+                code = 2;
+                continue;
+            }
+            if (behindLink) path = followed;
             if (!self && machine.Files.TryGetValue(followed, out var real) && real.IsDirectory && (machine.Files[path].Link is null || !Has('l')))
                 folders.Add((name, followed));
             else files.Add((name, path));
@@ -109,6 +118,11 @@ public sealed partial class SimCommands
         return new Result(text.ToString(), code, errors.ToString());
     }
 
+    /// <summary>Why a link cannot be followed to the end, or why a name with "/" behind it is no folder. Null when all is well.</summary>
+    private string? WhyNotBehind(string name, string followed) =>
+        !machine.Files.TryGetValue(followed, out var there) || there.Link is not null ? "No such file or directory"
+        : name.EndsWith('/') && !there.IsDirectory ? "Not a directory" : null;
+
     /// <summary>The order ls -t, -S and -r ask for; names are already in order.</summary>
     private List<(string Name, string Path)> Ordered(List<(string Name, string Path)> entries, Func<char, bool> has)
     {
@@ -131,7 +145,8 @@ public sealed partial class SimCommands
         var labels = has('Z') && machine.IsRhcsa;
         if (!has('l'))
         {
-            var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path)} " : "") + Marked(e)).ToList();
+            var contexts = labels ? entries.Select(e => machine.ContextOf(e.Path).Length).DefaultIfEmpty(0).Max() : 0;
+            var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path).PadLeft(contexts)} " : "") + Marked(e)).ToList();
             return shownNames.Count == 0 ? "" : has('1') || !_toTerminal ? Join(shownNames) : Columns(shownNames, 80);
         }
         var text = new StringBuilder();
@@ -142,10 +157,11 @@ public sealed partial class SimCommands
         var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
         var owners = rows.Select(r => r.File.Owner.Length).DefaultIfEmpty(1).Max();
         var groups = rows.Select(r => r.File.Group.Length).DefaultIfEmpty(1).Max();
+        var labelWidth = labels ? rows.Select(r => machine.ContextOf(r.Path).Length).DefaultIfEmpty(0).Max() : 0;
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

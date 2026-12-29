@@ -113,6 +113,13 @@ public sealed partial class SimCommands(SimMachine start)
 
     private Result Interpret(string line, string user, string input = "")
     {
+        // "sleep 30 & jobs": the first command stays behind as a job, and the rest of the line goes on.
+        if (machine.IsRhcsa && Nesting == 0 && ShellText.FirstJob(line) is >= 0 and var cut && StartJob(line[..(cut + 1)], user) is { } started)
+        {
+            var rest = Interpret(line[(cut + 1)..].Trim(), user);
+            return new Result(started.Output + rest.Output, rest.Code, started.Error + rest.Error);
+        }
+        if (machine.IsRhcsa && (AskSudoFirst(line, user, input) ?? WordOfThePrompt(line, user)) is { } answered) return answered;
         if ((machine.IsRhcsa || BashInput.HasHereDocument(line)) && FullShell(line, user) is { } full) return full;
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
@@ -200,6 +207,7 @@ public sealed partial class SimCommands(SimMachine start)
         if (args.Count == 0) return new Result("");
         var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
         var rest = args.Skip(1).ToList();
+        if (command is "cp" or "mv" or "install" && rest is not ["--help"] && TakePlacing(command, rest, user) is { } misplaced) return misplaced;
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         // The practice server, and Rocky Linux, answer some commands their own way.
@@ -218,6 +226,9 @@ public sealed partial class SimCommands(SimMachine start)
             case "sudo": return Sudo(rest, stdin, user);
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
+            // The practice server runs it as a real shell does: with its arguments, its input and what was exported.
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
+                return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
                 return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
@@ -262,7 +273,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "pwd": return new Result(Cwd + "\n");
             case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? "~", user);
             case "ls": return ListAll(operands, flags, user);
-            case "find": return Find(rest, user);
+            case "find": return Find(rest, user, stdin);
             case "touch":
                 var create = !flags.Any(f => f == "--no-create" || (!f.StartsWith("--") && f.Contains('c')));
                 return Touch(operands, user, create);
@@ -280,7 +291,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "cp":
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
+                var links = Has("L", "--dereference") ? false : Has("rRadP", "--recursive", "--archive", "--no-dereference");
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin));
                 var copied = Told(command, flags, operands, () => Copy(operands, user, how));
                 // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
                 if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
@@ -318,7 +330,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "diff": return Diff(rest, stdin, user);
             case "cmp": return Compare(operands, flags, user);
             case "tee": return Tee(operands, stdin, user, append: flags.Contains("-a"));
-            case "sha256sum": return Sha(operands, user);
+            case "sha256sum": return Checksums(command, rest, stdin, user, bytes => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
 
             // ---- the server: network, services, packages ----
             case "hostname": return Hostname(rest);
@@ -500,6 +512,7 @@ public sealed partial class SimCommands(SimMachine start)
             if (!machine.IsRhcsa && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
+            if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
             if (machine.Files.TryGetValue(path, out var file))
             {
@@ -530,6 +543,8 @@ public sealed partial class SimCommands(SimMachine start)
         foreach (var path in paths)
         {
             var (content, error) = path == "-" ? (stdin, null) : Read(Full(path), user);
+            // Full takes the "/" off, but "file/" asks for a folder.
+            if (error is null && path.EndsWith('/')) error = "Not a directory";
             if (error is null) output.Append(content);
             else errors.Append($"{tool}: {path}: {error}\n");
         }
@@ -573,6 +588,11 @@ public sealed partial class SimCommands(SimMachine start)
     private static Result Missing(string command, string what, int code = 1) => Fail($"{command}: {what}\nTry '{command} --help' for more information.", code);
 
     /// <summary>The options GNU coreutils would refuse, for the commands that read their options loosely here.</summary>
+    private static readonly string[] LsLongOptions = ["all", "almost-all", "author", "block-size", "classify", "color", "context", "dereference", "directory", "dired",
+        "escape", "file-type", "format", "full-time", "group-directories-first", "help", "hide", "human-readable", "hyperlink", "ignore", "ignore-backups", "indicator-style",
+        "inode", "kibibytes", "literal", "no-group", "numeric-uid-gid", "quote-name", "quoting-style", "recursive", "reverse", "show-control-chars", "si", "size", "sort",
+        "tabsize", "time", "time-style", "version", "width", "zero"];
+
     private static Result? UnknownOptions(string command, List<string> flags)
     {
         var known = command switch
@@ -591,6 +611,9 @@ public sealed partial class SimCommands(SimMachine start)
         if (known is null) return null;
         foreach (var flag in flags)
         {
+            if (command == "ls" && flag.StartsWith("--", StringComparison.Ordinal) && flag.Length > 2
+                && !LsLongOptions.Any(o => o.StartsWith(flag.Split('=')[0][2..], StringComparison.Ordinal)))
+                return Fail($"ls: unrecognized option '{flag}'\nTry 'ls --help' for more information.", 2);
             if (flag.StartsWith("--", StringComparison.Ordinal)) continue;
             // mkdir -m takes a value, which may be written against it.
             foreach (var letter in command == "mkdir" && flag.StartsWith("-m", StringComparison.Ordinal) ? "m" : flag[1..])

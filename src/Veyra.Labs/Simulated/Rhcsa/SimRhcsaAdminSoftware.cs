@@ -116,9 +116,11 @@ public sealed partial class SimMachine
         if (path.StartsWith(VendorUnits, StringComparison.Ordinal))
         {
             var unit = path[VendorUnits.Length..];
-            return UnitText(UnitDescriptions.GetValueOrDefault(unit, unit));
+            return UnitText(unit, UnitDescriptions.GetValueOrDefault(unit, unit));
         }
-        return PackageTexts.GetValueOrDefault(path) ?? $"{Stub}{package}\n";
+        // Every login reads the files in this folder, so what only names the package has to be a comment.
+        var mark = path.StartsWith("/etc/profile.d/", StringComparison.Ordinal) ? "# " : "";
+        return PackageTexts.GetValueOrDefault(path) ?? $"{mark}{Stub}{package}\n";
     }
 
     internal static bool IsProgramPath(string path) => path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal);
@@ -139,6 +141,8 @@ public sealed partial class SimMachine
             else if (!path.StartsWith(VendorUnits, StringComparison.Ordinal) || UnitFileOf(path[VendorUnits.Length..]) is null)
                 Put(path, PackagedText(package.Name, path), mode: IsProgramPath(path) ? "755" : "644");
         }
+        // The web server has an empty folder for its pages, which a list of files cannot show.
+        if (package.Name == "httpd") InstallHttpd();
     }
 
     /// <summary>Takes a package's files away. An edited settings file is kept under another name, as rpm does, and named in the answer.</summary>

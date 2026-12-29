@@ -85,7 +85,9 @@ public sealed partial class SimTerminal : ITerminalSession
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
-        _output("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.\r\n\r\n" + Prompt());
+        _output("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.\r\n\r\n"
+            // A server that is not up shows what its screen stopped at.
+            + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
     }
 
     private string ShortCwd()
@@ -116,7 +118,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private string Prompt()
     {
         if (_commands.Pending is { } asking) return asking.Prompt;
-        if (_atLines is not null) return "at> ";
+        if (_atLines is not null) return _typedFor is null ? "at> " : "";
         if (_more is not null) return "> ";
         if (_commands.ProgramPrompt is { } waiting) return waiting;
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
@@ -254,7 +256,9 @@ public sealed partial class SimTerminal : ITerminalSession
             if (!Entered(ref line)) return;
             line = line.Trim();
         }
-        if (!_commands.TypingRecoveryPassword) Remember(line);
+        // What a waiting command is given is not a command: it is kept as typed, and out of the history.
+        if (_atLines is not null) line = typed;
+        else if (!_commands.TypingRecoveryPassword) Remember(line);
         _commands.TypedLines = _history;
         if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
 

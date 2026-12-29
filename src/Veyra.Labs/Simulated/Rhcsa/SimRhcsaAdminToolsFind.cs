@@ -15,11 +15,14 @@ public sealed partial class SimCommands
                 _at += 2;
                 return TimeTest(option, _words[_at - 1]);
             }
-            // Files left behind by a deleted account carry a bare number that no account or group has.
-            if (option is "-nouser" or "-nogroup")
+            // The same as -print, into a file.
+            if (option == "-fprint" && _at + 1 < _words.Count)
             {
-                _at++;
-                return option == "-nouser" ? f => !machine.UserExists(f.File.Owner) : f => !machine.GroupExists(f.File.Group);
+                var list = shell.Full(_words[_at + 1]);
+                if (shell.Write(list, "", user, false) is { } why) return Wrong($"find: ‘{_words[_at + 1]}’: {why}");
+                _at += 2;
+                _hasAction = true;
+                return f => shell.Write(list, f.Shown + "\n", user, true) is null;
             }
             if (option != "-ls") return null;
             _at++;

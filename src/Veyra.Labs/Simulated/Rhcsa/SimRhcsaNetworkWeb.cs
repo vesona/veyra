@@ -34,11 +34,16 @@ public sealed partial class SimMachine
     {
         const string Failed = "Job for httpd.service failed because the control process exited with error code.\n"
             + "See \"systemctl status httpd.service\" and \"journalctl -xeu httpd.service\" for details.";
-        if (!Files.ContainsKey(WebConf)) return Failed;
+        if (HttpdFault() is { } fault)
+        {
+            var process = $"httpd[{NextPid()}]";
+            foreach (var line in fault.Split('\n')) Note(process, line, 3, "httpd.service");
+            return Failed;
+        }
         var ports = HttpdSettings("Listen").Select(v => int.TryParse(v[(v.LastIndexOf(':') + 1)..].Split(' ')[0], out var p) ? p : 0).Distinct().ToList();
         if (ports.Count == 0 || ports.Contains(0))
         {
-            Log("httpd", "no listening sockets available, shutting down");
+            Note($"httpd[{NextPid()}]", "no listening sockets available, shutting down", 3, "httpd.service");
             return Failed;
         }
         foreach (var port in ports)
@@ -46,10 +51,14 @@ public sealed partial class SimMachine
             var denied = false;
             SelinuxBind("httpd", port, ref denied);
             if (!denied) continue;
-            Log("httpd", $"(13)Permission denied: AH00072: make_sock: could not bind to address [::]:{port}");
+            var process = $"httpd[{NextPid()}]";
+            foreach (var line in (string[])[$"(13)Permission denied: AH00072: make_sock: could not bind to address [::]:{port}",
+                $"(13)Permission denied: AH00072: make_sock: could not bind to address 0.0.0.0:{port}", "no listening sockets available, shutting down", "AH00015: Unable to open logs"])
+                Note(process, line, 3, "httpd.service");
             return Failed;
         }
         Put(HttpdPorts, string.Join('\n', ports) + "\n");
+        LogHttpdStart();
         return null;
     }
 
@@ -127,6 +136,7 @@ public sealed partial class SimCommands
         if (server is null || !server.Listens("httpd", uri.Port)) return Refused();
         if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
         var (status, body) = server.HttpPage(uri.AbsolutePath);
+        server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
             + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
             + $"< HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\n< Server: Apache/2.4.63 (Rocky Linux)\n"

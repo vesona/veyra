@@ -68,7 +68,7 @@ public sealed partial class SimCommands
                 else missing.Add(spec);
             if (names.Count == 0 && have.Count == 0)
             {
-                errors.Append(o.Exclude.Any(p => Glob(p, spec)) ? $"All matches were filtered out by exclude filtering for argument: {spec}\n" : $"No match for argument: {spec}\n");
+                errors.Append(Excluded(o).Any(p => Glob(p, spec)) ? $"All matches were filtered out by exclude filtering for argument: {spec}\n" : $"No match for argument: {spec}\n");
                 missing.Add(spec);
             }
         }
@@ -267,8 +267,6 @@ public sealed partial class SimCommands
             if (s.Name != "kernel" || s.Act != Act.Upgrade) installed.RemoveAll(p => p.Name == s.Name);
             installed.Add(new(s.Name, s.Evr, s.Arch, s.Repo, reason, machine.Now));
             if (package is not null) machine.UnpackFiles(package);
-            // The web server's folders, configuration and unit, so that it serves pages once installed.
-            if (s.Name is "httpd") machine.InstallHttpd();
         }
         machine.SavePackages(installed);
         return warnings;

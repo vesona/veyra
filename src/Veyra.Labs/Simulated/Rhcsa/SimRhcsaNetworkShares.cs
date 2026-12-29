@@ -71,8 +71,10 @@ public sealed partial class SimMachine
         }
         foreach (var file in server.Files.Keys.Where(p => p.StartsWith(path + "/", StringComparison.Ordinal)).ToList())
             Files[target + file[path.Length..]] = Clone(server.Files[file]);
-        Put($"/var/lib/veyralab/was{target.Replace('/', '%')}", $"{Convert.ToString(folder.Mode, 8)} {folder.Owner} {folder.Group}\n");
+        Put($"/var/lib/veyralab/was{target.Replace('/', '%')}", $"{Convert.ToString(folder.Mode, 8)} {folder.Owner} {folder.Group} {folder.Label}\n");
         (folder.Mode, folder.Owner, folder.Group) = (remote.Mode, remote.Owner, remote.Group);
+        // A share brings no labels along. Everything in it has one type: nfs_t, or the one the context option names.
+        folder.Label = options.Split(',').FirstOrDefault(o => o.StartsWith("context=", StringComparison.Ordinal))?.Trim('"').Split(':').ElementAtOrDefault(2) ?? "nfs_t";
         var readOnly = export.ReadOnly || options.Split(',').Contains("ro");
         Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(readOnly ? "ro" : "rw")},relatime,vers=4.2,hard,proto=tcp,sec=sys\n");
         return null;
@@ -105,7 +107,10 @@ public sealed partial class SimMachine
         }
         var was = $"/var/lib/veyralab/was{target.Replace('/', '%')}";
         if (Files.TryGetValue(was, out var note) && Files.TryGetValue(target, out var folder) && note.Content.Split() is [var mode, var owner, var group, ..])
+        {
             (folder.Mode, folder.Owner, folder.Group) = (Octal(mode), owner, group);
+            folder.Label = note.Content.Split().ElementAtOrDefault(3) is { Length: > 0 } label ? label : null;
+        }
         Files.Remove(was);
         Files.Remove(MountRecord(target));
         return true;
@@ -231,8 +236,8 @@ public sealed partial class SimMachine
                     target = $"{folder}/{key}";
                 }
                 if (NetworkMounts().Any(m => m.Target == target)) return;
-                // -fstype=nfs says what the map would take anyway.
-                var options = words[1].StartsWith('-') ? string.Join(',', words[1][1..].Split(',').Where(o => o is not ("fstype=nfs" or "fstype=nfs4"))) : "";
+                // "-fstype=nfs4" is for automount itself and not handed to mount.
+                var options = words[1].StartsWith('-') ? string.Join(',', words[1][1..].Split(',').Where(o => !o.StartsWith("fstype=", StringComparison.Ordinal))) : "";
                 var source = words[^1].Replace("&", key, StringComparison.Ordinal);
                 var made = !Files.ContainsKey(target);
                 if (made) Files[target] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };

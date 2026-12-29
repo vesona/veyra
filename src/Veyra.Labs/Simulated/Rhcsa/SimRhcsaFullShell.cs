@@ -15,10 +15,14 @@ public sealed partial class SimCommands
 
     // Statements that need the whole shell although the prompt's own reader would not notice.
     private static readonly HashSet<string> ShellOnly = new(StringComparer.Ordinal)
-        { "{", ".", "source", "let", "declare", "typeset", "readonly", "local", "mapfile", "readarray", "trap", "getopts", "shopt" };
+        { "{", ".", "source", "let", "declare", "typeset", "readonly", "local", "mapfile", "readarray", "trap", "getopts", "shopt",
+            "set", "shift", "exec", "eval", "time", "wait", "printf", "select" };
 
     // The definitions of the functions typed or sourced so far, and declarations a plain name and value cannot hold.
     private string _functions = "", _declarations = "";
+
+    // "set" and "shopt" for what the learner changed, and the words "set -- A B" left in $1 and $2.
+    private string _options = "", _parameters = "";
 
     /// <summary>What has been typed at the terminal, which "history" shows.</summary>
     internal IReadOnlyList<string> TypedLines { get; set; } = [];
@@ -43,8 +47,9 @@ public sealed partial class SimCommands
     /// <summary>Runs lines in the interpreter as the shell at the prompt, and takes over what they leave behind.</summary>
     private Result AtPrompt(string line, string user)
     {
-        var before = $"cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}\n";
-        var after = $"\n{{ __code=$?; }} 2>/dev/null\nprintf '%s' {ShellQuote(StateMark)}; pwd; declare -p; echo {ShellQuote(StateMark.TrimEnd())}; declare -f; exit $__code\n";
+        var before = $"BASH_ARGV0=-bash; {ShellNumbers()}cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}{_parameters}{_options}\n";
+        var after = $"\n{{ __code=$?; __set=$-; __fail=$(set +o | grep \" pipefail\"); set +xefu; }} 2>/dev/null\nprintf '%s' {ShellQuote(StateMark)}; pwd; declare -p; echo {ShellQuote(StateMark.TrimEnd())}; declare -f; "
+            + $"echo {ShellQuote(StateMark.TrimEnd())}; echo \"set -- ${{@@Q}}\"; echo {ShellQuote(StateMark.TrimEnd())}; echo $__set; echo \"$__fail\"; shopt -p nullglob dotglob nocaseglob globstar failglob; exit $__code\n";
         var shell = Child(user);
         shell._aliases = _aliases;
         var host = new SimScriptHost(machine, shell, user, "", Spent);
@@ -66,10 +71,18 @@ public sealed partial class SimCommands
         return new Result(output, run.Code, error) { Mixed = run.Error.Length > 0 ? LineNamed().Replace(cut >= 0 ? mixed[..cut] : mixed, "bash: ") : null };
     }
 
-    private bool NeedsFullShell(string line) => BashInput.HasHereDocument(line)
+    private bool NeedsFullShell(string line) => (_options.Length > 0 && !TakesTheTerminal(line)) || BashInput.HasHereDocument(line) || ShellText.BeyondPrompt(line)
         || ChangedParameter().IsMatch(Quoted().Replace(line, "''"))
         || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || ShellOnly.Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
+        || (_declarations.Length > 0 && Declared().Matches(_declarations).Any(d => Regex.IsMatch(line, $@"\b{d.Groups["name"].Value}\b", RegexOptions.None, SimMachine.LongestMatch)))
         || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
+
+    // Programs that ask questions or fill the screen only work from the prompt itself.
+    private static bool TakesTheTerminal(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w is "sudo" || w.StartsWith('-')).FirstOrDefault()
+        is null or "vi" or "vim" or "nano" or "visudo" or "crontab" or "passwd" or "su" or "ssh" or "sftp" or "less" or "more" or "man" or "top" or "fdisk" or "parted" or "exit" or "logout" or "reboot";
+
+    /// <summary>What bash keeps in variables of its own, which the interpreter leaves empty. RANDOM is one number for the whole script.</summary>
+    private string ShellNumbers() => $"PPID=1999; SECONDS=0; RANDOM={(machine.Now.Ticks / TimeSpan.TicksPerSecond * 7919 + 12345) % 32768}; ";
 
     // The command behind "if", "then", "!" and the like.
     private static string Bare(string statement)
@@ -96,21 +109,32 @@ public sealed partial class SimCommands
     // The folder, then "declare -p", then the functions, as the interpreter printed them.
     private void TakeState(string state, string user)
     {
-        var parts = state.Split(StateMark, 2);
+        var parts = state.Split(StateMark, 4);
         var lines = parts[0].Split('\n', 2);
         if (lines[0].StartsWith('/') && lines[0] != Cwd) (_previous, Cwd) = (Cwd, lines[0]);
         _functions = parts.Length > 1 && parts[1].Trim().Length > 0 ? parts[1].TrimEnd('\n') + "\n" : "";
 
+        if (parts.Length > 3)
+        {
+            var given = parts[2].Trim('\n');
+            _parameters = given is "set --" or "set -- " or "" ? "" : given + "\n";
+            var kept = parts[3].Split('\n');
+            var letters = string.Concat(kept[0].Where("efux".Contains));
+            // -x comes last, or the lines before the learner's own would be shown too.
+            _options = string.Concat(kept.Skip(2).Where(l => l.StartsWith("shopt -s", StringComparison.Ordinal)).Select(l => l + "\n"))
+                + (kept[1].StartsWith("set -o", StringComparison.Ordinal) ? "set -o pipefail\n" : "") + (letters.Length > 0 ? $"set -{letters}\n" : "");
+        }
+
         var login = Environment(user).ToDictionary(v => v.Name, v => v.Value, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var kept = new StringBuilder();
+        var declared = new StringBuilder();
         foreach (Match entry in Declared().Matches(lines.Length > 1 ? lines[1] : ""))
         {
             var (flags, name, value) = (entry.Groups["flags"].Value, entry.Groups["name"].Value, entry.Groups["value"].Value);
             if (ShellsOwn().IsMatch(name)) continue;
             if (flags.Contains('a') || flags.Contains('A') || flags.Contains('r') || flags.Contains('i') || value.StartsWith("$'", StringComparison.Ordinal))
             {
-                kept.Append(entry.Value.TrimEnd('\n')).Append('\n');
+                declared.Append(entry.Value.TrimEnd('\n')).Append('\n');
                 if (value.StartsWith('(') || value.StartsWith("$'", StringComparison.Ordinal)) { _variables.Remove(name); continue; }
             }
             var plain = value.Length > 1 ? Escaped().Replace(value[1..^1], "$1") : "";
@@ -119,7 +143,7 @@ public sealed partial class SimCommands
             _variables[name] = plain;
             if (flags.Contains('x')) _exported.Add(name); else _exported.Remove(name);
         }
-        _declarations = kept.ToString();
+        _declarations = declared.ToString();
         foreach (var gone in _variables.Keys.Where(n => !seen.Contains(n)).ToList())
         {
             _variables.Remove(gone);
@@ -143,6 +167,6 @@ public sealed partial class SimCommands
     private static partial Regex Escaped();
 
     // Names the interpreter sets by itself.
-    [GeneratedRegex(@"\A(?:BASH\w*|SHELLOPTS|SHLVL|DIRSTACK|PIPESTATUS|FUNCNAME|LINENO|OLDPWD|PWD|PPID|UID|EUID|GROUPS|IFS|OPTIND|OPTERR|OPTARG|RANDOM|SRANDOM|SECONDS|EPOCH\w*|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|PS4|TERM|_|__code)\z")]
+    [GeneratedRegex(@"\A(?:BASH\w*|SHELLOPTS|SHLVL|DIRSTACK|PIPESTATUS|FUNCNAME|LINENO|OLDPWD|PWD|PPID|UID|EUID|GROUPS|IFS|OPTIND|OPTERR|OPTARG|RANDOM|SRANDOM|SECONDS|EPOCH\w*|HOSTNAME|HOSTTYPE|MACHTYPE|OSTYPE|PS4|TERM|_|__code|__set|__fail)\z")]
     private static partial Regex ShellsOwn();
 }

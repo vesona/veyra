@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Veyra.Labs.Simulated;
 
 /// <summary>Swap files, and what systemd last read of /etc/fstab.</summary>
@@ -15,6 +17,22 @@ public sealed partial class SimMachine
     {
         var on = ActiveSwap();
         if (!on.Contains(SystemSwap)) SaveSwap([SystemSwap, .. on]);
+    }
+
+    private const string SwapPriorities = "/run/veyra/swap-priorities";
+
+    private void SetSwapPriority(string path, int? priority)
+    {
+        var others = TextLines(SwapPriorities).Where(l => l.Split('\t')[0] != path);
+        Put(SwapPriorities, string.Concat((priority is { } set ? others.Append($"{path}\t{set}") : others).Select(l => l + "\n")));
+    }
+
+    /// <summary>The swap in use with its priority: the one it was given, or the next number below zero.</summary>
+    internal List<(string Path, int Priority)> SwapInUse()
+    {
+        var given = TextLines(SwapPriorities).Select(l => l.Split('\t')).Where(l => l.Length == 2).ToDictionary(l => l[0], l => int.Parse(l[1], CultureInfo.InvariantCulture));
+        var next = -2;
+        return [.. ActiveSwap().Select(path => (path, given.TryGetValue(path, out var set) ? set : next--))];
     }
 
     /// <summary>A file that mkswap has been run on.</summary>

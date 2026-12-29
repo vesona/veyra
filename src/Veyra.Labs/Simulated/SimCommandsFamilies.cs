@@ -208,25 +208,37 @@ public sealed partial class SimCommands
     private Result Remove(List<string> operands, string user, bool force, bool recursive)
     {
         if (operands.Count == 0 && !force) return Missing("rm", "missing operand");
+        // A name that cannot be removed does not keep the others.
+        var errors = new StringBuilder();
         foreach (var name in operands)
-        {
-            var path = Full(name);
-            if (!machine.Files.TryGetValue(path, out var file))
-            {
-                if (force) continue;
-                return Fail($"rm: cannot remove '{name}': No such file or directory");
-            }
-            if (file.IsDirectory && !recursive) return Fail($"rm: cannot remove '{name}': Is a directory");
-            if (path == "/") return Fail("rm: it is dangerous to operate recursively on '/'");
-            if (!Reachable(path, user) || !machine.Allows(machine.Files[Parent(path)], user, 2)) return Fail($"rm: cannot remove '{name}': Permission denied");
-            if (Stuck(path, user)) return Fail($"rm: cannot remove '{name}': Operation not permitted");
-            var inside = machine.Files.Keys.Where(k => k.StartsWith(path + "/", StringComparison.Ordinal)).ToList();
-            // Emptying a folder needs the right to change each folder something is taken out of.
-            if (inside.Any(k => !machine.Allows(machine.Files[Parent(k)], user, 2))) return Fail($"rm: cannot remove '{name}': Permission denied");
-            foreach (var key in inside) machine.Files.Remove(key);
-            machine.Files.Remove(path);
-        }
-        return new Result("");
+            if (RemoveOne(name, user, force, recursive) is { } why) errors.Append($"rm: {why}\n");
+        return new Result("", errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    private Result Unlink(List<string> args, string user) => args switch
+    {
+        [] => Missing("unlink", "missing operand"),
+        [_, var more, ..] => Missing("unlink", $"extra operand '{more}'"),
+        [var name] => RemoveOne(name, user, force: false, recursive: false) is { } why ? Fail("unlink: " + why.Replace("cannot remove", "cannot unlink", StringComparison.Ordinal)) : new Result(""),
+    };
+
+    private string? RemoveOne(string name, string user, bool force, bool recursive)
+    {
+        var path = Full(name);
+        if (!machine.Files.TryGetValue(path, out var file)) return force ? null : $"cannot remove '{name}': No such file or directory";
+        // With a slash behind it, a link stands for the folder it leads to.
+        var folder = file.IsDirectory || (name.EndsWith('/') && file.Link is not null && machine.Files.TryGetValue(Follow(path), out var target) && target.IsDirectory);
+        if (folder && !recursive) return $"cannot remove '{name}': Is a directory";
+        if (folder && !file.IsDirectory) return $"cannot remove '{name}': Not a directory";
+        if (path == "/") return "it is dangerous to operate recursively on '/'";
+        if (!Reachable(path, user) || !machine.Allows(machine.Files[Parent(path)], user, 2)) return $"cannot remove '{name}': Permission denied";
+        if (Stuck(path, user)) return $"cannot remove '{name}': Operation not permitted";
+        var inside = machine.Files.Keys.Where(k => k.StartsWith(path + "/", StringComparison.Ordinal)).ToList();
+        // Emptying a folder needs the right to change each folder something is taken out of.
+        if (inside.Any(k => !machine.Allows(machine.Files[Parent(k)], user, 2))) return $"cannot remove '{name}': Permission denied";
+        foreach (var key in inside) machine.Files.Remove(key);
+        machine.Files.Remove(path);
+        return null;
     }
 
     // As systemd reads it: the last User= of the unit and its drop-ins, so an edit shows.

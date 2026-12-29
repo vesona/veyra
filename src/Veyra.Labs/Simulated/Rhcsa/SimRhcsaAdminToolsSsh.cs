@@ -95,6 +95,7 @@ public sealed partial class SimCommands
             else if (key == "user") options.User ??= words[1];
             else if (key == "port" && options.Port == 0 && int.TryParse(words[1], out var port)) options.Port = port;
             else if (key == "identityfile") options.Identities.Add(words[1]);
+            else if (key is "stricthostkeychecking" && options.Strict == "ask") options.Strict = words[1];
         }
         return real;
     }

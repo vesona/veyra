@@ -79,7 +79,7 @@ public sealed partial class SimCommands
     /// <summary>Whether cp or mv may write over what is there: always, never (-n), or only on a yes (-i).</summary>
     private enum Replace { Yes, No, Ask }
 
-    private sealed record Replacing(Replace Rule, bool Answered);
+    private sealed record Replacing(Replace Rule, bool Answered, bool OnlyNewer = false);
 
     // The last of -f, -i and -n counts.
     private static Replacing MayReplace(List<string> flags, string stdin)
@@ -92,7 +92,8 @@ public sealed partial class SimCommands
             else if (!flag.StartsWith("--", StringComparison.Ordinal))
                 foreach (var letter in flag[1..])
                     rule = letter switch { 'n' => Replace.No, 'i' => Replace.Ask, 'f' => Replace.Yes, _ => rule };
-        return new(rule, stdin.TrimStart().StartsWith('y') || stdin.TrimStart().StartsWith('Y'));
+        var newer = flags.Any(f => f == "--update" || !f.StartsWith("--", StringComparison.Ordinal) && f.Contains('u'));
+        return new(rule, stdin.TrimStart().StartsWith('y') || stdin.TrimStart().StartsWith('Y'), newer);
     }
 
     /// <summary>Operands that -n or -i left alone in this command, so -v does not claim them.</summary>
@@ -143,7 +144,10 @@ public sealed partial class SimCommands
             if (there.IsDirectory && !file.IsDirectory) return $"mv: cannot overwrite directory '{destination}' with non-directory";
             if (!there.IsDirectory && file.IsDirectory) return $"mv: cannot overwrite non-directory '{destination}' with directory '{name}'";
             if (there.IsDirectory && Children(to).Any()) return $"mv: cannot move '{name}' to '{destination}': Directory not empty";
+            // -u leaves a file that is as new as the one coming.
+            if (how.OnlyNewer && !there.IsDirectory && there.Modified >= file.Modified) { _spared.Add(name); return null; }
             if (Keeps(how, "mv", name, destination, out var kept)) return kept;
+            KeepBackup(to, destination);
         }
         // Across filesystems mv copies, so a full one refuses the move.
         if (Mount(from) != Mount(to) && machine.NoRoom(to, true)) return $"mv: error writing '{destination}': No space left on device";
@@ -273,8 +277,10 @@ public sealed partial class SimCommands
                     .Select(o => o.Given[..Math.Max(0, o.Given.Length - (o.Full.Length - path.Length))]).FirstOrDefault() ?? path).Append("'\n");
         else if (result.Code == 0)
             foreach (var source in operands.SkipLast(1).Where(o => !_spared.Contains(o)))
-                lines.Append(command == "mv" ? "renamed '" : "'").Append(source).Append("' -> '")
-                    .Append(into ? targets.TrimEnd('/') + "/" + LastPart(source) : targets).Append("'\n");
+            {
+                var shown = into ? targets.TrimEnd('/') + "/" + LastPart(source) : targets;
+                lines.Append(command == "mv" ? "renamed '" : "'").Append(source).Append("' -> '").Append(shown).Append('\'').Append(BackupNote(shown)).Append('\n');
+            }
         return result with { Output = lines + result.Output };
     }
 }

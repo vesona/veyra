@@ -55,6 +55,7 @@ public static partial class RhcsaCatalog
             case "rhcsa_software_flatpak_lab":
                 return $$"""
                     set -e
+                    had=$(rpm -q flatpak > /dev/null && echo yes || true)
                     dnf -y -q install flatpak
                     work=$(mktemp -d)
                     mkdir -p {{FlatpakWeb}} $work/runtime/files $work/runtime/usr
@@ -69,7 +70,7 @@ public static partial class RhcsaCatalog
                     done
                     rm -rf $work
                     printf "[Flatpak Repo]\nTitle=Lab Apps\nUrl=http://repo.lab.example.com/flatpak\nComment=Apps published by the lab\n" > {{FlatpakWeb}}/lab.flatpakrepo
-                    dnf -y -q remove flatpak
+                    [ -n "$had" ] || dnf -y -q remove flatpak
                     """ + "\n" + LabServer;
             case "rhcsa_software_flatpak_app":
                 return $"set -e\nflatpak remote-add --if-not-exists --no-gpg-verify {args["remote"]} http://repo.lab.example.com/flatpak\nflatpak install -y {args["remote"]} {args["app"]} > /dev/null";

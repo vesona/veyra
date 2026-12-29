@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     private static readonly HashSet<string> BlockColumns = new(StringComparer.Ordinal)
     {
         "NAME", "KNAME", "PATH", "PKNAME", "MAJ:MIN", "RM", "SIZE", "RO", "TYPE", "MOUNTPOINT", "MOUNTPOINTS", "FSTYPE", "FSVER", "LABEL", "UUID",
-        "FSAVAIL", "FSUSE%", "FSSIZE", "FSUSED", "PTTYPE", "PTUUID", "PARTTYPENAME", "PARTLABEL", "PARTUUID",
+        "FSAVAIL", "FSUSE%", "FSSIZE", "FSUSED", "PTTYPE", "PTUUID", "PARTTYPENAME", "PARTLABEL", "PARTUUID", "START",
     };
 
     private List<Block> BlockTree(DiskSet disks)
@@ -40,13 +40,13 @@ public sealed partial class SimCommands
     {
         var disks = machine.ReadDisks();
         var columns = new List<string> { "NAME", "MAJ:MIN", "RM", "SIZE", "RO", "TYPE", "MOUNTPOINTS" };
-        bool headings = true, top = false, paths = false, bytes = false, list = false;
+        bool headings = true, top = false, paths = false, bytes = false, list = false, raw = false;
         var named = new List<string>();
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
             if (!a.StartsWith('-')) { named.Add(a); continue; }
-            string letters = a switch { "--fs" => "f", "--noheadings" => "n", "--nodeps" => "d", "--paths" => "p", "--bytes" => "b", "--list" => "l", "--output" => "o", _ => a.StartsWith("--output=", StringComparison.Ordinal) ? "o" + a[9..] : a.StartsWith("--", StringComparison.Ordinal) ? "" : a[1..] };
+            string letters = a switch { "--fs" => "f", "--noheadings" => "n", "--nodeps" => "d", "--paths" => "p", "--bytes" => "b", "--list" => "l", "--raw" => "r", "--output" => "o", _ => a.StartsWith("--output=", StringComparison.Ordinal) ? "o" + a[9..] : a.StartsWith("--", StringComparison.Ordinal) ? "" : a[1..] };
             for (var k = 0; k < letters.Length; k++)
             {
                 if (letters[k] == 'f') columns = ["NAME", "FSTYPE", "FSVER", "LABEL", "UUID", "FSAVAIL", "FSUSE%", "MOUNTPOINTS"];
@@ -55,6 +55,7 @@ public sealed partial class SimCommands
                 else if (letters[k] == 'p') paths = true;
                 else if (letters[k] == 'b') bytes = true;
                 else if (letters[k] == 'l') list = true;
+                else if (letters[k] == 'r') raw = true;
                 else if (letters[k] == 'o')
                 {
                     var asked = k + 1 < letters.Length ? letters[(k + 1)..] : i + 1 < args.Count ? args[++i] : "";
@@ -111,7 +112,7 @@ public sealed partial class SimCommands
             for (var i = 0; i < blocks.Count; i++)
             {
                 var last = i == blocks.Count - 1;
-                Add(blocks[i], first || list ? "" : indent + (last ? "└─" : "├─"));
+                Add(blocks[i], first || raw ? "" : indent + (last ? "└─" : "├─"));
                 AddMore(blocks[i]);
                 if (!top) Walk(blocks[i].Below, first ? "" : indent + (last ? "  " : "│ "), false);
             }
@@ -122,8 +123,9 @@ public sealed partial class SimCommands
                 AddMore(block);
             }
         else Walk(tree, "", true);
+        if (raw) return new Result(string.Concat(rows.Select(r => string.Join(' ', r) + "\n")), errors.Length > 0 ? 64 : 0, errors);
         // util-linux sets numbers to the right; names and words stay to the left.
-        return new Result(Aligned(rows, [.. columns.Select((c, i) => (c, i)).Where(e => e.c is "RM" or "RO" or "SIZE" or "FSAVAIL" or "FSUSE%" or "FSSIZE" or "FSUSED").Select(e => e.i)]), errors.Length > 0 ? 64 : 0, errors);
+        return new Result(Aligned(rows, [.. columns.Select((c, i) => (c, i)).Where(e => e.c is "RM" or "RO" or "SIZE" or "FSAVAIL" or "FSUSE%" or "FSSIZE" or "FSUSED" or "START").Select(e => e.i)]), errors.Length > 0 ? 64 : 0, errors);
     }
 
     private static string? SystemDevice(string path) => path is "/dev/vda" or "/dev/vda1" or "/dev/vda2" or "/dev/vda3" or "/dev/vda4" ? path[5..] : null;
@@ -153,7 +155,7 @@ public sealed partial class SimCommands
         if (block.Device.StartsWith("vda", StringComparison.Ordinal)) facts["PTTYPE"] = "gpt";
         if (disk is { Table: not "none" }) (facts["PTTYPE"], facts["PTUUID"]) = (disk.Table, DiskSet.TableId(disk));
         if (disks.FindPart(block.Device) is { } part)
-            (facts["PARTTYPENAME"], facts["PARTLABEL"], facts["PARTUUID"]) = (PartitionType(part.Type, disk?.Table == "gpt"), part.Name, DiskSet.PartUuid(block.Device));
+            (facts["PARTTYPENAME"], facts["PARTLABEL"], facts["PARTUUID"], facts["START"]) = (PartitionType(part.Type, disk?.Table == "gpt"), part.Name, DiskSet.PartUuid(block.Device), $"{part.Start}");
         return facts;
     }
 

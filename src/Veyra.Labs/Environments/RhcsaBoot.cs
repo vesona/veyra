@@ -6,8 +6,11 @@ public static partial class RhcsaCatalog
     private static string? BootScript(string op, IReadOnlyDictionary<string, string> args) => op switch
     {
         // Nobody knows the password that is set, and the learner's account may no longer use sudo.
-        "rhcsa_systems_lock_root" => "head -c 24 /dev/urandom | base64 | passwd --stdin root && gpasswd -d student wheel; rm -f /etc/sudoers.d/90-cloud-init-users; true",
+        "rhcsa_systems_lock_root" => "head -c 24 /dev/urandom | base64 | passwd --stdin root && gpasswd -d student wheel; rm -f /etc/sudoers.d/90-cloud-init-users /etc/sudoers.d/student; true",
         "rhcsa_systems_target" => $"systemctl set-default {args["target"]}",
+        // The server is left waiting in rescue mode for a password that nobody has. sudo still works once it is up.
+        // It goes last, and the machine is restarted after it.
+        "rhcsa_systems_rescue_only" => "systemctl set-default rescue.target && head -c 24 /dev/urandom | base64 | passwd --stdin root",
         "rhcsa_systems_grub" => $"sed -i \"s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT={args["timeout"]}/\" /etc/default/grub && grub2-mkconfig -o /boot/grub2/grub.cfg",
         "rhcsa_systems_kernel_arg" => $"grubby --update-kernel=ALL --args={args["arg"]}",
         _ => null,

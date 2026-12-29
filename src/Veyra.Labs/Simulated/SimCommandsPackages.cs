@@ -122,7 +122,7 @@ public sealed partial class SimCommands
         return members;
     }
 
-    private Result Unpack(char mode, string archive, string stdin, string? into, List<string> names, bool verbose, bool zip, string user)
+    private Result Unpack(char mode, string archive, string stdin, string? into, List<string> names, bool verbose, bool zip, string user, int strip = 0)
     {
         const string Stop = "\ntar: Error is not recoverable: exiting now";
         var (packed, why) = archive == "-" ? (stdin, null) : Read(Full(archive), user);
@@ -155,13 +155,19 @@ public sealed partial class SimCommands
             {
                 if (!verbose) output.Append(member.Name).Append('\n');
                 else output.Append(CultureInfo.InvariantCulture,
-                    $"{Letters(member)} {TarOwnerAndSize(member.Owner + "/" + member.Group, member.Kind == 'f' ? member.Content.Length : 0)} {member.Modified:yyyy-MM-dd HH:mm} {member.Name}\n");
+                    $"{Letters(member)} {TarOwnerAndSize(member.Owner + "/" + member.Group, member.Kind == 'f' ? member.Content.Length : 0)} {member.Modified:yyyy-MM-dd HH:mm} {member.Name}{(member.Kind == 'l' ? " -> " + member.Content : "")}\n");
                 continue;
             }
             if (name.Split('/').Contains(".."))
             {
                 errors.Append($"tar: {member.Name}: Member name contains '..'\n");
                 continue;
+            }
+            // --strip-components leaves out the first folders of each name, and what has no more than those.
+            if (strip > 0)
+            {
+                name = string.Join('/', name.Split('/').Skip(strip));
+                if (name.Length == 0) continue;
             }
             var path = Full(root.TrimEnd('/') + "/" + name);
             if (member.Kind == 'd')

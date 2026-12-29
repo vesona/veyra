@@ -13,6 +13,35 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimMachine
 {
     internal const string SelinuxConfig = "/etc/selinux/config";
+
+    private static string SelinuxConfigText(string mode) => $"""
+        # This file controls the state of SELinux on the system.
+        # SELINUX= can take one of these three values:
+        #     enforcing - SELinux security policy is enforced.
+        #     permissive - SELinux prints warnings instead of enforcing.
+        #     disabled - No SELinux policy is loaded.
+        # See also:
+        # https://docs.fedoraproject.org/en-US/quick-docs/getting-started-with-selinux/#getting-started-with-selinux-selinux-states-and-modes
+        #
+        # NOTE: In earlier Fedora kernel builds, SELINUX=disabled would also
+        # fully disable SELinux during boot. If you need a system with SELinux
+        # fully disabled instead of SELinux running with no policy loaded, you
+        # need to pass selinux=0 to the kernel command line. You can use grubby
+        # to persistently set the bootloader to boot with selinux=0:
+        #
+        #    grubby --update-kernel ALL --args selinux=0
+        #
+        # To revert back to SELinux enabled:
+        #
+        #    grubby --update-kernel ALL --remove-args selinux
+        #
+        SELINUX={mode}
+        # SELINUXTYPE= can take one of these three values:
+        #     targeted - Targeted processes are protected,
+        #     mls - Multi Level Security protection.
+        SELINUXTYPE=targeted
+
+        """.ReplaceLineEndings("\n");
     internal const string LocalContexts = "/etc/selinux/targeted/contexts/files/file_contexts.local";
     internal const string LocalEquivalences = "/etc/selinux/targeted/contexts/files/file_contexts.subs";
     internal const string LocalPorts = "/var/lib/selinux/targeted/active/ports.local";
@@ -38,16 +67,44 @@ public sealed partial class SimMachine
     {
         ("/.*", "default_t"), ("/", "root_t"),
         ("/etc(/.*)?", "etc_t"), ("/etc/shadow", "shadow_t"), ("/etc/passwd", "passwd_file_t"), ("/etc/httpd(/.*)?", "httpd_config_t"),
-        ("/etc/ssh/sshd_config(\\.d(/.*)?)?", "sshd_config_t"), ("/etc/selinux(/.*)?", "selinux_config_t"),
+        ("/etc/selinux(/.*)?", "selinux_config_t"), ("/etc/(hosts|resolv\\.conf.*)", "net_conf_t"), ("/etc/hostname", "hostname_etc_t"), ("/etc/localtime", "locale_t"),
+        ("/etc/group-?", "passwd_file_t"), ("/etc/passwd-", "passwd_file_t"), ("/etc/(gshadow-?|shadow-)", "shadow_t"), ("/etc/(crontab|cron\\.d(/.*)?)", "system_cron_spool_t"),
+        ("/etc/cron\\.(hourly|daily|weekly|monthly)(/.*)?", "bin_t"), ("/etc/auto\\.[^/]*", "bin_t"), ("/etc/exports(\\.d(/.*)?)?", "exports_t"), ("/etc/aliases", "etc_aliases_t"),
+        ("/etc/yum\\.repos\\.d(/.*)?", "system_conf_t"), ("/etc/systemd(/.*)?", "systemd_conf_t"), ("/etc/systemd/system(/.*)?", "systemd_unit_file_t"),
+        ("/etc/rsyslog\\.conf", "syslog_conf_t"), ("/etc/tuned(/.*)?", "tuned_etc_t"), ("/etc/firewalld(/.*)?", "firewalld_etc_rw_t"), ("/etc/NetworkManager(/.*)?", "NetworkManager_etc_t"),
+        ("/etc/samba(/.*)?", "samba_etc_t"), ("/etc/nginx(/.*)?", "httpd_config_t"),
         ("/home", "home_root_t"), ("/home/[^/]+", "user_home_dir_t"), ("/home/[^/]+/.+", "user_home_t"),
         ("/home/[^/]+/\\.ssh(/.*)?", "ssh_home_t"), ("/home/[^/]+/(public_html|www|web)(/.*)?", "httpd_user_content_t"),
         ("/root(/.*)?", "admin_home_t"), ("/root/\\.ssh(/.*)?", "ssh_home_t"),
         ("/tmp", "tmp_t"), ("/tmp/.+", "user_tmp_t"), ("/var/tmp", "tmp_t"), ("/var/tmp/.+", "user_tmp_t"), ("/mnt(/.*)?", "mnt_t"), ("/media(/.*)?", "mnt_t"),
-        ("/opt(/.*)?", "usr_t"), ("/usr(/.*)?", "usr_t"), ("/srv(/.*)?", "var_t"), ("/var(/.*)?", "var_t"),
+        ("/opt(/.*)?", "usr_t"), ("/usr(/.*)?", "usr_t"), ("/usr/(local/)?s?bin(/.*)?", "bin_t"), ("/usr/lib(64)?(/.*)?", "lib_t"),
+        ("/usr/lib/systemd/system(/.*)?", "systemd_unit_file_t"), ("/srv(/.*)?", "var_t"), ("/var(/.*)?", "var_t"), ("/var/spool(/.*)?", "var_spool_t"), ("/var/spool/cron(/.*)?", "user_cron_spool_t"),
         ("/var/lib(/.*)?", "var_lib_t"), ("/var/log(/.*)?", "var_log_t"), ("/var/log/audit(/.*)?", "auditd_log_t"), ("/var/log/httpd(/.*)?", "httpd_log_t"),
         ("/var/www(/.*)?", "httpd_sys_content_t"), ("/var/www/cgi-bin(/.*)?", "httpd_sys_script_exec_t"),
         ("/run(/.*)?", "var_run_t"), ("/boot(/.*)?", "boot_t"),
     }.Select(p => (new Regex($@"\A{p.Item1}\z"), p.Item2))];
+
+    // Places the policy knows by name that a new folder does not get at once: mkdir gives it the label of the folder
+    // above, and only restorecon the one listed here.
+    private static readonly (Regex Path, string Type)[] LaterPolicy = [.. new (string, string)[]
+    {
+        ("/srv/([^/]+/)?www(/.*)?", "httpd_sys_content_t"), ("/opt/(.*/)?s?bin(/.*)?", "bin_t"), ("/var/ftp(/.*)?", "public_content_t"),
+        ("/var/lib/mysql(/.*)?", "mysqld_db_t"), ("/var/lib/pgsql(/.*)?", "postgresql_db_t"), ("/var/lib/samba(/.*)?", "samba_var_t"), ("/var/lib/nfs(/.*)?", "var_lib_nfs_t"),
+        ("/usr/share/nginx/html(/.*)?", "httpd_sys_content_t"),
+    }.Select(p => (new Regex($@"\A{p.Item1}\z"), p.Item2))];
+
+    // Types of files that no path above has, but that "semanage fcontext" and chcon take.
+    private static readonly HashSet<string> OtherFileTypes = new(StringComparer.Ordinal)
+    {
+        "public_content_rw_t", "samba_share_t", "nfs_t", "cifs_t", "autofs_t", "container_file_t", "container_ro_file_t", "container_var_lib_t", "cert_t", "shell_exec_t",
+        "httpd_sys_rw_content_t", "httpd_sys_ra_content_t", "httpd_sys_script_exec_t", "httpd_user_content_t", "httpd_user_rw_content_t", "httpd_user_script_exec_t", "httpd_cache_t",
+        "httpd_exec_t", "httpd_modules_t", "httpd_var_lib_t", "httpd_var_run_t", "httpd_tmp_t", "httpd_unit_file_t", "httpd_content_t", "user_home_t", "user_tmp_t", "var_lib_t", "var_run_t", "etc_runtime_t",
+        "named_zone_t", "named_conf_t", "named_cache_t", "mysqld_etc_t", "mysqld_log_t", "swapfile_t", "removable_t", "sshd_key_t", "sshd_exec_t", "crond_exec_t", "initrc_exec_t",
+        "tftpdir_t", "rsync_data_t", "ftpd_etc_t", "squid_cache_t", "mail_spool_t", "print_spool_t", "virt_image_t", "virt_content_t", "svirt_image_t", "iso9660_t", "dosfs_t", "unlabeled_t",
+        "gpg_secret_t", "config_home_t", "cache_home_t", "data_home_t", "man_t", "src_t", "ld_so_cache_t", "krb5_conf_t", "krb5_keytab_t", "chronyd_exec_t", "lost_found_t",
+    };
+
+    internal static bool IsFileType(string type) => OtherFileTypes.Contains(type) || Policy.Any(p => p.Type == type) || LaterPolicy.Any(p => p.Type == type);
 
     /// <summary>The type the shipped policy gives a path, without any rule of the administrator's.</summary>
     internal static string PolicyType(string path)
@@ -130,12 +187,14 @@ public sealed partial class SimMachine
             if (SpecMatches(spec, path)) return type;
         foreach (var (same, like) in Equivalences())
             if (path == same || path.StartsWith(same + "/", StringComparison.Ordinal)) return ExpectedType(like + path[same.Length..]);
+        foreach (var (later, type) in LaterPolicy)
+            if (later.IsMatch(path)) return type;
         return PolicyType(path);
     }
 
     private static bool SpecMatches(string spec, string path)
     {
-        try { return Regex.IsMatch(path, $@"\A(?:{spec})\z", RegexOptions.None, TimeSpan.FromMilliseconds(50)); }
+        try { return Regex.IsMatch(path, $@"\A(?:{spec})\z", RegexOptions.None, SimMachine.LongestMatch); }
         catch (ArgumentException) { return false; }
         catch (RegexMatchTimeoutException) { return false; }
     }
@@ -251,6 +310,7 @@ public sealed partial class SimMachine
         "httpd_sys_content_t" or "httpd_sys_rw_content_t" or "httpd_sys_script_exec_t" or "public_content_t" or "public_content_rw_t"
             or "usr_t" or "etc_t" or "httpd_log_t" or "httpd_config_t" => true,
         "httpd_user_content_t" => BooleanOn("httpd_enable_homedirs"),
+        "nfs_t" => BooleanOn("httpd_use_nfs"),
         _ => false,
     };
 

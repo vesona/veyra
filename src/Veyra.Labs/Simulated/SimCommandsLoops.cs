@@ -86,12 +86,12 @@ public sealed partial class SimCommands
         return new Result("");
     }
 
-    /// <summary>"read [-r] NAME ...": one line of the input, split between the names. The last name takes what is left.</summary>
+    /// <summary>"read [-r] [-p PROMPT] NAME ...": one line of the input, split between the names. The last name takes what is left.</summary>
     private Result ReadLine(List<string> args, string stdin)
     {
-        var raw = args.RemoveAll(a => a == "-r") > 0;
-        if (args.Any(a => a.StartsWith('-')))
-            return Fail("The simulated server has read with -r only.", 2);
+        if (ReadOptions(args) is not { } options) return Fail("The simulated server has read with -r, -p, -s, -n and -t.", 2);
+        var raw = options.Raw;
+        args = options.Names;
         var bad = args.FirstOrDefault(a => !VariableName().IsMatch(a));
         if (bad is not null) return Fail($"bash: read: `{bad}': not a valid identifier");
 
@@ -102,6 +102,7 @@ public sealed partial class SimCommands
 
         var ended = line is null;
         var text = line ?? "";
+        if (text.Length > options.Most) text = text[..options.Most];
         if (!raw) text = text.Replace("\\", "", StringComparison.Ordinal);
         List<string> names = args.Count > 0 ? args : ["REPLY"];
         var separators = (args.Count > 0 ? _ifs ?? " \t\n" : "").ToCharArray();

@@ -39,7 +39,9 @@ public static partial class RhcsaCatalog
                 + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
             "rhcsa_storage_partition_count" => $"[ \"$(lsblk -nro TYPE /dev/{a["disk"]} | grep -c part)\" = {a["count"]} ]",
-            "rhcsa_storage_vg" => OnDisk(a) + $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
+            // The extent size and the disk are each graded only where a task names them.
+            "rhcsa_storage_vg" => OnDisk(a) + (a.TryGetValue("extent", out var extent)
+                ? $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {extent}.00 ]" : $"vgs {a["group"]} >/dev/null"),
             "rhcsa_storage_lv" => OnDisk(a) + Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
             "rhcsa_storage_lv_extents" =>
                 $"[ $(( $(lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \") / $(vgs --noheadings --nosuffix --units b -o vg_extent_size {a["group"]} | tr -d \" \") )) -eq {a["extents"]} ]",

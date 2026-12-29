@@ -56,7 +56,8 @@ public sealed partial class SimMachine
             Keep(process);
         }
         // Moments kept in files, such as when the machine started and when a timer last ran.
-        foreach (var file in Files.Where(f => f.Key == BootTimeFile || f.Key == RanTo || f.Key.StartsWith("/run/veyra/timer/", StringComparison.Ordinal)).Select(f => f.Value))
+        foreach (var file in Files.Where(f => f.Key == BootTimeFile || f.Key == RanTo || f.Key.StartsWith("/run/veyra/timer/", StringComparison.Ordinal)
+            || f.Key.StartsWith(ActiveUnits, StringComparison.Ordinal) || f.Key.StartsWith(EndedUnits, StringComparison.Ordinal)).Select(f => f.Value))
             file.Content = string.Join('\n', file.Content.Split('\n').Select(l => DateTime.TryParseExact(l, "s", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
                 ? (at + by).ToString("s", CultureInfo.InvariantCulture) : l));
         if (!written) return;
@@ -72,6 +73,9 @@ public sealed partial class SimMachine
 
     internal string ZoneName => Files.GetValueOrDefault("/etc/localtime")?.Link is { } link && link.IndexOf("zoneinfo/", StringComparison.Ordinal) is var at and >= 0
         ? link[(at + 9)..] : "Etc/UTC";
+
+    /// <summary>The zone the machine is set to: on the practice server the one timedatectl chose.</summary>
+    internal TimeZoneInfo LocalZone => IsRhcsa && TimeZoneInfo.TryFindSystemTimeZoneById(ZoneName, out var chosen) ? chosen : Clock.LocalTimeZone;
 
     internal static TimeSpan ZoneOffset(string zone, DateTimeOffset at) =>
         zone is "UTC" or "Etc/UTC" || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? TimeSpan.Zero : found.GetUtcOffset(at);
@@ -110,7 +114,7 @@ public sealed partial class SimMachine
         _ => StartingService(unit),
     };
 
-    private void StartedSystem(string unit)
+    private string? StartedSystem(string unit)
     {
         switch (unit)
         {
@@ -119,7 +123,7 @@ public sealed partial class SimMachine
             case "chronyd.service": StartChrony(); break;
         }
         if (unit.EndsWith(".timer", StringComparison.Ordinal)) StartedTimer(unit);
-        else if (unit.EndsWith(".service", StringComparison.Ordinal)) StartedService(unit);
+        return unit.EndsWith(".service", StringComparison.Ordinal) ? StartedService(unit) : null;
     }
 
     private void StoppedSystem(string unit)
@@ -172,12 +176,7 @@ public sealed partial class SimCommands
         _ => null,
     };
 
-    private string ZoneLabel()
-    {
-        if (machine.ZoneName is "Etc/UTC" or "UTC") return "UTC";
-        var offset = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
-        return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(offset.Minutes == 0 ? "hh" : "hhmm", CultureInfo.InvariantCulture);
-    }
+    private string ZoneLabel() => SimMachine.ZoneAbbreviation(machine.ZoneName, machine.Clock.GetUtcNow());
 
     // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
     internal SimCommands Unattended(string user, string? path = null) => new(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };

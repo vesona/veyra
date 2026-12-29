@@ -72,7 +72,7 @@ public sealed partial class SimCommands
     private Result? StartShell(string user, string kind)
     {
         if (kind != "keep") SetVariables(kind == "su" ? _variables.Where(v => _exported.Contains(v.Key)).ToList() : [], kind == "su" ? _exported.ToList() : []);
-        (_aliases, _functions, _declarations) = (new(CommonAliases, StringComparer.Ordinal), "", "");
+        (_aliases, _functions, _declarations, _options, _parameters) = (new(CommonAliases, StringComparer.Ordinal), "", "", "", "");
         if (kind == "sudo") (_variables["PATH"], _) = (SudoPath, _exported.Add("PATH"));
         if (!machine.IsRhcsa) return null;
         var login = kind is "login" or "keep";
@@ -124,10 +124,17 @@ public sealed partial class SimCommands
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
+    /// <summary>Whether the practice server has a program of this name.</summary>
+    internal static bool IsProgram(string name) => name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name);
+
+    /// <summary>Whether something can be run under this whole name, such as "/bin/bash".</summary>
+    private bool HasProgram(string path) => machine.Files.ContainsKey(Follow(path)) || SimMachine.IsNoLoginShell(path)
+        || path[..(path.LastIndexOf('/') + 1)] is "/bin/" or "/usr/bin/" or "/sbin/" or "/usr/sbin/" && (path.EndsWith("/env", StringComparison.Ordinal) || IsProgram(path[(path.LastIndexOf('/') + 1)..]));
+
     /// <summary>The first folder of the path that holds this program, or null.</summary>
     internal string? FoundIn(string name, string user)
     {
-        var known = !LacksPackage(name) && !PartOfBash.Contains(name) && !Builtins.Contains(name) && (name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name));
+        var known = !LacksPackage(name) && !PartOfBash.Contains(name) && !Builtins.Contains(name) && IsProgram(name);
         foreach (var folder in SearchPath(user))
         {
             if (known && IsProgramIn(folder, name)) return folder;
@@ -206,6 +213,7 @@ public sealed partial class SimMachine
         return Text("/etc/bashrc") == BashrcText && Text(home + "/.bashrc") == (user == "root" ? RootBashrcText : HomeBashrcText)
             && (!login || Text("/etc/profile") == ProfileText && Text(home + "/.bash_profile") == HomeProfileText)
             && Files.All(f => !(f.Key.StartsWith("/etc/profile.d/", StringComparison.Ordinal) || f.Key.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal))
-                || f.Key == "/etc/profile.d/sh.local" && f.Value.Content == LocalProfileText || f.Value.IsDirectory || f.Key.EndsWith(".csh", StringComparison.Ordinal));
+                || f.Key == "/etc/profile.d/sh.local" && f.Value.Content == LocalProfileText || f.Value.IsDirectory
+                || f.Value.Content.StartsWith("# " + Stub, StringComparison.Ordinal) && f.Value.Content.Count(c => c == '\n') == 1 || f.Key.EndsWith(".csh", StringComparison.Ordinal));
     }
 }

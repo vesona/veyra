@@ -118,20 +118,6 @@ public sealed partial class SimMachine
     private const string TimerState = "/run/veyra/timer/";
     private const string Stamps = "/var/lib/systemd/timers/stamp-";
 
-    internal List<(string Key, string Value)> TimerLinesOf(string unit)
-    {
-        var text = new StringBuilder(UnitFileOf(unit) is { } path ? Text(path) : "");
-        foreach (var drop in Files.Keys.Where(f => f.StartsWith(UnitFolder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-            text.Append('\n').Append(Text(drop));
-        // Only what stands under [Timer] sets a timer.
-        var inTimer = false;
-        return TimerCalendar.Settings(string.Join('\n', text.ToString().Split('\n').Where(l =>
-        {
-            if (l.TrimStart().StartsWith('[')) inTimer = l.Trim() == "[Timer]";
-            return inTimer;
-        })));
-    }
-
     internal static TimeSpan? Span(string text)
     {
         var total = TimeSpan.Zero;
@@ -158,8 +144,10 @@ public sealed partial class SimMachine
         var calendar = new List<CalendarSpec>();
         var monotonic = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         var bad = new List<string>();
-        foreach (var (key, value) in TimerLinesOf(timer))
-            if (key == "OnCalendar") { if (CalendarSpec.Parse(value) is { } spec) calendar.Add(spec); else bad.Add(value); }
+        foreach (var (key, value) in UnitLinesOf(timer, "[Timer]"))
+            // An empty one, as drop-ins use it, throws away every time given before it.
+            if (value.Length == 0 && key.StartsWith("On", StringComparison.Ordinal)) { calendar.Clear(); monotonic.Clear(); bad.Clear(); }
+            else if (key == "OnCalendar") { if (CalendarSpec.Parse(value) is { } spec) calendar.Add(spec); else bad.Add(value); }
             else if (key is "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec")
             {
                 if (Span(value) is { } span) monotonic[key] = span;
@@ -171,13 +159,8 @@ public sealed partial class SimMachine
     private string? StartingTimer(string timer)
     {
         if (UnitFileOf(timer) is null) return null;
-        var (calendar, monotonic, bad) = Triggers(timer);
+        var bad = Triggers(timer).Bad;
         foreach (var value in bad) Note("systemd[1]", $"{timer}: Failed to parse calendar specification, ignoring: {value}", 4, timer);
-        if (calendar.Count == 0 && monotonic.Count == 0)
-        {
-            Note("systemd[1]", $"{timer}: Timer unit lacks value setting. Refusing.", 3, timer);
-            return $"Failed to start {timer}: Unit {timer} has a bad unit file setting.\nSee system logs and 'systemctl status {timer}' for details.";
-        }
         var target = TimerTarget(timer);
         return UnitFileOf(target) is null ? $"Failed to start {timer}: Unit {target} not found." : null;
     }
@@ -236,9 +219,7 @@ public sealed partial class SimMachine
         Put(TimerState + timer, $"{activated:s}\n{stamp}\n");
         if (UnitSettingsOf(timer).GetValueOrDefault("Persistent") is "true" or "yes" or "1") Put(Stamps + timer, stamp);
         if (IsUnitActive(target)) return;
-        var described = UnitSettingsOf(target).GetValueOrDefault("Description") ?? target;
-        Note("systemd[1]", $"Starting {target} - {described}...", 6, target);
-        if (StartUnit(target) is null) SettleOneshots();
+        StartUnit(target);
     }
 
     // A Persistent= timer that missed a run while the machine was down catches up once.
@@ -264,10 +245,27 @@ public sealed partial class SimCommands
     private Result EditUnit(List<string> names, List<string> args, string user)
     {
         if (names is not [var name]) return Fail("Too few arguments.");
-        if (args.Any(a => a is "--full" or "--force" or "--user")) return Fail("systemctl edit: the practice server makes drop-ins only, without options.");
+        var full = args.Contains("--full") || args.Contains("-l");
+        if (args.Contains("--user")) return Fail("systemctl edit: the practice server has no services of single users.");
         if (user != "root") return Fail($"Failed to edit {name}: Interactive authentication required.");
-        if (machine.UnitFileOf(name) is not { } unit) return Fail($"No files found for {name}.");
+        if (machine.UnitFileOf(name) is not { } unit && !(full && args.Contains("--force")))
+            return Fail($"No files found for {name}.\nRun 'systemctl edit --force --full {name}' to create a new unit.");
         if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
+        if (full)
+        {
+            // The whole unit is edited, and the changed copy goes where the administrator's own units are.
+            var own = SimMachine.UnitFolder + name;
+            PendingEdit = new(own, machine.UnitFileOf(name) is { } from ? machine.Text(from) : "", text =>
+            {
+                if (text.Trim().Length == 0) return $"Editing \"{own}\" canceled: temporary file is empty.";
+                machine.Put(own, text.TrimEnd('\n') + "\n");
+                machine.ReloadUnits();
+                machine.ReadUnitsAgain();
+                return null;
+            }) { Nano = true };
+            return new Result("");
+        }
+        unit = machine.UnitFileOf(name)!;
         const string Start = "### Anything between here and the comment below will become the contents of the drop-in file\n\n";
         const string End = "\n\n### Edits below this comment will be discarded\n";
         var path = $"{SimMachine.UnitFolder}{name}.d/override.conf";
@@ -282,6 +280,7 @@ public sealed partial class SimCommands
             if (kept.Trim().Length == 0) return $"Editing \"{path}\" canceled: temporary file is empty.";
             machine.Put(path, kept.Trim('\n') + "\n");
             machine.ReloadUnits();
+            machine.ReadUnitsAgain();
             return null;
         }) { Nano = true };
         return new Result("");
@@ -297,39 +296,21 @@ public sealed partial class SimCommands
         if (words[0] == "list-timers")
         {
             var all = args.Contains("--all");
-            var rows = machine.UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && (all || machine.IsUnitActive(u)))
+            var rows = machine.UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && Asked(u, [.. words.Skip(1)], "timer") && (all || machine.IsUnitActive(u)))
                 .Select(u => (Unit: u, Next: machine.IsUnitActive(u) ? machine.NextElapse(u, machine.Now) : null,
                     Last: machine.Files.TryGetValue("/run/veyra/timer/" + u, out var state) && state.Content.Split('\n') is [_, var ran, ..] && DateTime.TryParse(ran, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? (DateTime?)at : null))
                 .OrderBy(r => r.Next ?? DateTime.MaxValue).ToList();
-            var text = new StringBuilder($"{"NEXT",-32} {"LEFT",8} {"LAST",-32} {"PASSED",8} {"UNIT",-24} ACTIVATES\n");
-            foreach (var (unit, next, last) in rows)
-                text.Append($"{(next is { } n ? SystemdTime(n) : "-"),-32} {(next is { } m ? Left(m - machine.Now) : "-"),8} {(last is { } l ? SystemdTime(l) : "-"),-32} {(last is { } p ? Left(machine.Now - p) : "-"),8} {unit,-24} {machine.TimerTarget(unit)}\n");
+            var cells = rows.Select(r => new[]
+            {
+                r.Next is { } next ? SystemdTime(next) : "-", r.Next is { } soon ? Ago(soon - machine.Now) : "-",
+                r.Last is { } last ? SystemdTime(last) : "-", r.Last is { } gone ? Ago(machine.Now - gone) + " ago" : "-", r.Unit, machine.TimerTarget(r.Unit),
+            }).Prepend(["NEXT", "LEFT", "LAST", "PASSED", "UNIT", "ACTIVATES"]).ToList();
+            var widths = Enumerable.Range(0, 5).Select(i => cells.Max(c => c[i].Length)).ToArray();
+            var text = new StringBuilder();
+            foreach (var c in cells)
+                text.Append($"{c[0].PadRight(widths[0])} {c[1].PadLeft(widths[1])} {c[2].PadRight(widths[2])} {c[3].PadLeft(widths[3])} {c[4].PadRight(widths[4])} {c[5]}\n");
             text.Append($"\n{rows.Count} timers listed.\n" + (all ? "" : "Pass --all to see loaded but inactive timers, too.\n"));
             return new Result(text.ToString());
-        }
-        if (words[0] == "status" && names.Count == 1 && names[0].EndsWith(".timer", StringComparison.Ordinal))
-        {
-            var name = names[0];
-            if (machine.UnitFileOf(name) is not { } path) return null;
-            var on = machine.IsUnitActive(name);
-            var next = on ? machine.NextElapse(name, machine.Now) : null;
-            var text = $"{(on ? "●" : "○")} {name} - {machine.UnitSettingsOf(name).GetValueOrDefault("Description") ?? name}\n"
-                + $"     Loaded: loaded ({path}; {(machine.IsUnitEnabled(name) ? "enabled" : "disabled")}; preset: disabled)\n"
-                + $"     Active: {(on ? "active (waiting)" : "inactive (dead)")}\n"
-                + (on ? $"    Trigger: {(next is { } n ? $"{SystemdTime(n)}; {Left(n - machine.Now)} left" : "n/a")}\n" : "")
-                + $"   Triggers: ● {machine.TimerTarget(name)}\n";
-            return new Result(text, on ? 0 : 3);
-        }
-        // A unit with no [Install] section cannot be enabled, whatever systemctl is asked.
-        if (words[0] == "enable" && user == "root" && names.Count > 0 && names.All(n => machine.UnitFileOf(n) is { } path
-            && path.StartsWith(SimMachine.UnitFolder, StringComparison.Ordinal) && !machine.Text(path).Contains("[Install]", StringComparison.Ordinal)))
-        {
-            var errors = new StringBuilder("The unit files have no installation config (WantedBy=, RequiredBy=, UpheldBy=,\nAlso=, Alias= settings in the [Install] section, and DefaultInstance= for\ntemplate units). This means they are not meant to be enabled or disabled using systemctl.\n");
-            var code = 0;
-            if (args.Contains("--now"))
-                foreach (var name in names)
-                    if (machine.StartUnit(name) is { } why) { errors.Append(why + "\n"); code = 1; }
-            return new Result("", code, errors.ToString());
         }
         return null;
     }
@@ -365,7 +346,8 @@ public sealed partial class SimCommands
     private Result Analyze(List<string> args)
     {
         if (args.Where(a => a != "--no-pager").ToList() is ["cat-config", _, ..] asked) return CatConfig([.. asked.Skip(1)]);
-        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the simulated server only has \"systemd-analyze calendar\" and \"cat-config\".");
+        if (args is ["verify", _, ..]) return VerifyUnits([.. args.Skip(1).Where(a => !a.StartsWith('-'))]);
+        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the practice server only has \"calendar\", \"verify\" and \"cat-config\".");
         var iterations = 1;
         var given = new List<string>();
         for (var i = 1; i < args.Count; i++)
