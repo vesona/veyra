@@ -9,12 +9,21 @@ using Veyra.Core.World;
 
 namespace Veyra.Core.Scenarios;
 
-/// <summary>Service tickets for many service accounts, one after another, asked for with RC4 so they can be cracked offline.</summary>
+/// <summary>Service tickets for many service accounts, one after another, asked for with RC4: to crack offline, or by an old tool.</summary>
 internal sealed class KerberoastingActivity : Activity
 {
-    public override string Id => "adversary.credential-access.kerberoasting";
+    private readonly string _id;
+    private readonly CausalLabel _label;
 
-    public override CausalLabel Label => CausalLabel.Malicious;
+    public KerberoastingActivity(string id, CausalLabel label)
+    {
+        _id = id;
+        _label = label;
+    }
+
+    public override string Id => _id;
+
+    public override CausalLabel Label => _label;
 
     public override ImmutableArray<string> Parameters { get; } = ["account", "source", "services", "spacing"];
 
@@ -84,9 +93,18 @@ internal sealed class OrdinaryTicketsActivity : Activity
 /// <summary>An account is put into Domain Admins with the built-in command from a session.</summary>
 internal sealed class DomainAdminActivity : Activity
 {
-    public override string Id => "adversary.persistence.domain-admin";
+    private readonly string _id;
+    private readonly CausalLabel _label;
 
-    public override CausalLabel Label => CausalLabel.Malicious;
+    public DomainAdminActivity(string id, CausalLabel label)
+    {
+        _id = id;
+        _label = label;
+    }
+
+    public override string Id => _id;
+
+    public override CausalLabel Label => _label;
 
     public override ImmutableArray<string> Parameters { get; } = ["target", "account", "member"];
 
