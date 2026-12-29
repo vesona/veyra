@@ -525,6 +525,7 @@ public sealed partial class SimCommands
                 var (up, down) = (Remote(target), Remote(source));
                 var theirs = (up ?? down)!.Value.Path;
                 var there = theirs.StartsWith('/') ? theirs : $"{SimMachine.HomeFolder(who)}/{theirs}".TrimEnd('/', '.');
+                if (there.Length > 1) there = there.TrimEnd('/');
                 var (from, fromPath, fromUser) = down is null ? (machine, Full(source), user) : (peer!, there, who);
                 var (to, toPath, toUser) = down is null ? (peer!, there, who) : (machine, Full(target), user);
                 if (!from.Files.TryGetValue(fromPath, out var file)) return Fail($"scp: {(down is null ? source : theirs)}: No such file or directory");

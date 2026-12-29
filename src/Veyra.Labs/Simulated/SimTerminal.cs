@@ -294,14 +294,13 @@ public sealed partial class SimTerminal : ITerminalSession
     // The line typed at a command's question.
     private void Answer()
     {
-        var (asking, answer) = (_commands.Pending!, _line.ToString());
+        var answer = _line.ToString();
         _line.Clear();
         _cursor = 0;
         _cut = false;
-        _commands.Pending = null;
         SimCommands.Result result = new("");
         _output("\r\n");
-        lock (_machine.Gate) Watch("", () => result = asking.Answer(answer));
+        Watch("", () => result = _commands.Answer(answer));
         _changed?.Invoke();
         Show(result);
     }
