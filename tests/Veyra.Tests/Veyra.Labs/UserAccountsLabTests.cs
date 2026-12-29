@@ -78,4 +78,22 @@ public sealed class UserAccountsLabTests
         after.Should().ContainSingle();
         probe.Passes(after[0]).Should().BeTrue();
     }
+
+    [Fact]
+    [Trait("Category", "Labs")]
+    [Trait("Speed", "Fast")]
+    public void ExpiredSomeDaysAgo_WithARefusedSignIn_LeavesADateAndARecord()
+    {
+        var lab = new SimulatedLab();
+        lab.Machine.Apply(new StepSpec { Op = OperationCatalog.InstallLabUser, Args = { ["user"] = LabUser.Name, ["group"] = LabUser.Group } });
+        lab.Machine.Apply(new StepSpec { Op = OperationCatalog.SetUserExpired, Args = { ["user"] = LabUser.Name, ["expired"] = "true", ["daysAgo"] = "7", ["refused"] = "true" } });
+        SimCommands shell = new(lab.Machine);
+
+        string ended = lab.Machine.Now.Date.AddDays(-7).ToString("MMM dd, yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        shell.Run("chage -l labuser", "root").Output.Should().Contain(ended);
+        foreach (string command in (string[])["journalctl", "journalctl -u ssh", "journalctl -p notice", "cat /var/log/auth.log"])
+        {
+            shell.Run(command, "root").Output.Should().Contain("account labuser has expired (account expired)", command);
+        }
+    }
 }

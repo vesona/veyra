@@ -1,3 +1,4 @@
+using System.Globalization;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -145,7 +146,11 @@ public sealed partial class SimMachine
                 break;
             case OperationCatalog.SetUserExpired:
                 ExpiredUsers[a["user"]] = a["expired"] == "true";
-                if (a["expired"] == "true") AccountExpiry[a["user"]] = 0; else AccountExpiry.Remove(a["user"]);
+                if (a["expired"] != "true") AccountExpiry.Remove(a["user"]);
+                else AccountExpiry[a["user"]] = a.TryGetValue("daysAgo", out var days)
+                    ? (int)(Now.Date.AddDays(-int.Parse(days, CultureInfo.InvariantCulture)) - DateTime.UnixEpoch).TotalDays
+                    : 0;
+                if (a.GetValueOrDefault("refused") == "true") RecordRefusedSignIn(a["user"]);
                 break;
             case OperationCatalog.SetUserShell:
                 UserShells[a["user"]] = a["shell"];
@@ -196,5 +201,15 @@ public sealed partial class SimMachine
             Log("systemd[1]", $"{unit}: Failed with result 'exit-code'.");
         }
         return fault is null;
+    }
+
+    // A sign-in turned away a few minutes ago, in the journal and in /var/log/auth.log as Ubuntu keeps both.
+    private void RecordRefusedSignIn(string user)
+    {
+        var at = Now.AddMinutes(-25);
+        string[] messages = [OperationCatalog.RefusedSignIn(user), $"fatal: Access denied for user {user} by PAM account configuration [preauth]"];
+        foreach (var message in messages) LogAt(at, "sshd[2214]", message);
+        var stamp = at.ToString("yyyy-MM-ddTHH:mm:ss.ffffff", CultureInfo.InvariantCulture) + "+00:00";
+        Put("/var/log/auth.log", string.Concat(messages.Select(m => $"{stamp} {Name} sshd[2214]: {m}\n")), "syslog", "adm", "640");
     }
 }

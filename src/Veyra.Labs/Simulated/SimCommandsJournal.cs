@@ -19,6 +19,7 @@ public sealed partial class SimCommands
             return machine.Journal.Where(l => MentionsUnit(l, label) || By(l, "python3") || By(l, "(python3)"));
         if (label == BackupJob.Name) return machine.Journal.Where(l => MentionsUnit(l, label));
         return machine.Journal.Where(l => MentionsUnit(l, name) || By(l, label)
+            || (label == "ssh" && By(l, "sshd")) // Ubuntu's unit is ssh, and its program is sshd
             || (name == Collector.ExportUnit && By(l, "cp") && l.Contains(Collector.Folder, StringComparison.Ordinal))
             || (name == Sessions.Unit && By(l, "touch") && l.Contains(Sessions.Folder, StringComparison.Ordinal)));
     }
@@ -40,8 +41,11 @@ public sealed partial class SimCommands
     /// <summary>The level journald would file a line under. What a service itself prints is "info", errors too.</summary>
     private static int Priority(string line)
     {
-        if (!Source(line).StartsWith("systemd", StringComparison.Ordinal)) return 6;
         var message = Message(line);
+        // sshd gives up at "crit", and pam_unix records a refused account at "notice".
+        if (Source(line).StartsWith("sshd", StringComparison.Ordinal))
+            return message.StartsWith("fatal: ", StringComparison.Ordinal) ? 2 : message.EndsWith("(account expired)", StringComparison.Ordinal) ? 5 : 6;
+        if (!Source(line).StartsWith("systemd", StringComparison.Ordinal)) return 6;
         return message.StartsWith("Failed to ", StringComparison.Ordinal) || message.Contains(": Failed to ", StringComparison.Ordinal) ? 3
             : message.Contains(": Failed with result", StringComparison.Ordinal) ? 4
             : message.Contains("Main process exited", StringComparison.Ordinal) ? 5 : 6;

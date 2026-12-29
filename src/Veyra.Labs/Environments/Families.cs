@@ -67,6 +67,16 @@ public static partial class OperationCatalog
     public const string SetUserShell = "set_user_shell";
     public const string SetLabUserGroup = "set_lab_user_group";
 
+    private static string ExpiryValue(Dictionary<string, string> args) =>
+        args["expired"] != "true" ? "-1"
+        : args.TryGetValue("daysAgo", out var days) ? $"\"$(date -d '{days} days ago' +%F)\""
+        : "0";
+
+    /// <summary>What pam_unix writes when it turns away an account whose end date has passed.</summary>
+    internal static string RefusedSignIn(string user) => $"pam_unix(sshd:account): account {user} has expired (account expired)";
+
+    [GeneratedRegex(@"\A[1-9][0-9]?\z")] private static partial Regex DaysAgoPattern();
+
     private static bool ValidateFamily(StepSpec step)
     {
         switch (step.Op)
@@ -118,6 +128,9 @@ public static partial class OperationCatalog
             case SetUserExpired:
                 Arg(step, "user", LabUserPattern());
                 Arg(step, "expired", BoolPattern());
+                // Optional: the end date is this many days back, and a sign-in refused because of it is on record.
+                if (step.Args.ContainsKey("daysAgo")) Arg(step, "daysAgo", DaysAgoPattern());
+                if (step.Args.ContainsKey("refused")) Arg(step, "refused", BoolPattern());
                 break;
             case SetUserShell:
                 Arg(step, "user", LabUserPattern());
@@ -200,7 +213,8 @@ public static partial class OperationCatalog
                 $"echo \"{a["user"]}:$(head -c 24 /dev/urandom | base64)\" | chpasswd",
                 $"usermod -s {LabUser.BashShell} -e \"\" {a["user"]}"),
             SetUserLocked => $"set -e\npasswd {(a["locked"] == "true" ? "-l" : "-u")} {a["user"]}",
-            SetUserExpired => $"set -e\nchage -E {(a["expired"] == "true" ? "0" : "-1")} {a["user"]}",
+            SetUserExpired => $"set -e\nchage -E {ExpiryValue(a)} {a["user"]}"
+                + (a.GetValueOrDefault("refused") == "true" ? $"\nlogger -p authpriv.notice -t sshd '{RefusedSignIn(a["user"])}'" : ""),
             SetUserShell => $"set -e\nusermod -s {a["shell"]} {a["user"]}",
             SetLabUserGroup => a["member"] == "true"
                 ? $"set -e\nusermod -aG {a["group"]} {a["user"]}"
