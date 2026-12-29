@@ -20,6 +20,9 @@ public sealed partial class SimCommands
         ["fgrep"] = "fgrep --color=auto",
     };
 
+    /// <summary>The variables Tab can fill in after a "$".</summary>
+    internal IEnumerable<string> VariableNames() => Environment(User).Select(v => v.Name).Concat(_variables.Keys).Distinct().Order(StringComparer.Ordinal);
+
     // Puts an alias in place of the command's name. bash does this only for what is typed, not in scripts.
     private void ExpandAlias(List<string> args)
     {
