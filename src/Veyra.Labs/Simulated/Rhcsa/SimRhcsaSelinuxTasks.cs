@@ -82,7 +82,7 @@ public sealed partial class SimMachine
                 return FirewallOpens(int.Parse(Arg("port")));
             case "rhcsa_selinux_answer":
                 var wanted = args.ContainsKey("process") ? Arg("process") + "_t" : TypeOf(Arg("of"));
-                return System.Text.RegularExpressions.Regex.IsMatch(Files.GetValueOrDefault(Arg("file"))?.Content ?? "", $@"(?<!\w){wanted}(?!\w)");
+                return Files.GetValueOrDefault(Arg("file"))?.Content.Trim() == wanted;
             case "rhcsa_selinux_closed":
                 return !Under(Arg("root")).Any(f => f.Value.Link is null && (f.Value.Mode & 0b010) != 0);
             default:

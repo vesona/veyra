@@ -137,8 +137,10 @@ public sealed partial class SimCommands(SimMachine start)
             {
                 // "! command" turns its answer round.
                 var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
-                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user, input);
-                input = "";
+                var command = tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0));
+                var result = Pipeline(command, user, input);
+                // What was piped in waits for the command that reads it: "mkdir -p .ssh && cat >> file" gives it to cat.
+                if (!LeavesInput(command)) input = "";
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
@@ -151,6 +153,12 @@ public sealed partial class SimCommands(SimMachine start)
         }
         return new Result(output.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? inOrder.ToString() : null };
     }
+
+    /// <summary>These never read their input, so the next command of the line gets it, as in "mkdir -p x; cat > x/key".</summary>
+    private static bool LeavesInput(List<Token> command) =>
+        command.FirstOrDefault(t => t is { Operator: false } && t.Text != "sudo").Text is "[" or "cd" or "chgrp" or "chmod" or "chown" or "echo" or "export" or "false"
+            or "install" or "ln" or "mkdir" or "printf" or "restorecon" or "rm" or "set" or "sleep" or "test" or "touch" or "true" or "umask"
+        && !command.Any(t => t is { Operator: true, Text: "|" });
 
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {
@@ -253,6 +261,8 @@ public sealed partial class SimCommands(SimMachine start)
                 var recursive = flags.Any(f => f.Contains('r') || f.Contains('R'));
                 return Told(command, flags, operands, () => Remove(operands, user, force, recursive));
             case "rmdir": return RemoveFolder(rest, user);
+            case "cp" or "mv" when machine.IsRhcsa && FolderFirst(rest) is { } turned:
+                return Execute([command, .. turned], stdin, user);
             case "cp":
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));

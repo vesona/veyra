@@ -12,6 +12,15 @@ public sealed partial class SimCommands
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaSoftwareNames => ["createrepo_c", "dnf", "flatpak", "rpm", "tree", "yum"];
 
+    // Programs that are not there until their package is installed.
+    private static readonly Dictionary<string, string> PackageOf = new(StringComparer.Ordinal)
+    {
+        ["createrepo"] = "createrepo_c", ["createrepo_c"] = "createrepo_c", ["flatpak"] = "flatpak", ["info"] = "info",
+        ["sealert"] = "setroubleshoot-server", ["tree"] = "tree",
+    };
+
+    private bool LacksPackage(string command) => PackageOf.TryGetValue(command, out var package) && !machine.IsInstalled(package);
+
     // With an answer piped in it is taken from there, at a terminal the question waits, and otherwise the default counts.
     private Result Ask(string before, string question, string stdin, Func<string, Result> then)
     {
@@ -41,9 +50,9 @@ public sealed partial class SimCommands
     {
         "dnf" or "yum" or "dnf-3" => Dnf(args, stdin, user),
         "rpm" => Rpm(args, user),
-        "flatpak" => !machine.IsInstalled("flatpak") ? Fail("bash: flatpak: command not found", 127) : Flatpak(args, stdin, user),
-        "createrepo_c" or "createrepo" => !machine.IsInstalled("createrepo_c") ? Fail($"bash: {command}: command not found", 127) : CreateRepo(args, user),
-        "tree" => !machine.IsInstalled("tree") ? Fail("bash: tree: command not found", 127) : Tree(args, user),
+        "flatpak" => Flatpak(args, stdin, user),
+        "createrepo_c" or "createrepo" => CreateRepo(args, user),
+        "tree" => Tree(args, user),
         _ => null,
     };
 
@@ -133,6 +142,7 @@ public sealed partial class SimCommands
             case "remove" or "erase" or "rm": return root ? Remove(o, rest, stdin) : NeedRoot();
             case "update" or "upgrade" or "up": return root ? Upgrade(o, rest, stdin) : NeedRoot();
             case "reinstall" or "downgrade": return root ? Again(o, verb, rest, stdin) : NeedRoot();
+            case "swap": return root ? SwapPackages(o, rest, stdin) : NeedRoot();
             case "autoremove": return root ? Remove(o, rest, stdin, auto: true) : NeedRoot();
             case "groupinstall": return root ? GroupInstall(o, rest, stdin) : NeedRoot();
             case "groupremove": return root ? GroupRemove(o, rest, stdin) : NeedRoot();
@@ -162,15 +172,26 @@ public sealed partial class SimCommands
             case "repoquery": return RepoQuery(o, rest);
             case "config-manager": return ConfigManager(o, rest, user);
             case "module": return new Result("", 0, "WARNING: modularity is deprecated, and functionality will be removed in a future release of DNF5.\n");
-            case "swap" or "needs-restarting" or "updateinfo" or "distro-sync" or "deplist" or "shell" or "offline-upgrade" or "system-upgrade":
+            case "needs-restarting" or "updateinfo" or "distro-sync" or "deplist" or "shell" or "offline-upgrade" or "system-upgrade":
                 return Fail($"dnf: the simulated server does not have dnf {verb}");
             default:
                 return Fail($"No such command: {verb}. Please use /usr/bin/dnf --help\nIt could be a DNF plugin command, try: \"dnf install 'dnf-command({verb})'\"");
         }
     }
 
-    private static bool Glob(string pattern, string text) => Regex.IsMatch(text,
-        @"\A" + Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+    /// <summary>Asked for every package, so it is matched directly: a pattern with a time limit could fail on a busy computer.</summary>
+    private static bool Glob(string pattern, string text)
+    {
+        int p = 0, t = 0, star = -1, from = 0;
+        while (t < text.Length)
+        {
+            if (p < pattern.Length && pattern[p] == '*') { star = p++; from = t; }
+            else if (p < pattern.Length && (pattern[p] == '?' || pattern[p] == text[t])) { p++; t++; }
+            else if (star >= 0) { p = star + 1; t = ++from; } // the star takes one letter more
+            else return false;
+        }
+        return pattern.AsSpan(p).TrimEnd('*').IsEmpty;
+    }
 
     // ---- reading the repositories ---------------------------------------------------------
 

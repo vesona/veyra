@@ -11,8 +11,11 @@ public sealed partial class SimMachine
 
     internal sealed record Remote(string Name, string Url, string Title, bool Verify, bool Disabled, bool User);
 
-    internal sealed record FlatRef(string Kind, string Id, string Branch, string Name, string Runtime, string Origin, bool User)
+    internal sealed record FlatRef(string Kind, string Id, string Branch, string Name, string Runtime, string Origin, bool User, string Release = "")
     {
+        /// <summary>Which build of the app this is. A newer build has another commit.</summary>
+        public string Commit => Sha256(Full + Release);
+
         public string Full => $"{Kind}/{Id}/x86_64/{Branch}";
     }
 
@@ -59,14 +62,14 @@ public sealed partial class SimMachine
             .Select(k => (Parts: k[root.Length..].Split('/'), Values: KeyValues(Files[k].Content)))
             .Where(k => k.Parts.Length == 6)
             .Select(k => new FlatRef(k.Parts[0], k.Parts[1], k.Parts[3], k.Values.GetValueOrDefault("name", k.Parts[1]), k.Values.GetValueOrDefault("runtime", ""),
-                k.Values.GetValueOrDefault("origin", ""), user is not null))
+                k.Values.GetValueOrDefault("origin", ""), user is not null, k.Values.GetValueOrDefault("release", "")))
             .OrderBy(r => r.Id, StringComparer.Ordinal)];
     }
 
     internal void InstallRef(string? user, FlatRef item)
     {
         var owner = user ?? "root";
-        Put($"{FlatpakRoot(user)}/{item.Full}/active/metadata", $"[{(item.Kind == "app" ? "Application" : "Runtime")}]\nname={item.Name}\nruntime={item.Runtime}\norigin={item.Origin}\n", owner, owner);
+        Put($"{FlatpakRoot(user)}/{item.Full}/active/metadata", $"[{(item.Kind == "app" ? "Application" : "Runtime")}]\nname={item.Name}\nruntime={item.Runtime}\norigin={item.Origin}\nrelease={item.Release}\n", owner, owner);
     }
 
     internal void RemoveRef(string? user, FlatRef item)
@@ -81,6 +84,6 @@ public sealed partial class SimMachine
         if (Fetch(remote.Url.TrimEnd('/') + "/summary") is not { } summary) return null;
         return [.. summary.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('|')).Where(f => f.Length == 4)
             .Select(f => (Ref: f[0].Split('/'), f)).Where(x => x.Ref.Length == 4)
-            .Select(x => new FlatRef(x.Ref[0], x.Ref[1], x.Ref[3], x.f[1], x.f[2], remote.Name, remote.User))];
+            .Select(x => new FlatRef(x.Ref[0], x.Ref[1], x.Ref[3], x.f[1], x.f[2], remote.Name, remote.User, x.f[3]))];
     }
 }

@@ -15,7 +15,7 @@ public sealed partial class SimCommands
                 _at += 2;
                 return TimeTest(option, _words[_at - 1]);
             }
-            // Files whose number belongs to nobody any more.
+            // Files left behind by a deleted account carry a bare number that no account or group has.
             if (option is "-nouser" or "-nogroup")
             {
                 _at++;

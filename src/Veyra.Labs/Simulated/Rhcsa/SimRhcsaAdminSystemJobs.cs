@@ -92,25 +92,38 @@ public sealed partial class SimCommands
         if (tokens.Count < 2 || tokens[^1] is not { Operator: true, Text: "&" }) return null;
         tokens.RemoveAt(tokens.Count - 1);
         var words = new List<string>();
+        // ">" with the file after it, or "2>&1", which is complete by itself.
+        var redirections = new List<Token>();
         for (var i = 0; i < tokens.Count; i++)
         {
-            if (!tokens[i].Operator) words.AddRange(Expand(tokens[i].Text, user));
-            else if (!IsRedirection(tokens[i])) return Fail("The simulated server starts one plain command in the background: COMMAND &", 2);
-            else if (!tokens[i].Text.Contains(">&", StringComparison.Ordinal)) i++;
+            if (!tokens[i].Operator) { words.AddRange(Expand(tokens[i].Text, user)); continue; }
+            if (!IsRedirection(tokens[i])) return Fail("The simulated server starts one plain command in the background: COMMAND &", 2);
+            redirections.Add(tokens[i]);
+            if (!tokens[i].Text.Contains(">&", StringComparison.Ordinal) && i + 1 < tokens.Count) redirections.Add(tokens[++i]);
         }
+        // nohup keeps what the program prints in a file of its own, unless the line already names one.
+        var keeps = words.Contains("nohup") && !redirections.Any(r => r.Operator && r.Text is ">" or ">>" or "&>" or "&>>");
         var note = "";
+        if (keeps)
+        {
+            Token[] toNohupOut = [new(">>", true), new("nohup.out", false), new("2>&1", true)];
+            redirections.AddRange(toNohupOut);
+            tokens.AddRange(toNohupOut);
+            note = "nohup: ignoring input and appending output to 'nohup.out'\n";
+        }
+        var refusedNice = "";
         var (owner, nice, rest) = (user, 0, words);
         while (rest.Count > 0)
         {
             if (rest[0] == "sudo") { owner = "root"; rest = rest[1..]; }
-            else if (rest[0] == "nohup") { note = "nohup: ignoring input and appending output to 'nohup.out'\n"; rest = rest[1..]; }
+            else if (rest[0] == "nohup") rest = rest[1..];
             else if (rest[0] == "nice")
             {
                 rest = rest[1..];
                 var adjust = 10;
                 if (rest is ["-n", var value, ..] && int.TryParse(value, out var n)) (adjust, rest) = (n, rest[2..]);
                 else if (rest.Count > 0 && rest[0].StartsWith('-') && int.TryParse(rest[0][1..], out var m)) (adjust, rest) = (m, rest[1..]);
-                if (adjust < 0 && owner != "root") { note += "nice: cannot set niceness: Permission denied\n"; adjust = 0; }
+                if (adjust < 0 && owner != "root") { refusedNice = "nice: cannot set niceness: Permission denied\n"; adjust = 0; }
                 nice = Math.Clamp(nice + adjust, -20, 19);
             }
             else break;
@@ -127,14 +140,18 @@ public sealed partial class SimCommands
         else if (shape.Script.Length == 0 && Program(rest[0], owner) is null) return Fail($"bash: {rest[0]}: command not found", 127);
         if (!shape.Stays)
         {
-            var result = Execute(rest, "", owner);
-            return new Result($"[{jobs}] 2990\n{result.Output}[{jobs}]+  Done                    {string.Join(' ', rest)}\n", 0, note + result.Error);
+            // It is over at once, so the line runs as if the "&" were not there.
+            var typed = line.TrimEnd()[..^1].TrimEnd();
+            var result = Pipeline(tokens, user);
+            return new Result($"[{jobs}] 2990\n{result.Output}[{jobs}]+  Done                    {typed}\n", 0, note + result.Error);
         }
+        // The shell opens the files of ">" and "2>" before the program starts. ":" does nothing else with them.
+        if (redirections.Count > 0 && Pipeline([new Token(":", false), .. redirections], user) is { Code: not 0 } refused) return refused;
         var process = machine.Spawn(rest, owner, nice, tty: "pts/0", directory: Cwd);
         process.Job = jobs;
         if (shape.Script.Length == 0) process.Args = string.Join(' ', rest);
         machine.Keep(process);
-        return new Result($"[{jobs}] {process.Pid}\n", 0, note);
+        return new Result($"[{jobs}] {process.Pid}\n", 0, note + refusedNice);
     }
 
     private List<Proc> ShellJobs() => [.. machine.Procs().Where(p => p.Job > 0).OrderBy(p => p.Job)];

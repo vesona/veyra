@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// What is on the practice server's two spare disks: partition tables, volume groups and filesystems. It is one text
 /// file, so it is saved with the machine and survives a restart, as data on a disk does. What is mounted is under /run.
 /// </summary>
-internal sealed class DiskSet
+internal sealed partial class DiskSet
 {
     public const string Store = "/var/lib/veyralab/disks";
     public const long Sector = 512, MiB = 1024 * 1024;
@@ -31,6 +31,14 @@ internal sealed class DiskSet
         /// <summary>none, gpt or dos.</summary>
         public string Table = "none";
         public readonly List<Part> Parts = [];
+
+        /// <summary>Takes the partition table off. What the partitions held stays where it was.</summary>
+        public void Clear(DiskSet disks)
+        {
+            foreach (var part in Parts) disks.Leave(Name + part.Number);
+            Parts.Clear();
+            Table = "none";
+        }
     }
 
     /// <summary>What a device holds: a filesystem, swap space or an LVM physical volume.</summary>
@@ -40,13 +48,24 @@ internal sealed class DiskSet
         public string Uuid = "", Label = "";
         /// <summary>How large the filesystem was made or last grown, which may be less than its device.</summary>
         public long SizeMiB;
+        /// <summary>mke2fs uses 1 KiB blocks for a filesystem that starts below 512 MiB, and it keeps them when it grows.</summary>
+        public bool SmallBlocks;
+        public int BlockKiB => SmallBlocks ? 1 : 4;
+        /// <summary>An ext filesystem that was mounted since it was made or checked. It wants e2fsck -f before it is resized.</summary>
+        public bool Unchecked;
+        public string Notes => string.Join(',', new[] { SmallBlocks ? "1k" : "", Unchecked ? "used" : "" }.Where(n => n.Length > 0));
     }
 
     public sealed class Lv
     {
         public required string Name;
         public long Extents;
+        /// <summary>Where its extents are, in order. A volume may sit on several physical volumes.</summary>
+        public readonly List<Run> Runs = [];
     }
+
+    /// <summary>Extents next to each other on one physical volume.</summary>
+    public sealed record Run(string Pv, long Start, long Count);
 
     public sealed class Vg
     {
@@ -68,20 +87,31 @@ internal sealed class DiskSet
         {
             var f = line.Split('\t');
             long Number(int i) => long.Parse(f[i], CultureInfo.InvariantCulture);
+            bool Noted(string note) => f.Length > 6 && f[6].Split(',').Contains(note);
             switch (f[0])
             {
                 case "made": disks._made = (int)Number(1); break;
                 case "disk": disks.Disk_(f[1])!.Table = f[2]; break;
                 case "part": disks.Disk_(f[1])!.Parts.Add(new() { Number = (int)Number(2), Start = Number(3), Sectors = Number(4), Type = f[5], Name = f[6] }); break;
-                case "sig": disks.Signatures[f[1]] = new() { Type = f[2], Uuid = f[3], Label = f[4], SizeMiB = Number(5) }; break;
+                case "sig": disks.Signatures[f[1]] = new() { Type = f[2], Uuid = f[3], Label = f[4], SizeMiB = Number(5), SmallBlocks = Noted("1k"), Unchecked = Noted("used") }; break;
                 case "vg":
                     var vg = new Vg { Name = f[1], ExtentMiB = Number(2) };
                     disks.Groups.Add(vg);
                     break;
                 case "pv": disks.Groups[^1].Pvs.Add(f[1]); break;
                 case "lv": disks.Groups[^1].Lvs.Add(new() { Name = f[1], Extents = Number(2) }); break;
+                case "run": disks.Groups[^1].Lvs[^1].Runs.Add(new(f[1], Number(2), Number(3))); break;
+                case "trace": disks.Traces[f[1]] = new() { Type = f[2], Uuid = f[3], Label = f[4], SizeMiB = Number(5), SmallBlocks = Noted("1k"), Unchecked = Noted("used") }; break;
             }
         }
+        // A machine saved before volumes had places gets them now.
+        foreach (var vg in disks.Groups)
+            foreach (var lv in vg.Lvs.Where(l => l.Runs.Count == 0))
+            {
+                var extents = lv.Extents;
+                lv.Extents = 0;
+                disks.Give(vg, lv, extents);
+            }
         return disks;
     }
 
@@ -93,13 +123,18 @@ internal sealed class DiskSet
             text.Append($"disk\t{disk.Name}\t{disk.Table}\n");
             foreach (var p in disk.Parts) text.Append(CultureInfo.InvariantCulture, $"part\t{disk.Name}\t{p.Number}\t{p.Start}\t{p.Sectors}\t{p.Type}\t{p.Name}\n");
         }
-        foreach (var (device, s) in Signatures) text.Append(CultureInfo.InvariantCulture, $"sig\t{device}\t{s.Type}\t{s.Uuid}\t{s.Label}\t{s.SizeMiB}\n");
+        foreach (var (device, s) in Signatures) text.Append(CultureInfo.InvariantCulture, $"sig\t{device}\t{s.Type}\t{s.Uuid}\t{s.Label}\t{s.SizeMiB}\t{s.Notes}\n");
         foreach (var vg in Groups)
         {
             text.Append(CultureInfo.InvariantCulture, $"vg\t{vg.Name}\t{vg.ExtentMiB}\n");
             foreach (var pv in vg.Pvs) text.Append($"pv\t{pv}\n");
-            foreach (var lv in vg.Lvs) text.Append(CultureInfo.InvariantCulture, $"lv\t{lv.Name}\t{lv.Extents}\n");
+            foreach (var lv in vg.Lvs) 
+            {
+                text.Append(CultureInfo.InvariantCulture, $"lv\t{lv.Name}\t{lv.Extents}\n");
+                foreach (var run in lv.Runs) text.Append(CultureInfo.InvariantCulture, $"run\t{run.Pv}\t{run.Start}\t{run.Count}\n");
+            }
         }
+        foreach (var (place, s) in Traces) text.Append(CultureInfo.InvariantCulture, $"trace\t{place}\t{s.Type}\t{s.Uuid}\t{s.Label}\t{s.SizeMiB}\t{s.Notes}\n");
         return text.ToString();
     }
 
@@ -111,6 +146,8 @@ internal sealed class DiskSet
     public string NewUuid(string type)
     {
         var hex = SimMachine.Sha256($"disk-{++_made}");
+        // LVM writes its ids in its own way: 32 letters and digits as 6-4-4-4-4-4-6.
+        if (type == "LVM2_member") return $"{hex[..6]}-{hex[6..10]}-{hex[10..14]}-{hex[14..18]}-{hex[18..22]}-{hex[22..26]}-{hex[26..32]}";
         return type == "vfat" ? $"{hex[..4]}-{hex[4..8]}".ToUpperInvariant() : $"{hex[..8]}-{hex[8..12]}-4{hex[13..16]}-a{hex[17..20]}-{hex[20..32]}";
     }
 
@@ -176,16 +213,17 @@ internal sealed class DiskSet
     /// <summary>The partition's own id, the same every time for the same place on the same disk.</summary>
     public static string PartUuid(string partition) => $"9a1c4e70-2d5b-4f08-9c3e-{(int)partition[2]:x2}{int.Parse(partition[3..], CultureInfo.InvariantCulture):x10}";
 
+    /// <summary>The id of a disk's partition table.</summary>
+    public static string TableId(Disk disk) => disk.Table == "gpt" ? $"af69fac5-037f-4808-bd64-f66605268e{(int)disk.Name[2]:x2}" : $"5aac7b{(int)disk.Name[2]:x2}";
+
     private string Labelled(string label) => Signatures.FirstOrDefault(s => s.Value.Label == label && label.Length > 0).Key ?? "";
 
     public Vg? GroupOfPv(string name) => Groups.FirstOrDefault(g => g.Pvs.Contains(name));
 
-    public long PvExtents(string pv, long extentMiB) => (Size(pv) - MiB) / (extentMiB * MiB);
+    public long PvExtents(string pv, long extentMiB) => (PvBytes(pv) - MiB) / (extentMiB * MiB);
 
     public long VgExtents(Vg vg) => vg.Pvs.Sum(p => PvExtents(p, vg.ExtentMiB));
 
     public long VgFree(Vg vg) => VgExtents(vg) - vg.Lvs.Sum(l => l.Extents);
 
-    /// <summary>Whether something else already uses the device, so that it cannot be formatted or wiped.</summary>
-    public bool Busy(string name) => GroupOfPv(name) is not null || (FindDisk(name) is { Parts.Count: > 0 });
 }

@@ -57,7 +57,11 @@ public sealed partial class SimCommands
                 var have = machine.InstalledPackages();
                 steps = [.. steps.Where(s => s.Act switch { Act.Remove => have.Any(p => p.Name == s.Name && p.Evr == s.Evr), Act.Install => !have.Any(p => p.Name == s.Name), _ => true })
                     .Select(s => s with { Section = s.Act switch { Act.Remove => "Removing", Act.Install => "Installing", Act.Upgrade => "Upgrading", Act.Downgrade => "Downgrading", _ => "Reinstalling" } })];
-                return Transaction(o, steps, stdin, "", "", [.. Chosen(o).Repos.Where(r => r.Enabled)]);
+                // A group that came or went with the packages goes the same way.
+                var groups = PackageGroups.Where(g => past.Line.Contains("group ", StringComparison.Ordinal) && (past.Line.Contains(g.Name, StringComparison.OrdinalIgnoreCase)
+                    || past.Line.Contains(g.Id, StringComparison.OrdinalIgnoreCase))).Select(g => g.Name).ToList();
+                var bringsBack = past.Line.Contains("group remove", StringComparison.Ordinal) == (verb == "undo");
+                return Transaction(o, steps, stdin, "", "", [.. Chosen(o).Repos.Where(r => r.Enabled)], bringsBack ? groups : [], bringsBack ? [] : groups);
             default: return Fail($"dnf: the simulated server does not have dnf history {verb}");
         }
     }

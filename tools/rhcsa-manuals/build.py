@@ -4,19 +4,22 @@
 Usage: python3 -I build.py ROCKY_ROOT OUTPUT.br SOURCES.tar.xz LICENSES.txt
 """
 import gzip, io, os, re, subprocess, sys, tarfile
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT, OUTPUT, SOURCES, LICENSES = sys.argv[1:5]
 WIDTH = "80"
 SMALL_DOC = 9000  # bytes: the largest file kept from /usr/share/doc
-KEPT_DOC = re.compile(r"(?i)^readme(\.md|\.rst)?$|\.conf$|\.example$|timespec|getopt-example\.bash")
+# Packages whose license text (and notice) is shipped by another one of the same program.
+LICENSE_IN = {"httpd": "httpd-core", "bind-utils": "bind-license", "vim-common": "vim-data", "vim-minimal": "vim-data"}
+KEPT_DOC = re.compile(r"(?i)^readme(\.md|\.rst)?$|\.conf$|\.example$|timespec|getopt-example\.bash|^sudoers$|^tips\.txt$")
 
 
 def rocky(*command, **extra):
     env = ["PATH=/usr/sbin:/usr/bin", "LANG=C.UTF-8", "MANWIDTH=" + WIDTH, "HOME=/root"]
     env += [f"{k}={v}" for k, v in extra.items()]
     return subprocess.run(["chroot", ROOT, "/usr/bin/env", "-i", *env, *command],
-                          capture_output=True, text=True, errors="replace", timeout=120)
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=120)
 
 
 def words(name):
@@ -74,17 +77,15 @@ def licenses(paths, sources):
     texts = {}
     for owner in owners:
         out.append(rocky("rpm", "-q", "--qf", "%{NAME}: %{LICENSE} (source package %{SOURCERPM})", owner).stdout)
-        files = rocky("rpm", "-q", "--licensefiles", owner).stdout.split()
-        files += [f for f in rocky("rpm", "-ql", owner).stdout.split()
-                  if re.search(r"/(COPYING|LICEN[CS]E)[^/]*$", f) and f not in files]
+        holder = LICENSE_IN.get(owner, owner)
+        files = rocky("rpm", "-q", "--licensefiles", holder).stdout.split()
+        files += [f for f in rocky("rpm", "-ql", holder).stdout.split()
+                  if re.search(r"/(COPYING|COPYRIGHT|LICEN[CS]E|NOTICE)[^/]*$", f) and f not in files]
         for file in files:
             full = ROOT + file
             if os.path.isfile(full) and not os.path.islink(full):
                 with open(full, encoding="utf-8", errors="replace") as f:
                     texts.setdefault(f.read(), []).append(file)
-    # vim-common's pages are under the Vim license, which another of its packages ships.
-    with open(f"{ROOT}/usr/share/licenses/vim-data/LICENSE", encoding="utf-8", errors="replace") as f:
-        texts.setdefault(f.read(), []).append("/usr/share/licenses/vim-data/LICENSE")
     for text, pages in page_notices(sources).items():
         texts.setdefault(text, []).extend(pages)
     for text, files in texts.items():
@@ -116,21 +117,23 @@ def main():
         sources[page] = raw
 
     # "man -k" and "man -f" print these lines. A name that opens a carried page is an alias of it.
+    # The last word is the package it comes with: the practice server hides the pages of one that is not installed.
     index = []
-    for line in rocky("apropos", "-l", ".").stdout.splitlines():
-        found = re.match(r"(\S+) \(([^)]+)\)\s+- (.*)", line)
-        if not found:
-            continue
-        name, section, summary = found.groups()
-        path = rocky("man", "-w", section, name).stdout.strip()
+    found = [m.groups() for m in (re.match(r"(\S+) \(([^)]+)\)\s+- (.*)", line)
+                                  for line in rocky("apropos", "-l", ".").stdout.splitlines()) if m]
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        paths = list(pool.map(lambda f: rocky("man", "-w", f[1], f[0]).stdout.strip(), found))
+        package_of = dict(zip(source_of, pool.map(
+            lambda path: rocky("rpm", "-qf", "--qf", "%{NAME}", path).stdout, source_of)))
+    for (name, section, summary), path in zip(found, paths):
         if path in source_of:
-            index.append(f"{name}\t{section}\t{source_of[path]}\t{summary}")
+            index.append(f"{name}\t{section}\t{source_of[path]}\t{summary}\t{package_of[path]}")
     entries["whatis"] = "\n".join(sorted(index)) + "\n"
 
     for line in words("help.txt"):
         command = line.split()
-        done = rocky(*command)
-        text = done.stdout if len(done.stdout) >= len(done.stderr) else done.stderr
+        # Some programs print half of it as an error. Line by line, both come in the order a terminal shows them.
+        text = rocky("bash", "-c", 'exec stdbuf -oL "$@" 2>&1', "bash", *command).stdout
         if len(text) < 40:
             missing.append(line)
             continue

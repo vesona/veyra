@@ -12,7 +12,9 @@ public sealed partial class SimMachine
     internal const string RhcsaMarker = "/etc/veyra-rhcsa";
     internal const string VendorUnits = "/usr/lib/systemd/system/";
     internal const string ActiveUnits = "/run/veyra/active/";
-    internal const string FailedUnits = "/run/veyra/failed/";
+
+    // Units whose program went wrong the last time, with systemd's word for how: exit-code or signal.
+    private const string FailedUnits = "/run/veyra/failed/";
 
     /// <summary>Present while the machine has not started properly. It holds why: "emergency", or a stage of an area's own.</summary>
     internal const string BootStageFile = "/var/lib/veyralab/boot-stage";
@@ -113,9 +115,10 @@ public sealed partial class SimMachine
     /// <summary>How many times the machine has been restarted since it was handed over.</summary>
     internal int Boots => int.TryParse(Files.GetValueOrDefault("/var/lib/veyralab/boots")?.Content.Trim(), out var n) ? n : 0;
 
-    /// <summary>Restarts the practice server, into its default target or for this once into the one the boot menu was told.</summary>
-    internal void Reboot(string? target = null)
+    /// <summary>Restarts the practice server. "stopAt" is the target named for this one start in the boot menu.</summary>
+    internal void Reboot(string? stopAt = null)
     {
+        stopAt ??= SavedRescue();
         var boots = Boots + 1;
         RememberMounts();
         UnmountAllNetwork();
@@ -126,16 +129,17 @@ public sealed partial class SimMachine
         if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))
             // The kernel's own setting wins over the file.
             || KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
-        Log("kernel", "Linux version 6.12.0-124.el10.x86_64");
+        Log("kernel", KernelStart);
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
-        if (BootStage.Length == 0 && (target ?? DefaultTargetName) is "rescue.target" or "emergency.target") SetBootStage(RescueLogin);
-        if (BootStage.Length == 0) StartServices();
+        var repair = stopAt is "rescue.target" or "emergency.target";
+        if (BootStage.Length == 0 && !repair) StartServices();
         BootRecovery();
+        if (BootStage.Length == 0 && repair) StopAtRescue(stopAt!);
     }
 
-    // What the normal targets bring up, and rescue mode leaves out.
+    /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
     private void StartServices()
     {
         foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
@@ -143,20 +147,14 @@ public sealed partial class SimMachine
         BootAdmin();
     }
 
-    /// <summary>Goes on from rescue mode to a target, the default one unless another is named.</summary>
-    internal void LeaveRescue(string target)
-    {
-        var again = target is "rescue.target" or "emergency.target";
-        SetBootStage(again ? RescueLogin : "");
-        if (!again) StartServices();
-    }
-
     // ---- services, sockets and the like --------------------------------------------------------
 
     /// <summary>A unit that comes with the system.</summary>
+    internal static string UnitText(string description, string body = "") => $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n";
+
     internal void DefineUnit(string name, string description, bool enabled = false, string body = "")
     {
-        Put(VendorUnits + name, $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n");
+        Put(VendorUnits + name, UnitText(description, body));
         if (enabled) EnableUnit(name, true);
     }
 
@@ -169,9 +167,26 @@ public sealed partial class SimMachine
     internal string? UnitFileOf(string name) =>
         Files.ContainsKey(UnitFolder + name) ? UnitFolder + name : Files.ContainsKey(VendorUnits + name) ? VendorUnits + name : null;
 
-    internal bool IsUnitMasked(string name) => Files.TryGetValue(UnitFolder + name, out var file) && file.Link == "/dev/null";
+    /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
+    internal const string RuntimeUnits = "/run/systemd/system/";
+
+    internal bool IsUnitMasked(string name) => new[] { UnitFolder, RuntimeUnits }.Any(f => Files.TryGetValue(f + name, out var file) && file.Link == "/dev/null");
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
+
+    /// <summary>How a unit failed: exit-code or signal. Null when it did not.</summary>
+    internal string? UnitFailure(string name) => Files.ContainsKey(FailedUnits + name) ? Text(FailedUnits + name) : null;
+
+    internal void MarkFailed(string name, string how)
+    {
+        Files.Remove(ActiveUnits + name);
+        Put(FailedUnits + name, how);
+    }
+
+    internal void ForgetFailure(string name) => Files.Remove(FailedUnits + name);
+
+    private static string JobFailed(string unit) =>
+        $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
 
     internal bool IsUnitEnabled(string name) => Files.Keys.Any(p => p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal));
 
@@ -191,25 +206,22 @@ public sealed partial class SimMachine
     {
         if (IsUnitMasked(name)) return $"Failed to start {name}: Unit {name} is masked.";
         if (UnitFileOf(name) is null) return $"Failed to start {name}: Unit {name} not found.";
+        ForgetFailure(name);
         var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
         if (error is not null)
         {
             Log("systemd[1]", $"{name}: Failed with result 'exit-code'.");
             Files.Remove(ActiveUnits + name);
-            Put(FailedUnits + name, "");
+            // "Job for ... failed" is said of a program that ran. A unit file with a mistake in it was never started.
+            if (error.StartsWith("Job for ", StringComparison.Ordinal)) MarkFailed(name, "exit-code");
             return error;
         }
-        Files.Remove(FailedUnits + name);
         Put(ActiveUnits + name, "");
         Log("systemd[1]", $"Started {name}.");
-        if (StartedSystem(name) is not { } failed) return null;
-        Files.Remove(ActiveUnits + name);
-        return failed;
+        StartedSystem(name);
+        // systemctl waits for the program of a one-off service, so it knows when that one went wrong.
+        return UnitFailure(name) is not null && IsOneshot(name) ? JobFailed(name) : null;
     }
-
-    internal bool HasUnitFailed(string name) => Files.ContainsKey(FailedUnits + name);
-
-    internal void ForgetFailure(string name) => Files.Remove(FailedUnits + name);
 
     internal void StopUnit(string name)
     {

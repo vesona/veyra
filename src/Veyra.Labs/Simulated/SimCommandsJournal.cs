@@ -78,10 +78,18 @@ public sealed partial class SimCommands
         return TimeSpan.TryParseExact(text, [@"h\:mm", @"h\:mm\:ss"], CultureInfo.InvariantCulture, out var time) ? now.Date + time : null;
     }
 
+    /// <summary>When a journal line was written. The line has no year: in January a line of December is last year's.</summary>
+    private DateTime? TimeOf(string line)
+    {
+        if (line.Length < 15) return null;
+        foreach (var year in new[] { machine.Now.Year, machine.Now.Year - 1 })
+            if (DateTime.TryParseExact($"{year} {line[..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) && at <= machine.Now.AddDays(1)) return at;
+        return null;
+    }
+
     private bool Between(string line, DateTime? since, DateTime? until)
     {
-        if (line.Length < 15 || !DateTime.TryParseExact($"{machine.Now.Year} {line[..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
-            return true;
+        if (TimeOf(line) is not { } at) return true;
         // The journal keeps whole seconds, so a moment within the same second still counts.
         return (since is null || at >= since.Value.AddSeconds(-1)) && (until is null || at <= until.Value);
     }

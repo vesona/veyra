@@ -33,13 +33,12 @@ public sealed partial class SimCommands
     /// <summary>The practice server's answer to a command about reading documentation. Null leaves it to the others.</summary>
     private Result? RhcsaManuals(string command, List<string> args, string stdin, string user)
     {
-        if (Help(command, args) is { } help) return Read(help, command + " --help", null);
         return command switch
         {
             "man" => ManPage(args),
-            "info" => machine.IsInstalled("info") ? InfoPage(args) : Fail("bash: info: command not found", 127),
+            "info" => InfoPage(args),
             "apropos" => Apropos(args, "apropos"),
-            "whatis" => Whatis(args, "whatis"),
+            "whatis" => Whatis(args),
             "mandb" => user == "root" ? new Result("") : Fail("mandb: can't write to /var/cache/man: Permission denied"),
             "help" when args is [var name] && RhcsaManualPages.Entry("builtin/" + name) is { } text => new Result(text),
             // With nothing to show full screen (a pipe), less passes its input on, which the ordinary shell does.
@@ -60,6 +59,34 @@ public sealed partial class SimCommands
     /// <summary>A page without its marks for bold and underline, as a pipe or a file gets it.</summary>
     internal static string Plain(string text) => text.Replace("\x01", "").Replace("\x02", "").Replace("\x03", "");
 
+    // Packages that are not there at first, and whose pages arrive with them: "man auto.master" finds nothing until
+    // autofs is installed.
+    private static readonly HashSet<string> BringTheirPages = new(StringComparer.Ordinal)
+    {
+        "autofs", "bc", "createrepo_c", "flatpak", "httpd", "nano", "tree",
+    };
+
+    // Commands that run another one, whose --help belongs to that one: "sudo dnf --help".
+    private static readonly HashSet<string> RunOthers = new(StringComparer.Ordinal)
+    {
+        "bash", "chroot", "env", "find", "nice", "nohup", "runuser", "script", "sh", "ssh", "su", "sudo", "timeout", "watch", "xargs",
+    };
+
+    /// <summary>
+    /// What a command answers to --help. It is asked before the command itself, so that asking never does anything:
+    /// "sudo reboot --help" must not restart the server.
+    /// </summary>
+    private Result? RhcsaHelp(string command, List<string> args)
+    {
+        // The shell answers for its own commands, and echo and test take the word as it is.
+        if (command is "echo" or "test" or "true" or "false") return null;
+        if (RhcsaManualPages.Entry("builtin/" + command) is { } builtin) return args is ["--help"] ? new Result(builtin, 2) : null;
+        if (RunOthers.Contains(command) && args is not ["--help"]) return null;
+        if (Help(command, args) is not { } help) return null;
+        var missing = RhcsaManualPages.Names.Any(n => n.Word == command) && !InstalledNames().Any(n => n.Word == command);
+        return missing ? null : new Result(help);
+    }
+
     // "useradd --help", "semanage fcontext --help", "nmcli con add help": the real program's own words.
     private static string? Help(string command, List<string> args)
     {
@@ -76,10 +103,12 @@ public sealed partial class SimCommands
     private Result ManPage(List<string> args)
     {
         if (args.Count == 0) return Fail("What manual page do you want?\nFor example, try 'man man'.");
+        // The section may come before -k: "man -s 5 -k passwd".
+        if (args is ["-s" or "--sections", var searched, "-k" or "--apropos", ..]) args = ["-k", "-s", searched, .. args.Skip(3)];
         switch (args[0])
         {
             case "-k" or "--apropos": return Apropos(args.Skip(1).ToList(), "man");
-            case "-f" or "--whatis": return Whatis(args.Skip(1).ToList(), "man");
+            case "-f" or "--whatis": return Whatis(args.Skip(1).ToList());
             case "-K" or "--global-apropos": return Fail("man: searching inside every page (-K) is not simulated here. Use man -k, then / inside the page.");
         }
         var where = args.Remove("-w") | args.Remove("--where") | args.Remove("--path");
@@ -144,7 +173,13 @@ public sealed partial class SimCommands
         return $"/usr/share/man/man{name.Page[(dot + 1)..]}/{name.Page}.gz";
     }
 
-    private static List<RhcsaManualPages.Name> Pages(string name, string? section) => RhcsaManualPages.Names
+    private IEnumerable<RhcsaManualPages.Name> InstalledNames()
+    {
+        var absent = BringTheirPages.Where(p => !machine.IsInstalled(p)).ToHashSet(StringComparer.Ordinal);
+        return RhcsaManualPages.Names.Where(n => !absent.Contains(n.Package));
+    }
+
+    private List<RhcsaManualPages.Name> Pages(string name, string? section) => InstalledNames()
         .Where(n => n.Word == name && (section is null || n.Section == section))
         .OrderBy(n => SectionOrder.IndexOf(n.Section[..1], StringComparison.Ordinal))
         .ToList();
@@ -152,34 +187,56 @@ public sealed partial class SimCommands
     private static string Listed(RhcsaManualPages.Name n) => $"{$"{n.Word} ({n.Section})",-20} - {n.Summary}\n";
 
     // "man -k word": every name whose name or summary holds one of the words, which may be patterns.
-    private static Result Apropos(List<string> words, string program)
+    // -s keeps to some sections, -a wants every word, -e whole words only.
+    private Result Apropos(List<string> args, string program)
     {
-        if (words.Count == 0) return Fail($"{program}: apropos what?");
-        var lines = new SortedSet<string>(StringComparer.Ordinal);
-        var errors = new StringBuilder();
-        foreach (var word in words)
+        HashSet<string>? sections = null;
+        bool every = false, whole = false;
+        List<string> words = [];
+        for (var i = 0; i < args.Count; i++)
         {
-            var found = false;
-            var pattern = Pattern(word, ignoreCase: true);
-            foreach (var name in RhcsaManualPages.Names)
+            switch (args[i])
             {
-                if (!Matches(pattern, name.Word) && !Matches(pattern, name.Summary)) continue;
-                lines.Add(Listed(name));
-                found = true;
+                case ['-', 's', _, ..] joined: sections = [.. joined[2..].Split(',', ':')]; break;
+                case "-s" or "--sections" or "--section":
+                    if (++i == args.Count) return Fail($"{program}: option requires an argument -- 's'\n{TryHelp(program)}");
+                    sections = [.. args[i].Split(',', ':')];
+                    break;
+                // To man itself, -a means something else, so there it does not narrow the list.
+                case "-a" or "--and": every = program != "man"; break;
+                case "-e" or "--exact": whole = true; break;
+                case "-r" or "--regex" or "-l" or "--long": break;
+                case var word when word.StartsWith('-') && word.Length > 1:
+                    return Fail($"{program}: invalid option -- '{word.TrimStart('-')}'\n{TryHelp(program)}");
+                case var word: words.Add(word); break;
             }
-            if (!found) errors.Append($"{word}: nothing appropriate.\n");
         }
-        return new Result(string.Concat(lines), lines.Count == 0 ? 16 : 0, errors.ToString());
+        if (words.Count == 0) return Fail("apropos what?");
+
+        var names = InstalledNames().Where(n => sections is null || sections.Contains(n.Section)).ToList();
+        var found = words.Select(word =>
+        {
+            var pattern = Pattern(whole ? $@"\b(?:{word})\b" : word, ignoreCase: true);
+            return names.Where(n => Matches(pattern, n.Word) || Matches(pattern, n.Summary)).ToHashSet();
+        }).ToList();
+        var listed = every ? found.Aggregate((a, b) => [.. a.Intersect(b)]) : found.SelectMany(f => f).ToHashSet();
+        var errors = string.Concat(words.Where((_, i) => found[i].Count == 0).Select(word => $"{word}: nothing appropriate.\n"));
+        var lines = new SortedSet<string>(listed.Select(Listed), StringComparer.Ordinal);
+        return new Result(string.Concat(lines), found.All(f => f.Count == 0) ? 16 : 0, errors);
     }
 
-    private static Result Whatis(List<string> words, string program)
+    private static string TryHelp(string program) => $"Try '{program} --help' or '{program} --usage' for more information.";
+
+    private Result Whatis(List<string> words)
     {
-        if (words.Count == 0) return Fail($"{program}: whatis what?");
+        string? section = null;
+        if (words is ["-s" or "--sections", var chosen, ..]) (section, words) = (chosen, words.Skip(2).ToList());
+        if (words.Count == 0) return Fail("whatis what?");
         var said = new StringBuilder();
         var errors = new StringBuilder();
         foreach (var word in words)
         {
-            var found = Pages(word, null);
+            var found = Pages(word, section);
             foreach (var name in found) said.Append(Listed(name));
             if (found.Count == 0) errors.Append($"{word}: nothing appropriate.\n");
         }

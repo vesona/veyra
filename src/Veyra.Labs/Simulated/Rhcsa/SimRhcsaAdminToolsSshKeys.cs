@@ -172,7 +172,7 @@ public sealed partial class SimCommands
 
         Result At(string path, string said)
         {
-            if (path == standard && !machine.Files.ContainsKey(home + "/.ssh"))
+            if (path.StartsWith(home + "/.ssh/", StringComparison.Ordinal) && !machine.Files.ContainsKey(home + "/.ssh"))
             {
                 SshFolder(machine, user);
                 if (!quiet) said += $"Created directory '{home}/.ssh'.\n";

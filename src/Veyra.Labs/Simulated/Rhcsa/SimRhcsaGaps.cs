@@ -168,10 +168,10 @@ public sealed partial class SimCommands
             // Writing over the start of a device takes its filesystem and partition table with it.
             if (wanted >= 4096)
             {
-                if (disks.Signatures.Remove(device, out var old)) machine.Erase(old.Uuid);
+                disks.Overwrite(device, whole: false);
                 if (disks.FindDisk(device) is { } disk)
                 {
-                    foreach (var part in disk.Parts) disks.Signatures.Remove(device + part.Number);
+                    foreach (var part in disk.Parts) disks.Leave(device + part.Number);
                     disk.Parts.Clear();
                     disk.Table = "none";
                 }
@@ -242,7 +242,7 @@ public sealed partial class SimCommands
             if (!machine.Files.TryGetValue(path, out var file)) { errors.Append($"lsattr: No such file or directory while trying to stat {name}\n"); continue; }
             if (!file.IsDirectory || itself) { Line(file, name); continue; }
             var under = path.TrimEnd('/') + "/";
-            foreach (var (child, inner) in machine.Files.Where(f => f.Key.StartsWith(under, StringComparison.Ordinal) && f.Key.IndexOf('/', under.Length) < 0)
+            foreach (var (child, inner) in machine.Files.Where(f => f.Key.Length > under.Length && f.Key.StartsWith(under, StringComparison.Ordinal) && f.Key.IndexOf('/', under.Length) < 0)
                 .OrderBy(f => f.Key, StringComparer.Ordinal))
                 if (hidden || child[under.Length] != '.') Line(inner, name.TrimEnd('/') + "/" + child[under.Length..]);
         }
@@ -279,7 +279,6 @@ public sealed partial class SimCommands
 
     private Result SeAlert(List<string> args, string user)
     {
-        if (!machine.IsInstalled("setroubleshoot-server")) return Fail("bash: sealert: command not found", 127);
         if (args is not (["-a" or "--analyze", _] or ["-l" or "--lookupid", _]))
             return Fail("usage: sealert [-h] [-a LOGFILE] [-l ID]\nThe practice server has sealert -a LOGFILE and sealert -l ID.", 2);
         var byId = args[0] is "-l" or "--lookupid";

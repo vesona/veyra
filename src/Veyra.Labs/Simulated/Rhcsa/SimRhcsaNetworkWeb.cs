@@ -18,13 +18,10 @@ public sealed partial class SimMachine
     internal void InstallHttpd()
     {
         if (Files.ContainsKey(WebConf) && Files.ContainsKey(HttpdRoot)) return;
-        Put(WebConf, "ServerRoot \"/etc/httpd\"\n\nListen 80\n\nUser apache\nGroup apache\nServerAdmin root@localhost\n\nDocumentRoot \"/var/www/html\"\n\n"
-            + "<Directory \"/var/www/html\">\n    Options Indexes FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>\n\n"
-            + "ErrorLog \"logs/error_log\"\nIncludeOptional conf.d/*.conf\n");
-        Put("/etc/httpd/conf.d/welcome.conf", "# The page shown while the web server has none of its own.\n");
+        foreach (var path in new[] { WebConf, "/etc/httpd/conf.d/welcome.conf" }) Put(path, PackagedText("httpd-core", path));
         Put("/var/www/html/.keep", "");
         Files.Remove("/var/www/html/.keep");
-        DefineUnit("httpd.service", "The Apache HTTP Server");
+        Put(VendorUnits + "httpd.service", PackagedText("httpd", VendorUnits + "httpd.service"));
     }
 
     private IEnumerable<string> HttpdSettings(string name) => Files.Keys

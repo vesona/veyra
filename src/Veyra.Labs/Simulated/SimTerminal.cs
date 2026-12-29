@@ -106,7 +106,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (_commands.Machine.BootStage.Split(' ')[0])
         {
             case "grub" or "grub-edit": return "> ";
-            case "rd-ask" or "rd-locked" or SimMachine.RescueLogin: return "";
+            case "rd-ask" or "rd-locked" or "rescue-ask": return "";
             case "rd": return "sh-5.2# ";
             case "init": return "bash-5.2# ";
         }
@@ -280,7 +280,7 @@ public sealed partial class SimTerminal : ITerminalSession
             _editor.Draw();
             return;
         }
-        switch (_commands.InRecovery ? "" : line)
+        switch (_commands.InRecovery || line is "exit" or "logout" && _commands.AtRescueShell ? "" : line)
         {
             case "exit" or "logout" when _commands.Leave():
                 _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());

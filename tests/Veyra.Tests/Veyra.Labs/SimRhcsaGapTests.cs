@@ -199,4 +199,26 @@ public sealed class SimRhcsaGapTests
         AsRoot(lab, "journalctl -o short-iso | grep zone-marker").Should().Contain("+09").And.NotBe(before);
         AsRoot(lab, "ps -o time= -p 1").Should().NotContain("08:00");
     }
+
+    [Fact]
+    public void Lvresize_goes_either_way_and_the_first_login_defs_line_counts()
+    {
+        string shown = AsRoot(Server(), "vgcreate data /dev/vdb", "lvcreate -L 500M -n a data", "lvresize -L 800M data/a", "lvresize -L 800M data/a",
+            "lvresize -y -L 400M data/a", "printf 'PASS_MAX_DAYS 33\\n' >> /etc/login.defs", "useradd dup", "chage -l dup");
+        shown.Should().Contain("to 800.00 MiB").And.Contain("matches existing size").And.Contain("to 400.00 MiB").And.Contain(": 99999");
+    }
+
+    [Fact]
+    public void Dnf_swap_takes_one_package_out_as_the_other_comes_in() =>
+        AsRoot(Server(), "dnf install -y nano", "dnf swap -y nano tmux", "rpm -q nano tmux").Should().Contain("package nano is not installed")
+            .And.Contain("tmux-");
+
+    [Fact]
+    public void A_piped_key_reaches_the_other_machine_past_the_questions()
+    {
+        SimulatedLab lab = Server();
+        string shown = AsRoot(lab, "echo piped-marker | ssh student@serverb \"mkdir -p .ssh && cat >> .ssh/authorized_keys\"", "yes", "student",
+            "ssh student@serverb cat .ssh/authorized_keys", "student");
+        shown.Should().Contain("piped-marker\r\n");
+    }
 }

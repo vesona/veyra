@@ -14,13 +14,13 @@ public sealed partial class SimMachine
                     && FindShadow(user.Name)?.Expire == DateOnly.ParseExact(a["expires"], "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber
                         - new DateOnly(1970, 1, 1).DayNumber;
             case "rhcsa_docs_login_default":
-                return Words(Text(LoginDefsPath)).LastOrDefault(w => w[0] == a["key"]) is [_, var value, ..] && value == a["value"];
+                return Words(Text(LoginDefsPath)).FirstOrDefault(w => w[0] == a["key"]) is [_, var value, ..] && value == a["value"];
             case "rhcsa_docs_journal_size":
-                // A smaller limit also keeps the journal under the asked one.
-                return Bytes(JournalSetting("SystemMaxUse")) is > 0 and var limit && limit <= long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
+                // The ticket asks for exactly this size.
+                return Bytes(JournalSetting("SystemMaxUse")) == long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
             case "rhcsa_docs_time_source":
                 var sources = ChronyLines().Where(l => l[2] is "server" or "pool").ToList();
-                return sources.Count == 1 && sources[0][2] == "server" && sources[0][3] == a["server"] && sources[0].Skip(4).Contains("iburst")
+                return sources.Count == 1 && sources[0][3] == a["server"] && sources[0].Skip(4).Contains("iburst")
                     && IsUnitEnabled("chronyd.service") && IsUnitActive("chronyd.service");
             default:
                 return null;

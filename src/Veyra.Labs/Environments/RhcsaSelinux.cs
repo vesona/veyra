@@ -50,8 +50,8 @@ public static partial class RhcsaCatalog
             "rhcsa_selinux_boolean" => $"[ \"$(getsebool {a["name"]} | awk \"{{print \\$3}}\")\" = {a["value"]} ]",
             "rhcsa_selinux_firewall" => $"firewall-cmd --quiet --query-port={a["port"]}/tcp || {{ [ {a["port"]} = 80 ] && firewall-cmd --quiet --query-service=http; }}",
             "rhcsa_selinux_answer" => a.TryGetValue("process", out var process)
-                ? $"grep -qw \"$(ps -eo label,comm | awk \"\\$2 == \\\"{process}\\\" {{ split(\\$1, c, \\\":\\\"); print c[3]; exit }}\")\" {a["file"]}"
-                : $"grep -qw \"$(stat -c %C {a["of"]} | cut -d: -f3)\" {a["file"]}",
+                ? $"[ \"$(xargs < {a["file"]})\" = \"$(ps -eo label,comm | awk \"\\$2 == \\\"{process}\\\" {{ split(\\$1, c, \\\":\\\"); print c[3]; exit }}\")\" ]"
+                : $"[ \"$(xargs < {a["file"]})\" = \"$(stat -c %C {a["of"]} | cut -d: -f3)\" ]",
             // Opening the folder to everybody is no way to fix a refusal.
             "rhcsa_selinux_closed" => $"[ -z \"$(find {a["root"]} -perm -o+w ! -type l)\" ]",
             _ => null,

@@ -11,6 +11,7 @@ public sealed partial class SimMachine
     private const string JournalMeta = "/var/lib/veyralab/journal-meta";
     private const string SyslogAt = "/var/lib/veyralab/syslog-at";
     internal const string BootLine = " kernel: Linux version ";
+    private const string KernelStart = "Linux version 6.12.0-124.el10.x86_64";
 
     private void SetUpLogs()
     {
@@ -30,6 +31,15 @@ public sealed partial class SimMachine
         Log(source, message);
         if (level != 6 || unit.Length > 0 || facility != "daemon")
             Put(JournalMeta, Text(JournalMeta) + $"{level}\t{unit}\t{facility}\t{Journal[^1]}\n", "root", "root", "600");
+    }
+
+    /// <summary>Puts older lines in front of what the journal holds.</summary>
+    private void NoteEarlier(string source, IReadOnlyList<(DateTime At, int Level, string Message)> lines)
+    {
+        var texts = lines.Select(l => $"{l.At:MMM dd HH:mm:ss} {Name} {source}: {l.Message}").ToList();
+        Journal.InsertRange(0, texts);
+        Put(JournalMeta, Text(JournalMeta) + string.Concat(lines.Select((l, i) => $"{l.Level}\t\tdaemon\t{texts[i]}\n")), "root", "root", "600");
+        if (int.TryParse(Text(SyslogAt), out var copied)) Put(SyslogAt, (copied + texts.Count).ToString(CultureInfo.InvariantCulture));
     }
 
     internal Dictionary<string, (int Level, string Unit, string Facility)> JournalFacts()
@@ -86,6 +96,32 @@ public sealed partial class SimMachine
         Put(path + "/.keep", "");
         Files.Remove(path + "/.keep");
         (Files[path].Owner, Files[path].Group, Files[path].Mode) = (owner, group, Octal(mode));
+    }
+
+    /// <summary>Puts two earlier starts in front of the journal. In each, the job reports an error with its own code.</summary>
+    private void AddEarlierStarts(string job, string olderCode, string lastCode)
+    {
+        MakeFolder("/var/log/journal", "root", "systemd-journal", "2755");
+        DecideJournal();
+        var lines = new List<string>();
+        void Say(DateTime at, string source, string message, int level = 6, string unit = "")
+        {
+            lines.Add($"{at:MMM dd HH:mm:ss} {Name} {source}: {message}");
+            Put(JournalMeta, Text(JournalMeta) + $"{level}\t{unit}\tdaemon\t{lines[^1]}\n", "root", "root", "600");
+        }
+        foreach (var (daysAgo, code) in new[] { (2, olderCode), (1, lastCode) })
+        {
+            var start = Now.AddDays(-daysAgo);
+            Say(start, "kernel", KernelStart);
+            Say(start.AddSeconds(41), $"{job}[812]", "starting nightly synchronisation", 6, job + ".service");
+            Say(start.AddSeconds(50), $"{job}[812]", $"synchronisation failed with error {code}: price list is locked", 3, job + ".service");
+            Say(start.AddSeconds(51), $"{job}[812]", "finished", 6, job + ".service");
+            Say(start.AddHours(8.5), "systemd[1]", "Reached target reboot.target - System Reboot.");
+        }
+        // The start that is running now has to begin with a line of its own.
+        if (!Journal.Exists(l => l.Contains(BootLine, StringComparison.Ordinal))) Say(Now, "kernel", KernelStart);
+        Journal.InsertRange(0, lines);
+        if (int.TryParse(Text(SyslogAt), out var done)) Put(SyslogAt, (done + lines.Count).ToString(CultureInfo.InvariantCulture));
     }
 
     private void BootJournal()
@@ -310,7 +346,7 @@ public sealed partial class SimCommands
             // 0 or -0 is this boot, -1 the one before; 1 is the oldest that is kept.
             var index = offset <= 0 ? boots.Count - 1 + offset : offset - 1;
             if (offset != 0 && !machine.JournalPersists && boots.Count == 1) return Fail("Specifying boot ID or boot offset has no effect, no persistent journal was found.");
-            if (index < 0 || index >= boots.Count) return Fail($"Data from the specified boot ({offset}) is not available: No such boot ID in journal.");
+            if (index < 0 || index >= boots.Count) return Fail($"No journal boot entry found for the specified boot ({offset:+0;-0}).");
             var (start, end) = boots[index];
             lines = machine.Journal.Skip(start).Take(end - start);
         }
@@ -332,8 +368,7 @@ public sealed partial class SimCommands
     // 2026-12-29T21:18:17+00:00 in front, in place of the month and day.
     private string IsoStamped(string line)
     {
-        if (line.Length <= 15 || !DateTime.TryParseExact($"{machine.Now.Year} {line[..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var when))
-            return line;
+        if (TimeOf(line) is not { } when) return line;
         var offset = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
         return when.ToString("s", CultureInfo.InvariantCulture) + (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm", CultureInfo.InvariantCulture) + line[15..];
     }
@@ -350,8 +385,7 @@ public sealed partial class SimCommands
     {
         var boots = Boots();
         var text = new StringBuilder("IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY\n");
-        string Stamped(int at) => at >= 0 && at < machine.Journal.Count && machine.Journal[at].Length > 15
-            && DateTime.TryParseExact($"{machine.Now.Year} {machine.Journal[at][..15]}", "yyyy MMM dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var when)
+        string Stamped(int at) => at >= 0 && at < machine.Journal.Count && TimeOf(machine.Journal[at]) is { } when
             ? when.ToString("ddd yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + ZoneLabel() : "";
         for (var i = 0; i < boots.Count; i++)
             text.Append($"{i - boots.Count + 1,3} {SimMachine.Sha256($"boot {i} {Stamped(boots[i].Start)}")[..32]} {Stamped(boots[i].Start)} {Stamped(boots[i].End - 1)}\n");

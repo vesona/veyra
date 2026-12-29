@@ -21,10 +21,6 @@ public sealed partial class SimMachine
     internal const string Kernel = "6.12.0-124.el10.x86_64";
     private const string RootDevice = "root=/dev/mapper/rocky-root ro";
 
-    /// <summary>Rescue mode: the question for the root password, and root's shell after it.</summary>
-    internal const string RescueLogin = "rescue-login";
-    internal const string Rescue = "rescue";
-
     private void SetUpBoot()
     {
         const string Args = "console=tty0 console=ttyS0,115200n8 no_timer_check crashkernel=2G-64G:256M,64G-:512M";
@@ -41,7 +37,16 @@ public sealed partial class SimMachine
         Put("/proc/cmdline", $"BOOT_IMAGE=(hd0,gpt2)/vmlinuz-{Kernel} {KernelArgs()}\n", mode: "444");
         // While nobody can become root, the start stops at the boot menu, where the way back in begins.
         // Without its label nobody can read /etc/shadow, so nobody can log in either.
-        if (BootStage is "" or RescueLogin && (Files.ContainsKey(RootLockedFile) || SelinuxEnforcing && TypeOf("/etc/shadow") != "shadow_t")) SetBootStage("grub");
+        if (BootStage.Length == 0 && (Files.ContainsKey(RootLockedFile) || SelinuxEnforcing && TypeOf("/etc/shadow") != "shadow_t")) SetBootStage("grub");
+    }
+
+    private const string GrubEnvironment = "/boot/grub2/grubenv";
+
+    /// <summary>Which menu entry is started: 0 the kernel, 1 the rescue entry. Recorded; the practice restart does not act on it.</summary>
+    internal int DefaultEntry
+    {
+        get => Files.GetValueOrDefault(GrubEnvironment)?.Content.Contains("rescue", StringComparison.Ordinal) == true ? 1 : 0;
+        set => Put(GrubEnvironment, $"# GRUB Environment Block\nsaved_entry=veyra-{(value == 1 ? "0-rescue" : Kernel)}\nboot_success=1\n");
     }
 
     internal string KernelArgs() => Files.GetValueOrDefault($"{BootEntries}veyra-{Kernel}.conf")?.Content.Split('\n')
@@ -80,7 +85,7 @@ public sealed partial class SimMachine
                 SetDefaultTarget(step.Args["target"]);
                 return true;
             case "rhcsa_systems_rescue_only":
-                SetDefaultTarget(Rescue + ".target");
+                SetDefaultTarget("rescue.target");
                 SaveShadow(NewShadow("root", "$y$j9T$veyra$nobody-knows-this-password"));
                 Files.Remove(RootPasswordFile);
                 Reboot();
@@ -117,26 +122,14 @@ public sealed partial class SimMachine
 
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "systemctl", "reboot"];
+    internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "grub2-editenv", "grub2-set-default", "grub2-install", "dracut", "runlevel", "systemctl", "reboot"];
 
     /// <summary>In the boot menu and the recovery shells every line, an empty one too, is read by RecoveryLine.</summary>
-    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or SimMachine.RescueLogin;
+    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or "rescue-ask";
 
-    internal string BootMessage() => !machine.IsRhcsa ? "" : machine.BootStage switch
-    {
-        "grub" => GrubMenu(),
-        SimMachine.RescueLogin => "You are in rescue mode. After logging in, type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot, or \"exit\"\nto continue bootup.\n"
-            + "Give root password for maintenance\n(or press Control-D to continue):\n(Here, press Enter for Control-D, or type reset to switch the machine off and on again.)\n",
-        _ => "",
-    };
-
-    private Result LeaveRescue(string target)
-    {
-        if (!BootLab.Targets.Contains(target)) return Fail($"Failed to start {target}: Unit {target} not found.");
-        machine.LeaveRescue(target);
-        Cwd = Home;
-        return new Result(machine.Recovering ? BootMessage() : $"... the start goes on ...\nReconnected. You are logged in as {SimMachine.Learner}.\n");
-    }
+    /// <summary>What the server's screen shows where the start stopped. Empty when it is up.</summary>
+    internal string BootMessage() => !machine.IsRhcsa ? "" : machine.BootStage == "grub" ? GrubMenu()
+        : machine.BootStage.StartsWith("rescue-ask ", StringComparison.Ordinal) ? Welcome(machine.BootStage.Split(' ')[1]) : "";
 
     private const string RescueEntry = "@rescue";
 
@@ -153,8 +146,24 @@ public sealed partial class SimCommands
         {
             "grubby" => Grubby(args, user),
             "grub2-mkconfig" or "grub-mkconfig" => GrubMkconfig(command, args, user),
+            "grub2-editenv" => args.Contains("list") ? user != "root" ? Fail("grub2-editenv: error: cannot open `/boot/grub2/grubenv': Permission denied.")
+                : new Result($"saved_entry=veyra-{(machine.DefaultEntry == 1 ? "0-rescue" : SimMachine.Kernel)}\nboot_success=1\n") : Fail("grub2-editenv: the practice server only lists (grub2-editenv list)."),
+            "grub2-set-default" => SetDefaultEntry(args, user),
+            "grub2-install" => args.Contains("--version") || args.Contains("-V") ? new Result("grub2-install (GRUB) 2.12\n")
+                : Fail("grub2-install: the practice server does not reinstall the boot loader."),
+            "dracut" => args.Contains("--help") || args.Contains("-h") ? new Result("Usage: /usr/bin/dracut [OPTION]... [<initramfs> [<kernel-version>]]\n")
+                : user != "root" ? Fail("dracut[F]: No permission to use a temporary folder. Run dracut as root.") : new Result(""),
+            "runlevel" => new Result($"N {(machine.DefaultTargetName == "graphical.target" ? 5 : 3)}\n"),
             _ => null,
         };
+    }
+
+    private Result SetDefaultEntry(List<string> args, string user)
+    {
+        if (user != "root") return Fail("grub2-set-default: error: cannot open `/boot/grub2/grubenv': Permission denied.");
+        if (args.Count == 0) return Fail("grub2-set-default: give the number or the title of the entry.");
+        machine.DefaultEntry = args[0] == "1" || args[0].Contains("rescue", StringComparison.Ordinal) ? 1 : 0;
+        return new Result("");
     }
 
     private Result Grubby(List<string> args, string user)
@@ -169,8 +178,21 @@ public sealed partial class SimCommands
             else if (i + 1 < args.Count) values[parts[0]] = args[++i];
             else return Fail($"grubby: {args[i]}: missing argument");
         }
-        if (values.ContainsKey("--default-kernel")) return new Result($"/boot/vmlinuz-{SimMachine.Kernel}\n");
-        if (values.ContainsKey("--default-index")) return new Result("0\n");
+        if (values.TryGetValue("--set-default-index", out var index))
+        {
+            if (index is not ("0" or "1")) return Fail($"The param {index} is incorrect");
+            machine.DefaultEntry = index[0] - '0';
+            return new Result("");
+        }
+        if (values.TryGetValue("--set-default", out var kernel))
+        {
+            var rescue = kernel.EndsWith("vmlinuz-0-rescue", StringComparison.Ordinal);
+            if (!rescue && !kernel.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) return Fail($"The param {kernel} is incorrect");
+            machine.DefaultEntry = rescue ? 1 : 0;
+            return new Result("");
+        }
+        if (values.ContainsKey("--default-kernel")) return new Result($"/boot/vmlinuz-{(machine.DefaultEntry == 1 ? "0-rescue" : SimMachine.Kernel)}\n");
+        if (values.ContainsKey("--default-index")) return new Result($"{machine.DefaultEntry}\n");
         var named = values.GetValueOrDefault("--info") ?? values.GetValueOrDefault("--update-kernel");
         if (named is null) return Fail("grubby: use --info, --update-kernel or --default-kernel");
         var entries = machine.EntryPaths().Where(p => named == "ALL"
@@ -282,15 +304,15 @@ public sealed partial class SimCommands
                         + (rescue ? "Press Enter for maintenance\n" : "Give root password for maintenance\n") + "(or press Control-D to continue):\n");
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
                     return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
-                var into = words.LastOrDefault(w => w is "rescue" or "single" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal));
-                if (into is not null && !machine.Files.ContainsKey(SimMachine.RootLockedFile))
-                    return Restarted("... starting Linux ...\n", into switch
-                    {
-                        "3" => "multi-user.target", "5" => "graphical.target", "emergency" => "emergency.target",
-                        _ when into.StartsWith("systemd.unit=", StringComparison.Ordinal) => into[13..],
-                        _ => "rescue.target",
-                    });
-                if (into is not (null or "3" or "5" or "systemd.unit=multi-user.target" or "systemd.unit=graphical.target"))
+                // The last target named is the one that counts.
+                var target = words.LastOrDefault(w => w is "rescue" or "single" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
+                {
+                    null => null, "3" => "multi-user.target", "5" => "graphical.target", "emergency" => "emergency.target",
+                    var unit when unit.StartsWith("systemd.unit=", StringComparison.Ordinal) => unit["systemd.unit=".Length..],
+                    _ => "rescue.target",
+                };
+                if (target is not null && !machine.Files.ContainsKey(SimMachine.RootLockedFile)) return StartInto(target, added);
+                if (target is "rescue.target" or "emergency.target")
                     return To("grub", "Cannot open access to console, the root account is locked.\nSee sulogin(8) man page for more details.\n" + GrubMenu());
                 return StartedNormally();
             case "rd-locked":
@@ -298,13 +320,7 @@ public sealed partial class SimCommands
                 if (typed.Length == 0 || typed.Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase))
                     return To("grub", GrubMenu());
                 return new Result("Login incorrect\n\nGive root password for maintenance\n(or press Control-D to continue):\n");
-            case SimMachine.RescueLogin:
-                if (typed == "reset") return To("grub", GrubMenu());
-                if (typed.Length == 0 || typed.Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase))
-                    return LeaveRescue(machine.DefaultTargetName);
-                if (!machine.PasswordMatches("root", line)) return new Result("Login incorrect\n\nGive root password for maintenance\n(or press Control-D to continue):\n");
-                Cwd = "/root";
-                return To(SimMachine.Rescue, "");
+            case "rescue-ask": return RescuePassword(line);
             case "rd-ask":
                 return To("rd", "sh-5.2# \n");
             case "rd":
@@ -398,7 +414,7 @@ public sealed partial class SimCommands
 
     /// <summary>Whether what is typed now is a password at a recovery prompt, which is not shown or remembered.</summary>
     internal bool TypingRecoveryPassword => InRecovery && machine.BootStage.Split(' ') is var stage
-        && (stage[0] == "rd-locked" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
+        && (stage[0] is "rd-locked" or "rescue-ask" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
 
     // Leaving the recovery shell: the start goes on, and what was done there now counts, or does not.
     private Result Continue(List<string> stage)
@@ -436,10 +452,11 @@ public sealed partial class SimCommands
         return new Result($"... {machine.Name} is starting ...\nReconnected. You are logged in as {SimMachine.Learner}.\n");
     }
 
+    // "target" is the one the boot menu named for this start.
     private Result Restarted(string said, string? target = null)
     {
         machine.Reboot(target);
-        if (machine.BootStage is "grub" or SimMachine.RescueLogin) return new Result(said + BootMessage());
+        if (BootMessage().Length > 0) return new Result(said + BootMessage());
         if (machine.BootStage == "emergency") return new Result(said + "You are in emergency mode, on the console as root. Type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot.\n");
         // The lock is gone, so the machine has started. The learner is at the login again.
         return new Result(said + $"Reconnected. You are logged in as {SimMachine.Learner}.\n");

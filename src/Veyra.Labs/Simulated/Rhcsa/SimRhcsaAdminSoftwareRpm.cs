@@ -85,25 +85,15 @@ public sealed partial class SimCommands
                     broken.AddRange(leaving.Where(Protected.Contains).Select(n => $"\t{n} is needed by (installed) the system\n"));
                     if (broken.Count > 0) return Fail($"error: Failed dependencies:\n{string.Concat(broken)}".TrimEnd('\n'));
                 }
-                if (!longs.Contains("--test"))
-                    Perform([.. gone.Select(g => new Step(Act.Remove, g.Name, g.Evr, g.Arch, g.Repo, ""))]);
-                return new Result("");
+                if (longs.Contains("--test")) return new Result("");
+                return new Result("", 0, Perform([.. gone.Select(g => new Step(Act.Remove, g.Name, g.Evr, g.Arch, g.Repo, ""))]));
             case "V":
                 var checkedNames = flags.ToString().Contains('a') ? installed.Select(p => p.Name).ToList() : names;
                 var report = new StringBuilder();
                 foreach (var name in checkedNames)
                 {
                     if (!installed.Any(p => p.Name == name)) { report.Append($"package {name} is not installed\n"); continue; }
-                    if (SimMachine.Catalog.TryGetValue(name, out var package))
-                        foreach (var path in package.Files.Where(f => !f.StartsWith("/usr/share/", StringComparison.Ordinal)))
-                        {
-                            if (!machine.Files.TryGetValue(path, out var file)) { if (!package.Base) report.Append($"missing     {path}\n"); continue; }
-                            if (package.Base || file.IsDirectory) continue;
-                            var content = !file.Content.Contains("veyra-package-file: ", StringComparison.Ordinal);
-                            var permissions = (path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal)) && file.Mode != SimMachine.Octal("755");
-                            if (content || permissions)
-                                report.Append($"{(content ? "S" : ".")}{(permissions ? "M" : ".")}{(content ? "5" : ".")}....{(content ? "T" : ".")}.  {(SimMachine.ConfigFilesOf(name).Contains(path) ? "c" : " ")} {path}\n");
-                        }
+                    if (SimMachine.Catalog.TryGetValue(name, out var package)) report.Append(Changed(package));
                 }
                 return new Result(report.ToString(), report.Length > 0 ? 1 : 0);
             case "K":
@@ -118,6 +108,28 @@ public sealed partial class SimCommands
             default:
                 return RpmInstall(mode, flags.ToString(), longs, names, installed, user);
         }
+    }
+
+    // The lines of rpm -V: what is different from the package. The letters stand for size, mode, digest and time.
+    private string Changed(SimMachine.Package package)
+    {
+        // The files of a fresh server are its setup's own, not the package's.
+        if (package.Base) return "";
+        var report = new StringBuilder();
+        var settings = SimMachine.ConfigFilesOf(package.Name);
+        foreach (var path in package.Files.Where(f => !f.StartsWith("/usr/share/", StringComparison.Ordinal)))
+        {
+            var kind = settings.Contains(path) ? 'c' : ' ';
+            if (!machine.Files.TryGetValue(path, out var file)) { report.Append($"missing    {kind} {path}\n"); continue; }
+            if (file.IsDirectory) continue;
+            var text = SimMachine.PackagedText(package.Name, path);
+            var size = file.Content.Length == text.Length ? '.' : 'S';
+            var mode = file.Mode == SimMachine.Octal(SimMachine.IsProgramPath(path) ? "755" : "644") ? '.' : 'M';
+            var (digest, time) = file.Content == text ? ('.', '.') : ('5', 'T');
+            var letters = $"{size}{mode}{digest}....{time}.";
+            if (letters.Any(l => l != '.')) report.Append($"{letters}  {kind} {path}\n");
+        }
+        return report.ToString();
     }
 
     private Offer? RpmAt(string name, string user) =>

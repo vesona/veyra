@@ -14,14 +14,15 @@ public static partial class RhcsaCatalog
             + $"getent passwd {a["user"]} | grep -Eq \":(/usr)?{a["shell"]}$\" && "
             + $"[ \"$(getent shadow {a["user"]} | cut -d: -f8)\" = \"$(( $(date -u -d {a["expires"]} +%s) / 86400 ))\" ]",
         "rhcsa_docs_login_default" =>
-            $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ v = \\$2 }} END {{ print v }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
-        // A smaller limit also keeps the journal under the asked one.
+            $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ print \\$2; exit }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
+        // The ticket asks for exactly this size.
         "rhcsa_docs_journal_size" =>
             "b=$(systemd-analyze cat-config systemd/journald.conf | sed -n \"s/^SystemMaxUse=//p\" | tail -n1 | numfmt --from=iec) && "
-            + $"[ \"$b\" -gt 0 ] && [ \"$b\" -le $(({a["mib"]} * 1048576)) ]",
+            + $"[ \"$b\" -eq $(({a["mib"]} * 1048576)) ]",
         "rhcsa_docs_time_source" =>
-            $"grep -Eq \"^server[[:space:]]+{a["server"]}[[:space:]]+(.*[[:space:]])?iburst\" /etc/chrony.conf && "
-            + "! grep -Eq \"^(pool|server[[:space:]]+[0-9]+\\.rocky)[[:space:]]\" /etc/chrony.conf && "
+            // A pool line that names this one server does the same work as a server line.
+            $"[ \"$(awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{ print \\$2 }}\" /etc/chrony.conf)\" = {a["server"]} ] && "
+            + "grep -Eq \"^(server|pool)[[:space:]].*[[:space:]]iburst\" /etc/chrony.conf && "
             + "systemctl is-enabled --quiet chronyd && systemctl is-active --quiet chronyd",
         _ => null,
     };

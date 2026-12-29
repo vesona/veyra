@@ -78,8 +78,11 @@ public sealed partial class SimMachine
             case "rhcsa_system_unit_off": return UnitFileOf(Arg("unit")) is null || IsUnitMasked(Arg("unit")) || !IsUnitActive(Arg("unit")) && !IsUnitEnabled(Arg("unit"));
             case "rhcsa_system_unit_on": return IsUnitActive(Arg("unit")) && IsUnitEnabled(Arg("unit"));
             case "rhcsa_system_no_process": return Procs().All(p => !p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) && p.Comm != Arg("name"));
-            case "rhcsa_system_file_has": return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal);
-            case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal);
+            case "rhcsa_system_file_has":
+                return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal) && (Arg("owner").Length == 0 || Files[Arg("path")].Owner == Arg("owner"));
+            case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Arg("text").Split(',').Any(t => Text(Arg("path")).Contains(t, StringComparison.Ordinal));
+            case "rhcsa_system_file_names":
+                return Text(Arg("path")).Split('\n', StringSplitOptions.RemoveEmptyEntries) is [var named] && named.Contains(Arg("text"), StringComparison.Ordinal);
             case "rhcsa_system_nice":
                 var found = Procs().Where(p => p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) || p.Comm == Arg("name")).ToList();
                 return found.Count > 0 && found.All(p => p.Nice.ToString(CultureInfo.InvariantCulture) == Arg("nice"));
@@ -100,7 +103,7 @@ public sealed partial class SimMachine
                 return IsUnitActive("atd.service") && IsUnitEnabled("atd.service")
                     && (AtJobs().Any(j => Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
                         || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));
-            case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture));
+            case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture), Arg("user"));
             case "rhcsa_system_chrony":
                 return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server");
             case "rhcsa_system_timezone": return ZoneName == Arg("zone");
@@ -137,10 +140,12 @@ public sealed partial class SimMachine
         return due.SetEquals(wanted);
     }
 
-    private bool TimerEvery(string path, int minutes) => ActiveTimers().Where(IsUnitEnabled).Any(timer =>
+    private bool TimerEvery(string path, int minutes, string user = "") => ActiveTimers().Where(IsUnitEnabled).Any(timer =>
     {
         var target = TimerTarget(timer);
-        if (!UnitSettingsOf(target).GetValueOrDefault("ExecStart", "").Contains(path, StringComparison.Ordinal)) return false;
+        var service = UnitSettingsOf(target);
+        if (!service.GetValueOrDefault("ExecStart", "").Contains(path, StringComparison.Ordinal)) return false;
+        if (user == "root" && service.GetValueOrDefault("User", "root") is not ("root" or "")) return false;
         var (calendar, monotonic, _) = Triggers(timer);
         var every = TimeSpan.FromMinutes(minutes);
         // Counted from the last run, it needs something to set it off the first time.

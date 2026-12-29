@@ -82,7 +82,8 @@ public sealed partial class SimCommands
     /// <summary>What a shell started from this prompt, or a script, finds set: the login's environment and what was exported.</summary>
     private string ShellEnvironment(string user, bool all = true)
     {
-        var text = new StringBuilder();
+        // bash takes HOSTNAME from the running machine and does not pass it on.
+        var text = new StringBuilder($"HOSTNAME={ShellQuote(RunningName())}; ");
         foreach (var (name, value) in Environment(user))
             if (name != "PWD" && (_underSudo || !_variables.ContainsKey(name))) text.Append($"export {name}={ShellQuote(value)}; ");
         if (_underSudo) return text.ToString();

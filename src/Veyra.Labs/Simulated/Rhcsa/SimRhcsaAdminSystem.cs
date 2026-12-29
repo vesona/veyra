@@ -15,11 +15,15 @@ public sealed partial class SimMachine
     /// <summary>The unit whose command is running now: what it logs belongs to it.</summary>
     internal string RunningUnit { get; set; } = "";
 
+    // While RunDue catches up, the minute whose jobs are running. They must see their own time, not the time of the next command.
+    private DateTime? _replayed;
+
     /// <summary>The time on the practice server, read in the zone /etc/localtime points to.</summary>
     internal DateTime RhcsaNow
     {
         get
         {
+            if (_replayed is { } minute) return minute;
             var utc = Clock.GetUtcNow();
             return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
         }
@@ -106,8 +110,7 @@ public sealed partial class SimMachine
         _ => StartingService(unit),
     };
 
-    // Null, or why the program of a one-off service failed.
-    private string? StartedSystem(string unit)
+    private void StartedSystem(string unit)
     {
         switch (unit)
         {
@@ -116,7 +119,7 @@ public sealed partial class SimMachine
             case "chronyd.service": StartChrony(); break;
         }
         if (unit.EndsWith(".timer", StringComparison.Ordinal)) StartedTimer(unit);
-        return unit.EndsWith(".service", StringComparison.Ordinal) ? StartedService(unit) : null;
+        else if (unit.EndsWith(".service", StringComparison.Ordinal)) StartedService(unit);
     }
 
     private void StoppedSystem(string unit)

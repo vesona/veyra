@@ -79,7 +79,7 @@ public sealed partial class SimMachine
                 : line[2] is "server" or "pool" && line.Length < 4 ? "Missing arguments for " + line[2] + " directive" : null;
             if (fault is null) continue;
             Note("chronyd[1]", $"Fatal error : {fault} at line {line[1]} in file {line[0]}", 3, "chronyd.service");
-            return "Job for chronyd.service failed because the control process exited with error code.\nSee \"systemctl status chronyd.service\" and \"journalctl -xeu chronyd.service\" for details.";
+            return JobFailed("chronyd.service");
         }
         return null;
     }

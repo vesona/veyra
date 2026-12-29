@@ -265,6 +265,10 @@ public sealed partial class SimMachine
                 if (!peer.Files.ContainsKey(Exports)) peer.Put(Exports, "");
                 if (peer.ExportOf(path) is null) peer.Files[Exports].Content += $"{path} 172.25.250.0/24({args.GetValueOrDefault("access", "rw")},sync)\n";
                 peer.StartUnit("nfs-server.service");
+                // Listing the shares from another machine needs two more services let in.
+                if (args.ContainsKey("listed"))
+                    foreach (var service in new[] { "mountd", "rpc-bind" })
+                        peer.ApplyFirewallTask(new StepSpec { Op = "rhcsa_network_zone", Args = new Dictionary<string, string> { ["zone"] = "public", ["service"] = service } });
                 return true;
             case "rhcsa_network_remote_home":
                 // A user whose home folder is on serverb, to be mounted here by autofs under the same name.
@@ -294,7 +298,7 @@ public sealed partial class SimMachine
         // After a restart nothing is mounted until it is used.
         if (!IsUnitEnabled("autofs.service") || NfsFstab().Any(f => f.Target == target) || NetworkMounts().Any(m => m.Target == target)) return false;
         Automount(target + "/.");
-        return NetworkMounts().Any(m => m.Target == target && From(m.Source));
+        return NetworkMounts().Any(m => m.Target == target && From(m.Source) && (args.GetValueOrDefault("writable") != "yes" || m.Options.Split(',').Contains("rw")));
     }
 
     // "serverb:/share" and "serverb.lab.example:/share/" are the same share.

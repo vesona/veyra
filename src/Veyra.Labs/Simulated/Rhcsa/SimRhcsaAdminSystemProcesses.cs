@@ -41,8 +41,9 @@ public sealed partial class SimMachine
         return [.. found.OrderBy(p => p.Pid)];
     }
 
+    // One line for each value, so a command typed over several lines is written on one.
     internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
-        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
 
     private int NextPid()
     {
@@ -111,14 +112,20 @@ public sealed partial class SimMachine
     /// <summary>A unit's settings: the file, then its drop-ins, the last of each name winning.</summary>
     internal Dictionary<string, string> UnitSettingsOf(string unit)
     {
-        var text = new StringBuilder(UnitFileOf(unit) is { } path ? Text(path) : "");
+        var files = new List<string> { UnitFileOf(unit) is { } path ? Text(path) : "" };
         foreach (var folder in new[] { VendorUnits, UnitFolder, ControlFolder })
-            foreach (var drop in Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-                text.Append('\n').Append(Text(drop));
+            files.AddRange(Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal).Select(Text));
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in text.ToString().Split('\n').Select(l => l.Trim()))
-            if (line.Length > 0 && line[0] is not ('#' or ';' or '[') && line.IndexOf('=') is var at and > 0)
-                settings[line[..at].Trim()] = line[(at + 1)..].Trim();
+        foreach (var file in files)
+        {
+            // systemd ignores a line that stands before the first [Section] of its own file.
+            var inSection = false;
+            foreach (var line in file.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+                if (line[0] == '[') inSection = true;
+                else if (inSection && line[0] is not ('#' or ';') && line.IndexOf('=') is var at and > 0)
+                    settings[line[..at].Trim()] = line[(at + 1)..].Trim();
+        }
         return settings;
     }
 
@@ -140,17 +147,19 @@ public sealed partial class SimMachine
         if (reason is null) return null;
         Note("(" + program[(program.LastIndexOf('/') + 1)..] + ")", $"{unit}: Failed to locate executable {program}: {reason}", 3, unit);
         Note("systemd[1]", $"{unit}: Main process exited, code=exited, status=203/EXEC", 5, unit);
-        return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
+        return JobFailed(unit);
     }
 
-    private string? StartedService(string unit)
+    private bool IsOneshot(string unit) => UnitSettingsOf(unit).GetValueOrDefault("Type") == "oneshot";
+
+    private void StartedService(string unit)
     {
         var settings = UnitSettingsOf(unit);
         var nice = int.TryParse(settings.GetValueOrDefault("Nice"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : 0;
         var user = settings.GetValueOrDefault("User") is { Length: > 0 } named ? named : "root";
         var command = settings.GetValueOrDefault("ExecStart", "").TrimStart('-', '@', '+', '!');
         if (command.Length == 0) command = Daemons.GetValueOrDefault(unit, "");
-        if (command.Length == 0) return null;
+        if (command.Length == 0) return;
         if (Daemons.ContainsKey(unit) && !Files.ContainsKey(UnitFolder + unit))
         {
             var process = Spawn(command.Split(' '), user, nice, unit);
@@ -158,17 +167,16 @@ public sealed partial class SimMachine
             if (process.Comm == "rsyslog") process.Comm = "rsyslogd";
             (process.Kib, process.Script) = (unit == "tuned.service" ? 31200 : 9200, "");
             Keep(process);
-            return null;
+            return;
         }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var oneshot = settings.GetValueOrDefault("Type") == "oneshot";
-        if (!oneshot && Shape(words, "/").Stays)
+        if (!IsOneshot(unit) && Shape(words, "/").Stays)
         {
             Spawn(words, user, nice, unit);
-            return null;
+            return;
         }
         // A program that does its work and ends.
-        if (!Files.ContainsKey(UnitFolder + unit)) return null;
+        if (!Files.ContainsKey(UnitFolder + unit)) return;
         var (before, running) = (RunningUnit, Scheduling);
         (RunningUnit, Scheduling) = (unit, true);
         var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
@@ -183,17 +191,17 @@ public sealed partial class SimMachine
             Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
         }
         (RunningUnit, Scheduling) = (before, running);
-        if (result.Code != 0)
+        // "ExecStart=-/path" tells systemd that this program may go wrong.
+        var mayFail = settings["ExecStart"].StartsWith('-');
+        if (result.Code != 0 && !mayFail)
         {
             Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
             Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
-            Put(FailedUnits + unit, "");
-            // Only a one-off service is waited for, so only then does the start itself fail.
-            if (oneshot) return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
+            MarkFailed(unit, "exit-code");
+            return;
         }
-        else Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+        Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
         if (settings.GetValueOrDefault("RemainAfterExit") is not ("yes" or "true")) Put("/run/veyra/done/" + unit, "");
-        return null;
     }
 
     /// <summary>A one-off service is no longer active once its program has ended.</summary>
@@ -265,6 +273,7 @@ public sealed partial class SimCommands
         {
             machine.Note("systemd[1]", $"{unit}: Main process exited, code=killed, status={signal}/{RhcsaSignals.ElementAtOrDefault(signal)}", 5, unit);
             machine.Note("systemd[1]", $"{unit}: Failed with result 'signal'.", 4, unit);
+            machine.MarkFailed(unit, "signal");
         }
         var restart = settings.GetValueOrDefault("Restart", "no");
         if (restart == "always" || restart is "on-failure" or "on-abnormal" or "on-abort" && !clean) machine.StartUnit(unit);

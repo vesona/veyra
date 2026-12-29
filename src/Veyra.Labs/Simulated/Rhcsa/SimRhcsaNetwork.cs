@@ -94,6 +94,8 @@ public sealed partial class SimMachine
     /// <summary>The profile's settings, under names such as "ipv4.addresses". Lists are joined by commas.</summary>
     internal IEnumerable<Dictionary<string, string>> Profiles() => Files.Keys
         .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
+        // NetworkManager passes over a file that others may read, since it can hold passwords.
+        .Where(p => (Files[p].Mode & Octal("077")) == 0)
         .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
 
     internal bool ProfileFileTaken(string id) => Files.ContainsKey($"{ProfileFolder}{id}.nmconnection");
@@ -125,9 +127,16 @@ public sealed partial class SimMachine
                 }
                 else value = value.TrimEnd(';');
                 var had = settings.GetValueOrDefault($"{section}.addresses");
+                value = ShortIps(value);
                 settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
             }
-            else settings[$"{section}.{key}"] = key is "dns" or "dns-search" ? value.TrimEnd(';').Replace(';', ',') : value;
+            else settings[$"{section}.{key}"] = key switch
+            {
+                "dns" => ShortIps(value.Replace(';', ',')),
+                "dns-search" => value.TrimEnd(';').Replace(';', ','),
+                "gateway" => ShortIps(value),
+                _ => value,
+            };
         }
         if (settings.GetValueOrDefault("connection.autoconnect") is "false" or "no") settings["connection.autoconnect"] = "no";
         settings.TryAdd("connection.id", path[ProfileFolder.Length..^".nmconnection".Length]);
@@ -166,6 +175,13 @@ public sealed partial class SimMachine
     }
 
     internal static IEnumerable<string> Listed(string? list) => (list ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A list of addresses as NetworkManager shows them: IPv6 in its short form, however it was typed.</summary>
+    internal static string ShortIps(string list) => string.Join(',', Listed(list).Select(item =>
+    {
+        var parts = item.Split('/', 2);
+        return parts[0].Contains(':') && IPAddress.TryParse(parts[0], out var ip) ? string.Join('/', [ip.ToString(), .. parts[1..]]) : item;
+    }));
 
     internal static bool Fits(IReadOnlyDictionary<string, string> profile, string device) =>
         !profile.TryGetValue("connection.interface-name", out var wanted) || wanted.Length == 0 || wanted == device;
@@ -210,9 +226,18 @@ public sealed partial class SimMachine
         ? file.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('=', 2)).ToDictionary(w => w[0], w => w[1], StringComparer.Ordinal)
         : null;
 
+    private const string AddedFolder = "/run/veyra/ip-added/";
+
+    internal List<string> AddedAddresses(string device) =>
+        (Files.GetValueOrDefault(AddedFolder + device)?.Content ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    internal void SetAddedAddresses(string device, IEnumerable<string> addresses) =>
+        Put(AddedFolder + device, string.Concat(addresses.Select(a => a + "\n")));
+
     /// <summary>The addresses an interface has now, each with its prefix length.</summary>
     internal IEnumerable<string> AddressesOn(string device)
     {
+        foreach (var added in AddedAddresses(device)) yield return added;
         if (ActiveOn(device) is not { } active) yield break;
         foreach (var family in new[] { "ipv4", "ipv6" })
         {
@@ -273,6 +298,9 @@ public sealed partial class SimMachine
         .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Where(w => w.Length > 1);
 
     /// <summary>The address a name stands for: /etc/hosts first, then the DNS server, then the machine's own name.</summary>
+    internal IEnumerable<string> AddressesInHosts(string name) => ConfigWords("/etc/hosts")
+        .Where(w => w.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)).Select(w => w[0]).Distinct();
+
     internal (string Address, string Name)? Lookup(string name)
     {
         if (IPAddress.TryParse(name, out _)) return (name, name);
@@ -337,7 +365,10 @@ public sealed partial class SimMachine
         "rhcsa_network_gateway" => ActiveOn(args["device"]) is { } g
             && (g.GetValueOrDefault("ipv4.gateway") == args["gateway"] || g.GetValueOrDefault("ipv6.gateway") == args["gateway"]),
         "rhcsa_network_dns" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
-        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])),
+        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"]))
+            && (!args.TryGetValue("device", out var card) || ActiveOn(card) is { } settings
+                && new[] { "ipv4", "ipv6" }.Any(f => Listed(settings.GetValueOrDefault(f + ".dns-search")).Contains(args["domain"]))),
+        "rhcsa_network_only_address" => AddressesOn(args["device"]).Where(a => !a.Contains(':')).ToList() is [var only] && SameAddress(only, args["address"]),
         "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
         "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],
         "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"],

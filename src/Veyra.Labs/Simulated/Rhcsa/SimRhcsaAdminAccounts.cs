@@ -177,7 +177,8 @@ public sealed partial class SimMachine
     /// <summary>A setting of /etc/login.defs, or null when it is not set there.</summary>
     internal string? LoginDef(string key) => Text(LoginDefsPath).Split('\n')
         .Select(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
-        .LastOrDefault(w => w.Length > 1 && w[0] == key)?[1].Trim('"');
+        // As useradd on RHEL 10 reads it: the first line that names a setting counts.
+        .FirstOrDefault(w => w.Length > 1 && w[0] == key)?[1].Trim('"');
 
     internal int LoginDefNumber(string key, int otherwise) => Number(LoginDef(key) ?? "") ?? otherwise;
 

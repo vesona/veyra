@@ -107,8 +107,7 @@ public sealed partial class SimCommands
         if (!machine.IsRhcsa || command.Contains('/') || JobPath is null && !_underSudo && !_variables.ContainsKey("PATH")) return false;
         if (ShellBuiltins.Contains(command) || Builtins.Contains(command) || command is "[" or "test" or "sudo" or "su" && JobPath is not null || !AllNames.Contains(command) && !PracticeServerNames.Contains(command)) return false;
         if (PartOfBash.Contains(command)) return false;
-        var folders = SearchPath(user);
-        return SbinPrograms.Contains(command) ? !folders.Any(f => f is "/usr/sbin" or "/sbin") : !folders.Any(f => f is "/usr/bin" or "/bin");
+        return !SearchPath(user).Any(folder => IsProgramIn(folder, command));
     }
 
     private Result PracticeWhich(List<string> names, string user)
@@ -128,10 +127,10 @@ public sealed partial class SimCommands
     /// <summary>The first folder of the path that holds this program, or null.</summary>
     internal string? FoundIn(string name, string user)
     {
-        var known = !PartOfBash.Contains(name) && !Builtins.Contains(name) && (name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name));
+        var known = !LacksPackage(name) && !PartOfBash.Contains(name) && !Builtins.Contains(name) && (name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name));
         foreach (var folder in SearchPath(user))
         {
-            if (known && folder is ("/usr/bin" or "/bin" or "/usr/sbin" or "/sbin") && folder.EndsWith("sbin", StringComparison.Ordinal) == SbinPrograms.Contains(name)) return folder;
+            if (known && IsProgramIn(folder, name)) return folder;
             if (machine.Files.TryGetValue(Follow(folder + "/" + name), out var file) && !file.IsDirectory && (file.Mode & 0b001_001_001) != 0 && Reachable(folder + "/" + name, user) && machine.Allows(file, user, 1)) return folder;
         }
         return null;
@@ -144,19 +143,36 @@ public sealed partial class SimCommands
         return FoundIn(name, user) is not null;
     }
 
+    // Every program of the packages, with its folder.
+    private static readonly Lazy<HashSet<string>> PackagePrograms = new(() => SimMachine.Catalog.Values.SelectMany(p => p.Files)
+        .Where(f => f.StartsWith("/usr/bin/", StringComparison.Ordinal) || f.StartsWith("/usr/sbin/", StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal));
+
+    /// <summary>Whether a program of the server is in this folder. One that no package here has is taken to be in /usr/bin.</summary>
+    private static bool IsProgramIn(string folder, string name)
+    {
+        // On Rocky /bin and /sbin are links.
+        if (folder is "/bin" or "/sbin") folder = "/usr" + folder;
+        return folder switch
+        {
+            "/usr/sbin" => PackagePrograms.Value.Contains("/usr/sbin/" + name),
+            "/usr/bin" => PackagePrograms.Value.Contains("/usr/bin/" + name) || !PackagePrograms.Value.Contains("/usr/sbin/" + name),
+            _ => false,
+        };
+    }
+
     // "/usr/bin/id" is id. A script somebody put in one of these folders stays a file to run.
     private string WithoutFolder(string command)
     {
         if (!command.StartsWith('/')) return command;
         var name = command[(command.LastIndexOf('/') + 1)..];
         var folder = command[..^(name.Length + 1)];
-        if (folder is not ("/usr/bin" or "/bin" or "/usr/sbin" or "/sbin") || PartOfBash.Contains(name) || !AllNames.Contains(name) && !PracticeServerNames.Contains(name) && name is not ("bash" or "sh")) return command;
-        if (folder is ("/usr/bin" or "/bin") && SbinPrograms.Contains(name)) return command;
+        if (PartOfBash.Contains(name) || !AllNames.Contains(name) && !PracticeServerNames.Contains(name) && name is not ("bash" or "sh")) return command;
+        if (!IsProgramIn(folder, name)) return command;
         return machine.Files.TryGetValue(Follow(command), out var file) && file.Content.StartsWith("#!", StringComparison.Ordinal) ? command : name;
     }
 
     private static readonly HashSet<string> PartOfBash = new(StringComparer.Ordinal)
-        { "alias", "bg", "break", "continue", "declare", "disown", "eval", "exec", "fg", "jobs", "let", "logout", "read", "return", "set", "shift", "source", ".", "trap", "ulimit", "umask", "unalias", "wait" };
+        { ":", "alias", "bg", "break", "continue", "declare", "dirs", "disown", "eval", "exec", "export", "fg", "jobs", "let", "logout", "popd", "pushd", "read", "return", "set", "shift", "source", ".", "trap", "ulimit", "umask", "unalias", "unset", "wait" };
 }
 
 public sealed partial class SimMachine

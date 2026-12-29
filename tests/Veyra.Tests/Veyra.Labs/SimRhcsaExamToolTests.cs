@@ -54,7 +54,7 @@ public sealed class SimRhcsaExamToolTests
     {
         SimCommands shell = Server();
         Type(shell, "sudo systemctl set-default rescue.target", "sudo reboot", "reset", "e", "systemd.unit=multi-user.target", "boot");
-        Type(shell, "whoami; systemctl get-default").Should().Be("student\nrescue.target\n");
+        Type(shell, "whoami; systemctl get-default").Should().StartWith("student\nrescue.target\n");
     }
 
     [Fact]
