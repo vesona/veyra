@@ -220,6 +220,9 @@ public sealed partial class SimCommands
             return new Result(said);
         }
 
+        // While passwd waits for the new password, the line is the password, even one that reads like a command.
+        if (stage[0] is "rd" or "init" && PasswordLine(stage, typed) is { } answered) return answered;
+
         switch (stage[0])
         {
             case "grub":
@@ -293,7 +296,7 @@ public sealed partial class SimCommands
                     case "reboot": return Continue(stage);
                     case "ls": return new Result(Has("chroot") ? "bin  boot  dev  etc  home  proc  root  run  sys  tmp  usr  var\n" : "bin  dev  etc  proc  run  sys  sysroot  tmp  usr  var\n");
                 }
-                return PasswordLine(stage, typed) ?? new Result("", 127, $"sh: {command}: command not found\n");
+                return new Result("", 127, $"sh: {command}: command not found\n");
             case "init":
                 switch (command)
                 {
@@ -316,13 +319,13 @@ public sealed partial class SimCommands
                         return Restarted("Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000\n(The practice server is switched off and on again.)\n");
                     case "getenforce": return new Result("", 127, "bash: getenforce: command not found\n");
                 }
-                return PasswordLine(stage, typed) ?? new Result("", 127, $"bash: {command}: command not found\n");
+                return new Result("", 127, $"bash: {command}: command not found\n");
             default:
                 return To("grub", GrubMenu());
         }
     }
 
-    // The two lines that answer passwd's two questions. The password is remembered until the second one matches.
+    // The two lines that answer passwd's two questions, or nothing when it has not asked. The password is remembered until the second one matches.
     private Result? PasswordLine(List<string> stage, string typed)
     {
         var first = stage.FirstOrDefault(s => s.StartsWith("pw2=", StringComparison.Ordinal));
