@@ -46,7 +46,24 @@ def marks(text):
     return "".join(out)
 
 
-def licenses(paths):
+def page_notices(sources):
+    """The copyright and permission comments at the top of each page source, which their licenses want kept."""
+    notices = {}
+    for page, raw in sorted(sources.items()):
+        head = []
+        for line in raw.decode(errors="replace").splitlines():
+            comment = re.match(r"""(?:\.|')?\s*\\["#] ?(.*)""", line)
+            if comment:
+                head.append(comment[1].rstrip())
+            elif line.startswith((".Sh", ".SH")):
+                break
+        text = "\n".join(head).strip()
+        if re.search(r"(?i)copyright|SPDX", text):
+            notices.setdefault(text, []).append(page)
+    return notices
+
+
+def licenses(paths, sources):
     """Which package each carried page came from, its license, and the license texts those packages ship."""
     owners = sorted(set(rocky("rpm", "-qf", "--qf", "%{NAME}\\n", *paths).stdout.split()))
     out = ["Manual pages, help texts and documentation files of the RHCSA practice server",
@@ -65,6 +82,11 @@ def licenses(paths):
             if os.path.isfile(full) and not os.path.islink(full):
                 with open(full, encoding="utf-8", errors="replace") as f:
                     texts.setdefault(f.read(), []).append(file)
+    # vim-common's pages are under the Vim license, which another of its packages ships.
+    with open(f"{ROOT}/usr/share/licenses/vim-data/LICENSE", encoding="utf-8", errors="replace") as f:
+        texts.setdefault(f.read(), []).append("/usr/share/licenses/vim-data/LICENSE")
+    for text, pages in page_notices(sources).items():
+        texts.setdefault(text, []).extend(pages)
     for text, files in texts.items():
         out += ["", "=" * 100, ", ".join(files), "=" * 100, "", text.rstrip()]
     with open(LICENSES, "w", encoding="utf-8") as f:
@@ -141,7 +163,11 @@ def main():
             item.size = len(sources[name])
             tar.addfile(item, io.BytesIO(sources[name]))
 
-    licenses(sorted(source_of))
+    # The help texts and documentation files have owners too, which need not own a page.
+    programs = {line.split()[0] for line in words("help.txt")} | {"bash"}
+    carried = [rocky("bash", "-c", f"command -v {program}").stdout.strip() for program in programs]
+    carried += [f"/usr/share/{name}" for name in entries if name.startswith("doc/") and not name.endswith("/")]
+    licenses(sorted(source_of) + sorted(path for path in carried if path.startswith("/")), sources)
 
     print(f"{sum(n.startswith('man/') for n in entries)} pages, {len(index)} names, "
           f"{os.path.getsize(OUTPUT)} bytes compressed, sources {os.path.getsize(SOURCES)} bytes")

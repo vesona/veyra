@@ -10,13 +10,14 @@ public sealed partial class SimMachine
         switch (type)
         {
             case "rhcsa_docs_account":
-                return FindUser(a["user"]) is { } user && user.Gecos == a["comment"] && user.Shell == a["shell"]
+                return FindUser(a["user"]) is { } user && user.Gecos == a["comment"] && (user.Shell == a["shell"] || user.Shell == "/usr" + a["shell"])
                     && FindShadow(user.Name)?.Expire == DateOnly.ParseExact(a["expires"], "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber
                         - new DateOnly(1970, 1, 1).DayNumber;
             case "rhcsa_docs_login_default":
                 return Words(Text(LoginDefsPath)).LastOrDefault(w => w[0] == a["key"]) is [_, var value, ..] && value == a["value"];
             case "rhcsa_docs_journal_size":
-                return JournalSetting("SystemMaxUse") == a["mib"] + "M";
+                // A smaller limit also keeps the journal under the asked one.
+                return Bytes(JournalSetting("SystemMaxUse")) is > 0 and var limit && limit <= long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
             case "rhcsa_docs_time_source":
                 var sources = ChronyLines().Where(l => l[2] is "server" or "pool").ToList();
                 return sources.Count == 1 && sources[0][2] == "server" && sources[0][3] == a["server"] && sources[0].Skip(4).Contains("iburst")
@@ -24,6 +25,15 @@ public sealed partial class SimMachine
             default:
                 return null;
         }
+    }
+
+    // A size as systemd reads it: a number, alone or with K, M, G or T in steps of 1024.
+    private static long Bytes(string? size)
+    {
+        if (size is not { Length: > 0 }) return 0;
+        var step = "KMGT".IndexOf(size[^1]);
+        return long.TryParse(step < 0 ? size : size[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < 1 << 20
+            ? n << (10 * (step + 1)) : 0;
     }
 
     private static IEnumerable<string[]> Words(string text) => text.Split('\n')
