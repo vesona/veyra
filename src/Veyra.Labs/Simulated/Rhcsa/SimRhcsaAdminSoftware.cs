@@ -118,7 +118,8 @@ public sealed partial class SimMachine
             var unit = path[VendorUnits.Length..];
             return UnitText(UnitDescriptions.GetValueOrDefault(unit, unit));
         }
-        return PackageTexts.GetValueOrDefault(path) ?? $"{Stub}{package}\n";
+        // Every login reads the files in profile.d, so what only names the package has to be a comment there.
+        return PackageTexts.GetValueOrDefault(path) ?? $"{(path.StartsWith("/etc/profile.d/", StringComparison.Ordinal) ? "# " : "")}{Stub}{package}\n";
     }
 
     internal static bool IsProgramPath(string path) => path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal);
