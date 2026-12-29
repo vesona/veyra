@@ -28,7 +28,7 @@ public sealed partial class SimCommands
             "firewall-cmd" => Firewalld(args, user),
             "curl" => CurlCommand(args),
             "ss" or "netstat" => Sockets(args, user),
-            "mount" or "umount" or "findmnt" or "showmount" or "df" => ShareCommand(command, args, user),
+            "showmount" => ShowExports(args),
             _ => null,
         };
     }

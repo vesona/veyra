@@ -108,6 +108,9 @@ public sealed partial class SimMachine
     internal sealed record FstabEntry(string Spec, string Folder, string Type, string Options)
     {
         public bool Has(string option) => Options.Split(',').Contains(option);
+
+        /// <summary>A folder that another server shares, so there is no disk behind it here.</summary>
+        public bool IsShare => Type is "nfs" or "nfs4";
     }
 
     internal List<FstabEntry> FstabEntries() =>
@@ -140,11 +143,12 @@ public sealed partial class SimMachine
         || o.StartsWith("x-", StringComparison.Ordinal) || o.IndexOf('=') is var at and > 0 && ValuedOptions.Contains(o[..at])));
 
     /// <summary>
-    /// Why a filesystem entry cannot be mounted, or null when it can or has been. At a start systemd makes a missing folder
+    /// Mounts one entry, a disk or a share. Null when that worked, or the reason why not. At a start systemd makes a missing folder
     /// itself, which the mount command does not (seen on Rocky 10.3).
     /// </summary>
     internal string? MountEntry(FstabEntry entry, bool starting = false)
     {
+        if (entry.IsShare) return MountNfs(entry.Spec, entry.Folder.TrimEnd('/'), entry.Options);
         var disks = ReadDisks();
         var device = disks.Resolve(entry.Spec);
         if (device.Length == 0) return $"mount: {entry.Folder}: can't find {entry.Spec}.";
