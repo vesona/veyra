@@ -27,7 +27,7 @@ public static partial class RhcsaCatalog
 
     private static string? ExamOperation(string op, IReadOnlyDictionary<string, string> args) => ExamSetUps.ContainsKey(op) ? "set -e\n" + ExamScript(op, args) : null;
 
-    private static string? ExamCheck(string type, IReadOnlyDictionary<string, string> args) => ExamChecks.ContainsKey(type) ? "\n" + ExamScript(type, args) + "\n" : null;
+    private static string? ExamCheck(string type, IReadOnlyDictionary<string, string> args) => ExamChecks.ContainsKey(type) ? ExamScript(type, args) : null;
 
     private static readonly Dictionary<string, string> ExamSetUps = new(StringComparer.Ordinal)
     {

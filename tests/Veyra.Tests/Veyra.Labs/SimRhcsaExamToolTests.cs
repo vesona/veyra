@@ -112,4 +112,15 @@ public sealed class SimRhcsaExamToolTests
         Type(shell, "sudo dnf install -y tree").Should().Contain("filtered out by exclude filtering");
         Type(shell, "sudo dnf install -y --disableexcludes=all tree").Should().NotContain("exclude filtering");
     }
+
+    [Fact]
+    public void A_check_of_an_exam_is_one_command_that_bash_can_read()
+    {
+        string command = RhcsaCatalog.Probe(new ConditionSpec
+        {
+            Type = "rhcsa_exam_host_is", Args = new() { ["name"] = "forecast", ["address"] = "172.25.250.11" },
+        }).Command;
+        // A line break before the closing ";" is a syntax error on a real server.
+        command.Should().StartWith("bash -c '{ getent hosts forecast ").And.Contain("\" ; } && echo ok'");
+    }
 }
