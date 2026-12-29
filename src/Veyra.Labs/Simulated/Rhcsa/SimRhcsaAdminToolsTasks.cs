@@ -207,7 +207,7 @@ public sealed partial class SimMachine
                 return new[] { "atlas/plan.txt", "atlas/build/release.sh", "atlas/build/output.bin", "borealis/data/samples.csv", "borealis/data/readme.txt" }
                     .All(p => Files.ContainsKey("/srv/projects/" + p));
             case RhcsaCatalog.ArchiveHolds:
-                var magic = args["kind"] == "bzip2" ? "BZh9\u001f\n" : "\u001f\u008bGZ\n";
+                var magic = args["kind"] switch { "bzip2" => "BZh9\u001f\n", "xz" => "\u00fd7zXZ\n", _ => "\u001f\u008bGZ\n" };
                 var source = args["source"];
                 if (Plain(args["path"]) is not { IsDirectory: false } packed || !packed.Content.StartsWith(magic, StringComparison.Ordinal)) return false;
                 var wanted = FilesUnder(source).Where(f => !f.Key.EndsWith("_key", StringComparison.Ordinal)).ToList();
