@@ -11,6 +11,10 @@
   <ItemGroup>
     <PackageReference Include="Lokad.Bash" />
   </ItemGroup>
+  <!-- The practice server's manual pages, built by tools/rhcsa-manuals. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Simulated/Rhcsa/Manuals/manuals.br" LogicalName="rhcsa-manuals.br" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Veyra.Tests" />
   </ItemGroup>

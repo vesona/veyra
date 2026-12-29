@@ -22,7 +22,7 @@ public sealed partial class SimCommands(SimMachine start)
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
     // Worked out when asked, since the lists live in several files whose static fields start in no set order.
     public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames)
-        .Concat(RhcsaStorageNames).Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Distinct().Order(StringComparer.Ordinal)];
+        .Concat(RhcsaStorageNames).Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaManualsNames).Distinct().Order(StringComparer.Ordinal)];
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 

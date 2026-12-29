@@ -1,0 +1,138 @@
+# Commands whose own help text is taken from the real program. The last word asks for the help.
+useradd --help
+usermod --help
+userdel --help
+groupadd --help
+groupmod --help
+groupdel --help
+chage --help
+passwd --help
+gpasswd --help
+id --help
+su --help
+sudo --help
+visudo --help
+getent --help
+chmod --help
+chown --help
+chgrp --help
+ls --help
+cp --help
+mv --help
+rm --help
+mkdir --help
+ln --help
+find --help
+grep --help
+tar --help
+gzip --help
+bzip2 --help
+xz --help
+sed --help
+awk --help
+sort --help
+uniq --help
+cut --help
+wc --help
+head --help
+tail --help
+tee --help
+xargs --help
+stat --help
+touch --help
+df --help
+du --help
+date --help
+rsync --help
+ssh --help
+scp --help
+sftp --help
+ssh-keygen --help
+ssh-copy-id --help
+systemctl --help
+journalctl --help
+hostnamectl --help
+timedatectl --help
+localectl --help
+loginctl --help
+ps --help
+top --help
+kill --help
+pkill --help
+nice --help
+renice --help
+tuned-adm --help
+chronyc --help
+grubby --help
+parted --help
+fdisk --help
+lsblk --help
+blkid --help
+findmnt --help
+mount --help
+umount --help
+mkswap --help
+swapon --help
+swapoff --help
+pvcreate --help
+vgcreate --help
+vgextend --help
+vgreduce --help
+vgremove --help
+pvremove --help
+lvcreate --help
+lvextend --help
+lvreduce --help
+lvremove --help
+pvs --help
+vgs --help
+lvs --help
+mkfs --help
+mkfs.xfs --help
+mkfs.ext4 --help
+mkfs.vfat --help
+xfs_growfs --help
+resize2fs --help
+exportfs --help
+showmount --help
+dnf --help
+rpm --help
+flatpak --help
+crontab --help
+at --help
+nmcli --help
+firewall-cmd --help
+ip --help
+ss --help
+ping --help
+hostname --help
+semanage --help
+chcon --help
+setsebool --help
+getsebool --help
+sestatus --help
+sealert --help
+ausearch --help
+man --help
+apropos --help
+mandb --help
+info --help
+less --help
+systemd-analyze --help
+sysctl --help
+semanage fcontext --help
+semanage port --help
+semanage boolean --help
+nmcli connection help
+nmcli connection add help
+nmcli connection modify help
+nmcli device help
+ip address help
+ip route help
+ip link help
+dnf repolist --help
+dnf config-manager --help
+flatpak remote-add --help
+flatpak install --help
+flatpak uninstall --help
+flatpak remotes --help

@@ -110,6 +110,7 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             (_columns, _rows) = (columns, rows);
             _editor?.Draw();
+            _pager?.Draw();
         }
     }
 
@@ -131,7 +132,8 @@ public sealed partial class SimTerminal : ITerminalSession
                 // Pasted text can use CRLF; treat it as one Enter.
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
-                if (_editor is not null) _editor.Key(key);
+                if (_pager is not null) _pager.Key(key);
+                else if (_editor is not null) _editor.Key(key);
                 else Key(key);
             }
         }
@@ -254,7 +256,8 @@ public sealed partial class SimTerminal : ITerminalSession
         _commands.RunDueCron();
         Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
-        _output((result.Output + result.Error).Replace("\n", "\r\n") + Prompt());
+        var said = (result.Output + result.Error).Replace("\n", "\r\n");
+        if (!ShowPage(said)) _output(said + Prompt());
     }
 
     public void Dispose() => _done = true;

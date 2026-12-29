@@ -58,6 +58,7 @@ public sealed partial class SimCommands
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
         Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
+        ?? RhcsaManuals(command, args, stdin, user)
         ?? RhcsaStorage(command, args, stdin, user)
         ?? RhcsaNetwork(command, args, stdin, user)
         ?? RhcsaAdmin(command, args, stdin, user)

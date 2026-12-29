@@ -1,0 +1,24 @@
+# Shell builtins: "help NAME" answers as bash does.
+alias
+bg
+cd
+command
+echo
+exit
+export
+fg
+help
+history
+jobs
+kill
+printf
+pwd
+read
+set
+source
+test
+type
+ulimit
+umask
+unalias
+unset

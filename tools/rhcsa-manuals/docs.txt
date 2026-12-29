@@ -1,0 +1,20 @@
+# The /usr/share/doc folders the server carries: the packages a candidate would look in.
+NetworkManager
+at
+audit
+autofs
+bash
+chrony
+cronie
+dnf
+firewalld
+flatpak
+lvm2
+man-db
+nfs-utils
+openssh
+rsyslog
+sudo
+systemd
+tuned
+util-linux

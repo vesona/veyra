@@ -64,8 +64,24 @@ public sealed partial class SimMachine
         SetUpNetwork();
         SetUpBoot();
         SetUpAdmin();
+        SetUpDocuments();
         Reboot();
         Files.Remove("/var/lib/veyralab/boots");
+    }
+
+    // The small readable files of /usr/share/doc are ordinary files, so that ls, cat, grep and find work on them.
+    private void SetUpDocuments()
+    {
+        foreach (var (key, text) in RhcsaManualPages.Documents())
+        {
+            var path = "/usr/share/" + key.TrimEnd('/');
+            if (!key.EndsWith('/')) Put(path, text);
+            else
+            {
+                Put(path + "/.keep", "");
+                Files.Remove(path + "/.keep");
+            }
+        }
     }
 
     /// <summary>How many times the machine has been restarted since it was handed over.</summary>

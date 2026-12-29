@@ -1,0 +1,18 @@
+# The manual pages the practice server carries, by section. One name.section per word; lines with # are headings.
+# essential tools
+man.1 apropos.1 whatis.1 mandb.8 info.1 less.1 bash.1 ls.1 cp.1 mv.1 rm.1 mkdir.1 ln.1 chmod.1 chown.1 chgrp.1 cat.1 head.1 tail.1 sort.1 uniq.1 cut.1 wc.1 tr.1 tee.1 stat.1 file.1 touch.1 find.1 xargs.1 grep.1 sed.1 gawk.1 tar.1 gzip.1 bzip2.1 xz.1 diff.1 date.1 df.1 du.1 echo.1 printf.1 test.1 id.1 env.1 pwd.1 vim.1 nano.1 lsattr.1
+ssh.1 scp.1 sftp.1 ssh-keygen.1 ssh-copy-id.1 ssh_config.5 sshd.8 sshd_config.5 rsync.1 su.1
+# running systems
+systemctl.1 systemd.1 systemd.unit.5 systemd.service.5 systemd.timer.5 systemd.time.7 systemd.mount.5 systemd.special.7 shutdown.8 reboot.8 journalctl.1 journald.conf.5 systemd-journald.service.8 ps.1 top.1 kill.1 pkill.1 nice.1 renice.1 tuned-adm.8 tuned.8 rsyslog.conf.5 rsyslogd.8 systemd-analyze.1 systemd-tmpfiles.8 tmpfiles.d.5 bootup.7 kernel-command-line.7 dracut.8 grubby.8 grub2-mkconfig.8
+# storage
+parted.8 fdisk.8 lsblk.8 blkid.8 wipefs.8 pvcreate.8 pvremove.8 pvs.8 pvdisplay.8 vgcreate.8 vgextend.8 vgreduce.8 vgremove.8 vgs.8 vgdisplay.8 lvcreate.8 lvextend.8 lvreduce.8 lvremove.8 lvs.8 lvdisplay.8 lvm.8 mkfs.8 mkfs.xfs.8 xfs_growfs.8 xfs_admin.8 mke2fs.8 resize2fs.8 e2label.8 tune2fs.8 mkfs.fat.8 mkswap.8 swapon.8 mount.8 umount.8 fstab.5 findmnt.8 nfs.5 exports.5 exportfs.8 showmount.8 mount.nfs.8 autofs.5 auto.master.5 automount.8 autofs.8 autofs.conf.5
+# deploy
+dnf.8 dnf.conf.5 rpm.8 rpm2cpio.8 flatpak.1 flatpak-remote-add.1 flatpak-remotes.1 flatpak-remote-delete.1 flatpak-remote-ls.1 flatpak-install.1 flatpak-uninstall.1 flatpak-list.1 flatpak-info.1 flatpak-search.1 flatpak-update.1 flatpak-run.1 crontab.1 crontab.5 crond.8 cron.8 anacrontab.5 at.1 atd.8 chronyd.8 chronyc.1 chrony.conf.5 timedatectl.1
+# networking
+nmcli.1 nmcli-examples.7 nm-settings-nmcli.5 nmtui.1 NetworkManager.8 NetworkManager.conf.5 hostnamectl.1 hostname.1 hostname.5 hosts.5 resolv.conf.5 nsswitch.conf.5 getent.1 firewall-cmd.1 firewalld.1 firewalld.zone.5 firewalld.richlanguage.5 ip.8 ip-address.8 ip-route.8 ip-link.8 ss.8 ping.8
+# users
+useradd.8 usermod.8 userdel.8 groupadd.8 groupmod.8 groupdel.8 passwd.1 chage.1 gpasswd.1 newgrp.1 sudo.8 sudoers.5 visudo.8 login.defs.5 passwd.5 shadow.5 group.5 umask.2 pam_pwquality.8 pwquality.conf.5
+# selinux
+selinux.8 selinux_config.5 sestatus.8 getenforce.8 setenforce.8 getsebool.8 setsebool.8 semanage.8 semanage-fcontext.8 semanage-port.8 semanage-boolean.8 semanage-login.8 restorecon.8 chcon.1 matchpathcon.8 fixfiles.8 sealert.8 audit2why.1 audit2allow.1 ausearch.8 runcon.1
+# more that candidates look up
+regex.7 signal.7 hier.7 file-hierarchy.7 glob.7 ssh-agent.1 ssh-add.1 sysctl.8 sysctl.conf.5 modprobe.8 localectl.1 loginctl.1 free.1 uptime.1 w.1 who.1 last.1 watch.1 sleep.1 printenv.1 which.1 locate.1 updatedb.8
