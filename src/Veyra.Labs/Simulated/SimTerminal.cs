@@ -19,22 +19,29 @@ public sealed class SimulatedLab : ILab
     /// </summary>
     public Action<string, Action>? Observe { get; set; }
 
-    public Task<string[]> RunChecksAsync(IReadOnlyList<string> commands, CancellationToken cancel) =>
-        Task.FromResult(commands.Select(c => Check(Copy(), c)).ToArray());
+    public Task<string[]> RunChecksAsync(IReadOnlyList<string> commands, CancellationToken cancel)
+    {
+        // The practice server's checks only read, so one restarted copy answers all of them, as one restart does in an exam.
+        SimMachine? restarted = null;
+        return Task.FromResult(commands.Select(c => Machine.IsRhcsa ? Graded(restarted ??= Restarted(), c) : Check(Copy(), c)).ToArray());
+    }
+
+    private SimMachine Restarted()
+    {
+        var copy = Copy();
+        copy.Reboot();
+        return copy;
+    }
 
     // A Rocky check is a script for a real VM, which the simulated shell cannot run, so the machine is read instead.
-    private static string Check(SimMachine copy, string command) => copy.IsRhcsa ? Graded(copy, command) : copy.IsRocky
+    private static string Check(SimMachine copy, string command) => copy.IsRocky
         ? copy.RockyHolds(command) ? "ok\n" : ""
         // A check names the learner's home as it is on a real lab VM.
         : new SimCommands(copy) { Interactive = false }
             .Run(command.Replace(PracticeHome.VmHome + "/", $"/home/{SimMachine.Learner}/", StringComparison.Ordinal), "root").Output;
 
     // As the exam does, the practice server is restarted before it is graded. The copy is thrown away afterwards.
-    private static string Graded(SimMachine copy, string command)
-    {
-        copy.Reboot();
-        return copy.RhcsaHolds(command) ? "ok\n" : "";
-    }
+    private static string Graded(SimMachine restarted, string command) => restarted.RhcsaHolds(command) ? "ok\n" : "";
 
     // Checks look at a copy, so that running them leaves no trace for the learner to trip over.
     private SimMachine Copy()
