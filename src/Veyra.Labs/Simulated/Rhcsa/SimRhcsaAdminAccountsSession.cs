@@ -118,7 +118,7 @@ public sealed partial class SimCommands
     private static readonly HashSet<string> SbinPrograms = new(StringComparer.Ordinal)
     {
         "useradd", "userdel", "usermod", "groupadd", "groupdel", "groupmod", "chpasswd", "visudo", "vipw", "vigr", "adduser", "groupmems", "reboot", "shutdown", "poweroff",
-        "halt", "fdisk", "gdisk", "parted", "mkfs", "mkfs.xfs", "mkfs.ext4", "pvcreate", "pvremove", "pvs", "vgcreate", "vgextend", "vgremove", "vgs", "lvcreate",
+        "halt", "fdisk", "gdisk", "parted", "mkfs", "mkfs.xfs", "mkfs.ext4", "pvcreate", "pvremove", "pvs", "vgchange", "vgcreate", "vgextend", "vgremove", "vgs", "lvcreate",
         "lvextend", "lvremove", "lvs", "lvresize", "mkswap", "swapon", "swapoff", "semanage", "setsebool", "getsebool", "restorecon", "setenforce", "getenforce", "tuned-adm",
         "sshd", "ip", "ss", "xfs_growfs", "resize2fs", "blkid", "modprobe", "sysctl", "grubby", "nft", "auditctl", "ausearch", "sealert", "chronyd",
     };

@@ -99,6 +99,8 @@ public sealed partial class SimCommands(SimMachine start)
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
+        // Both streams as each command of the line wrote them, so that an error stays where it happened.
+        var inOrder = new StringBuilder();
         var tokens = Tokenize(line);
         if (SyntaxError(tokens) is { } bad)
         {
@@ -119,13 +121,14 @@ public sealed partial class SimCommands(SimMachine start)
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
+                inOrder.Append(result.Mixed ?? result.Output + result.Error);
                 _status = code = result.Code;
             }
             // A skipped command leaves the status alone, so "a && b || c" reads left to right.
             if (i < tokens.Count) run = tokens[i].Text switch { "&&" => code == 0, "||" => code != 0, _ => true };
             start = i + 1;
         }
-        return new Result(output.ToString(), code, errors.ToString());
+        return new Result(output.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? inOrder.ToString() : null };
     }
 
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")

@@ -126,4 +126,39 @@ public sealed class SimRhcsaGapTests
         shown.Should().Contain("drwxrwxrwt").And.Contain("-rwsr-xr-x. 1 root root 91424").And.Contain("-rwxr-sr-x. 1 root tty")
             .And.Contain("rocky-release").And.Contain("Node: ls invocation");
     }
+
+    [Fact]
+    public void Vgchange_sets_an_extent_size_that_fits_and_vgs_shows_it()
+    {
+        string shown = AsRoot(Server(), "vgcreate data /dev/vdb", "vgchange -s 8M data", "vgchange -s 2M data", "vgs -o +vg_extent_size");
+        shown.Should().Contain("New extent size is not a perfect fit").And.Contain("successfully changed").And.Contain("Ext").And.Contain("2.00m");
+    }
+
+    [Fact]
+    public void Mkswap_makes_the_swap_file_itself_and_vfat_takes_only_n()
+    {
+        string shown = AsRoot(Server(), "mkswap --file --size 100M /swapfile", "swapon /swapfile", "swapon --show", "mkfs.vfat -L boot /dev/vdb");
+        shown.Should().Contain("size = 100 MiB (104853504 bytes)").And.Contain("/swapfile file      100M").And.Contain("invalid option -- 'L'");
+    }
+
+    [Fact]
+    public void The_clock_is_set_by_hand_only_with_ntp_off()
+    {
+        string shown = AsRoot(Server(), "timedatectl set-time '2027-03-04 05:06:00'", "timedatectl set-ntp false",
+            "timedatectl set-time '2027-03-04 05:06:00'", "date +%F");
+        shown.Should().Contain("Automatic time synchronization is enabled").And.Contain("2027-03-04\r\n");
+    }
+
+    [Fact]
+    public void A_time_server_has_an_address_and_hostname_sets_the_running_name()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "getent hosts time.example.com", "setenforce permissive", "getenforce", "hostname web1.lab.example", "hostname")
+            .Should().Contain("time.example.com").And.Contain("Permissive").And.Contain("web1.lab.example\r\n");
+        AsRoot(lab, "cat /etc/hostname").Should().Contain("servera");
+    }
+
+    [Fact]
+    public void An_error_in_a_line_of_commands_stays_in_its_place() =>
+        AsRoot(Server(), "setenforce nonsense; getenforce").Should().MatchRegex(@"(?s)usage:.*Enforcing");
 }
