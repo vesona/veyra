@@ -43,14 +43,14 @@ public sealed partial class SimCommands
     }
 
     /// <summary>"bash FILE ...": a script file is run by the interpreter, which knows far more than the prompt does.</summary>
-    private Result RunScriptFile(string shell, string file, List<string> arguments, string stdin, string user)
+    private Result RunScriptFile(string shell, string file, List<string> arguments, string stdin, string user, string options = "")
     {
         var (body, unread) = Read(Full(file), user);
         if (unread is not null) return Fail($"{shell}: {file}: {unread}", 127);
         if (Nesting > MostNested) return Fail("The simulated server stops scripts that call one another this deep.", 2);
         // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
         var home = HomeOf(user);
-        var opening = $"BASH_ARGV0={Quote(file)}; export HOME={Quote(home)} USER={Quote(user)}; set -- {string.Join(' ', arguments.Select(Quote))}; ";
+        var opening = $"BASH_ARGV0={Quote(file)}; export HOME={Quote(home)} USER={Quote(user)}; set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
         var run = new SimScriptHost(machine, Child(), user, stdin, Spent).Run(opening + body);
         return new Result(run.Output, run.Code, run.Error);
 

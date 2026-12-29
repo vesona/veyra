@@ -110,7 +110,7 @@ public sealed partial class SimCommands
                 else if (c == '?') word.Append(AnyMark);
                 else if (c == '[') word.Append(SetMark);
                 // ~ alone or at the start of a path is the home folder; anywhere else it is a plain letter.
-                else if (c == '~' && !started && (i + 1 >= line.Length || line[i + 1] is '/' or ' ' or '\t' or ';' or '|' or '&' or '>' or '<')) word.Append(HomeMark);
+                else if (c == '~' && !started && (i + 1 >= line.Length || line[i + 1] is '/' or ' ' or '\t' or ';' or '|' or '&' or '>' or '<' || char.IsAsciiLetter(line[i + 1]))) word.Append(HomeMark);
                 else word.Append(c);
                 started = true;
             }

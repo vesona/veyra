@@ -96,7 +96,6 @@ public sealed partial class SimCommands
             "namei" => Namei(args, user),
             "stat" => PracticeStat(args, user),
             "grep" or "egrep" or "fgrep" => PracticeGrep(command, args, stdin, user),
-            "bash" or "sh" when args.Count > 0 && args[0] is "-x" or "-n" or "-v" => Fail($"{command}: the practice server does not trace or syntax-check scripts ({args[0]}). Run the script itself.", 2),
             _ => ScriptOnPath(command, args, stdin, user),
         };
     }

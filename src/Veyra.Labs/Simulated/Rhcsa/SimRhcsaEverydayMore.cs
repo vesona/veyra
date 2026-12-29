@@ -1,0 +1,160 @@
+using System.Globalization;
+using System.Text;
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>More everyday commands: the folder stack, eval, tracing scripts, and what a learner asks a running system.</summary>
+public sealed partial class SimCommands
+{
+    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "sysctl"];
+
+    private readonly Stack<string> _folders = new();
+    // When "shutdown +15" will happen, as it is told back.
+    private string? _shutdownAt;
+
+    private Result? RhcsaMore(string command, List<string> args, string stdin, string user) => command switch
+    {
+        "pushd" => PushDirectory(args, user),
+        "popd" => PopDirectory(user),
+        "dirs" => new Result(Stack()),
+        "eval" => Interpret(string.Join(' ', args), user, stdin),
+        "bash" or "sh" when args is [var option and ("-x" or "-n" or "-v"), var file, .. var rest] => RunScriptFile(command, file, rest, stdin, user, $"set {option}; "),
+        "help" when args is [var builtin] && RhcsaManualPages.Entry("builtin/" + builtin) is { } text => new Result(text.TrimEnd('\n') + "\n"),
+        "nproc" => new Result("2\n"),
+        "last" => new Result(LastLogins()),
+        "sysctl" => Sysctl(args, user),
+        "shutdown" => Scheduled(args, user),
+        "systemctl" when args.Contains("show") => UnitProperties(args),
+        "systemctl" when args.Contains("list-units") && (args.Contains("--type=target") || args.Contains("target")) => TargetList(),
+        _ => null,
+    };
+
+    // The folder stack as bash prints it: the folder you are in first, with ~ for home.
+    private string Stack()
+    {
+        var home = HomeOf(User);
+        string Short(string folder) => folder == home ? "~" : folder.StartsWith(home + "/", StringComparison.Ordinal) ? "~" + folder[home.Length..] : folder;
+        return string.Join(' ', _folders.Prepend(Cwd).Select(Short)) + "\n";
+    }
+
+    private Result PushDirectory(List<string> args, string user)
+    {
+        if (args.Count == 0 && _folders.Count == 0) return Fail("bash: pushd: no other directory");
+        var from = Cwd;
+        var moved = Execute(["cd", args.Count > 0 ? args[0] : _folders.Pop()], "", user);
+        if (moved.Code != 0) return moved with { Error = moved.Error.Replace("bash: cd:", "bash: pushd:") };
+        _folders.Push(from);
+        return new Result(Stack());
+    }
+
+    private Result PopDirectory(string user)
+    {
+        if (_folders.Count == 0) return Fail("bash: popd: directory stack empty");
+        var moved = Execute(["cd", _folders.Pop()], "", user);
+        return moved.Code != 0 ? moved : new Result(Stack());
+    }
+
+    private string LastLogins()
+    {
+        var booted = machine.Now.AddMinutes(-machine.Now.Minute % 20).ToString("ddd MMM d HH:mm", CultureInfo.InvariantCulture);
+        return $"student  pts/0        10.0.2.2         {booted}   still logged in\n"
+            + $"reboot   system boot  6.12.0-124.el10. {booted}   still running\n\nwtmp begins {booted}:00 {machine.Now.Year}\n";
+    }
+
+    // "sysctl name", "-n", "-a" and "-w name=value". A change lasts until the next restart.
+    private Result Sysctl(List<string> args, string user)
+    {
+        var values = new SortedDictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["kernel.hostname"] = machine.Name,
+            ["net.ipv4.ip_forward"] = "0",
+            ["vm.swappiness"] = machine.Files.GetValueOrDefault("/etc/tuned/active_profile")?.Content.Trim() switch { "virtual-guest" => "30", "throughput-performance" => "10", _ => "60" },
+        };
+        foreach (var set in machine.Files.Where(f => f.Key.StartsWith("/run/sysctl/", StringComparison.Ordinal)))
+            values[set.Key["/run/sysctl/".Length..]] = set.Value.Content.Trim();
+
+        var terse = args.Contains("-n");
+        string Line(string name) => terse ? values[name] + "\n" : $"{name} = {values[name]}\n";
+        if (args is ["-a"]) return new Result(string.Concat(values.Keys.Select(Line)));
+        var output = new StringBuilder();
+        var errors = new StringBuilder();
+        foreach (var arg in args.Where(a => !a.StartsWith('-')))
+        {
+            var split = arg.IndexOf('=');
+            var name = split < 0 ? arg : arg[..split];
+            if (!values.ContainsKey(name)) errors.Append(CultureInfo.InvariantCulture, $"sysctl: cannot stat /proc/sys/{name.Replace('.', '/')}: No such file or directory\n");
+            else if (split < 0) output.Append(Line(name));
+            else if (user != "root") errors.Append(CultureInfo.InvariantCulture, $"sysctl: permission denied on key \"{name}\"\n");
+            else
+            {
+                values[name] = arg[(split + 1)..];
+                machine.Put("/run/sysctl/" + name, values[name] + "\n");
+                output.Append(Line(name));
+            }
+        }
+        if (args.Count == 0) return Fail("sysctl: no variables specified", 1);
+        return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    // "shutdown +15", "--show" and "-c". "now" is left to the restart itself.
+    private Result? Scheduled(List<string> args, string user)
+    {
+        if (args.Contains("--show")) return _shutdownAt is null ? Fail("No scheduled shutdown.") : new Result("", 0, _shutdownAt);
+        if (args.Contains("-c")) { if (user != "root") return Fail("Failed to cancel scheduled shutdown: Interactive authentication required."); _shutdownAt = null; return new Result(""); }
+        var when = args.FirstOrDefault(a => a.Length > 1 && (a[0] == '+' || a.Contains(':') && char.IsAsciiDigit(a[0])));
+        if (when is null || when == "+0") return null;
+        if (user != "root") return Fail("Failed to schedule shutdown: Interactive authentication required.");
+        DateTime at;
+        if (when[0] == '+' && int.TryParse(when.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)) at = machine.Now.AddMinutes(minutes);
+        else if (TimeOnly.TryParse(when, CultureInfo.InvariantCulture, out var time)) at = machine.Now.Date + time.ToTimeSpan();
+        else return Fail($"Failed to parse time specification: {when}");
+        var kind = args.Contains("-r") ? "Reboot" : "Shutdown";
+        _shutdownAt = string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} UTC, use 'shutdown -c' to cancel.\n");
+        return new Result("", 0, _shutdownAt);
+    }
+
+    // "systemctl show [-p NAME] [--value] UNIT": anyone may ask.
+    private Result UnitProperties(List<string> args)
+    {
+        var asked = new List<string>();
+        var units = new List<string>();
+        for (var i = args.IndexOf("show") + 1; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (a is "-p" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
+            else if (a.StartsWith("--property=", StringComparison.Ordinal)) asked.AddRange(a["--property=".Length..].Split(','));
+            else if (a.StartsWith("-p", StringComparison.Ordinal) && a.Length > 2) asked.AddRange(a[2..].Split(','));
+            else if (!a.StartsWith('-')) units.Add(a);
+        }
+        if (units.Count == 0) return new Result("Version=257\nDefaultStandardOutput=journal\n");
+        var name = units[0].Contains('.') ? units[0] : units[0] + ".service";
+        var target = name.EndsWith(".target", StringComparison.Ordinal);
+        var there = target ? BootLab.Targets.Contains(name) : machine.UnitFileOf(name) is not null;
+        var active = target ? name == machine.DefaultTargetName : there && machine.IsUnitActive(name);
+        var description = machine.Files.GetValueOrDefault(machine.UnitFileOf(name) ?? "")?.Content.Split('\n')
+            .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? name;
+        var known = new (string Name, string Value)[]
+        {
+            ("Id", name), ("Description", description), ("LoadState", there ? "loaded" : "not-found"), ("ActiveState", active ? "active" : "inactive"),
+            ("SubState", active ? (target ? "active" : "running") : "dead"),
+            ("UnitFileState", !there || target ? "" : machine.IsUnitMasked(name) ? "masked" : machine.IsUnitEnabled(name) ? "enabled" : "disabled"),
+            ("AllowIsolate", name is "rescue.target" or "emergency.target" or "multi-user.target" or "graphical.target" ? "yes" : "no"),
+        };
+        var value = args.Contains("--value");
+        var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
+        return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));
+    }
+
+    private Result TargetList()
+    {
+        var targets = new List<(string Name, string Description)>
+        {
+            ("basic.target", "Basic System"), ("getty.target", "Login Prompts"), ("local-fs.target", "Local File Systems"),
+            ("multi-user.target", "Multi-User System"), ("network.target", "Network"), ("sysinit.target", "System Initialization"), ("timers.target", "Timer Units"),
+        };
+        if (machine.DefaultTargetName == "graphical.target") targets.Insert(1, ("graphical.target", "Graphical Interface"));
+        return new Result("  UNIT              LOAD   ACTIVE SUB    DESCRIPTION\n"
+            + string.Concat(targets.Select(t => $"  {t.Name,-17} loaded active active {t.Description}\n")));
+    }
+}

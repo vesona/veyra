@@ -186,6 +186,16 @@ public sealed partial class SimCommands
         return new(expression.Append(@"\z").ToString(), RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
     }
 
+    // "~" is your own home and "~name" somebody else's. A name nobody has stays as it was typed.
+    private string HomeFolder(string word, string user)
+    {
+        var slash = word.IndexOf('/');
+        var name = slash < 0 ? word[1..] : word[1..slash];
+        var rest = slash < 0 ? "" : word[slash..];
+        if (name.Length == 0) return HomeOf(user) + rest;
+        return machine.IsRhcsa && machine.UserExists(name) ? machine.HomeDirOf(name) + rest : "~" + word[1..];
+    }
+
     /// <summary>Fills in the variables and ~ of a word, then matches any unquoted * or ? against the files.</summary>
     private List<string> Expand(string word, string user)
     {
@@ -203,7 +213,8 @@ public sealed partial class SimCommands
         }
 
         word = Regex.Replace(word, $"{VarMark}([^{VarEnd}]*){VarEnd}", m => Value(m.Groups[1].Value, user))
-            .Replace(HomeMark.ToString(), HomeOf(user));
+;
+        if (word.StartsWith(HomeMark)) word = HomeFolder(word, user);
         if (!IsPattern(word)) return [word.Replace(SetMark, '[')];
         var found = new List<string> { word.StartsWith('/') ? "/" : "" };
         foreach (var part in word.Split('/', StringSplitOptions.RemoveEmptyEntries))
