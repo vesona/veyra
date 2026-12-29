@@ -304,7 +304,8 @@ public sealed partial class SimCommands
         {
             if (Verb(verb, "edit")) return Fail("nmcli: the interactive editor is not on this practice server. Use nmcli connection modify.");
             if (NmSet(profile, rest.Skip(1).ToList()) is { } why) return why;
-            if (profile["connection.id"] != name)
+            // The file is renamed with the profile, unless another profile's file has that name: two profiles may share a name.
+            if (profile["connection.id"] != name && !machine.ProfileFileTaken(profile["connection.id"]))
             {
                 machine.Files.Remove(profile["file"]);
                 profile.Remove("file");
@@ -315,7 +316,7 @@ public sealed partial class SimCommands
         if (Verb(verb, "delete"))
         {
             foreach (var device in SimMachine.Interfaces)
-                if (machine.ActiveOn(device)?.GetValueOrDefault("connection.id") == name) machine.Deactivate(device);
+                if (machine.ActiveOn(device)?.GetValueOrDefault("connection.uuid") == profile.GetValueOrDefault("connection.uuid")) machine.Deactivate(device);
             machine.Files.Remove(profile["file"]);
             return new Result($"Connection '{name}' ({profile.GetValueOrDefault("connection.uuid")}) successfully deleted.\n");
         }
@@ -444,11 +445,12 @@ public sealed partial class SimCommands
     private Result NmShow(List<string> rest, bool activeOnly, string? fields, bool terse)
     {
         var active = SimMachine.Interfaces.Select(d => (Device: d, Settings: machine.ActiveOn(d))).Where(a => a.Settings is not null)
-            .ToDictionary(a => a.Settings!["connection.id"], a => a.Device, StringComparer.Ordinal);
+            .GroupBy(a => a.Settings!.GetValueOrDefault("connection.uuid", ""))
+            .ToDictionary(g => g.Key, g => g.First().Device, StringComparer.Ordinal);
         if (rest.Count == 0)
         {
-            var rows = machine.Profiles().Where(p => !activeOnly || active.ContainsKey(p["connection.id"]))
-                .Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), "ethernet", active.GetValueOrDefault(p["connection.id"], "--") }).ToList();
+            var rows = machine.Profiles().Where(p => !activeOnly || active.ContainsKey(p.GetValueOrDefault("connection.uuid", "")))
+                .Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), "ethernet", active.GetValueOrDefault(p.GetValueOrDefault("connection.uuid", ""), "--") }).ToList();
             if (terse) return new Result(string.Concat(rows.Select(r => string.Join(':', r) + "\n")));
             var wide = Math.Max(4, rows.Count == 0 ? 0 : rows.Max(r => r[0].Length)) + 2;
             return new Result($"{"NAME".PadRight(wide)}{"UUID",-38}{"TYPE",-10}DEVICE \n"

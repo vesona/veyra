@@ -96,6 +96,8 @@ public sealed partial class SimMachine
         .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
         .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
 
+    internal bool ProfileFileTaken(string id) => Files.ContainsKey($"{ProfileFolder}{id}.nmconnection");
+
     internal Dictionary<string, string>? Profile(string id) => Profiles().FirstOrDefault(p => p["connection.id"] == id || p.GetValueOrDefault("connection.uuid") == id);
 
     private static Dictionary<string, string> ParseKeyfile(string text, string path)
@@ -115,6 +117,13 @@ public sealed partial class SimMachine
             var (key, value) = (line[..at].Trim(), line[(at + 1)..].Trim());
             if (key.StartsWith("address", StringComparison.Ordinal) && key[7..].All(char.IsDigit))
             {
+                // The older form puts the gateway after the address.
+                if (value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is [var first, var gateway, ..])
+                {
+                    value = first;
+                    settings.TryAdd($"{section}.gateway", gateway);
+                }
+                else value = value.TrimEnd(';');
                 var had = settings.GetValueOrDefault($"{section}.addresses");
                 settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
             }

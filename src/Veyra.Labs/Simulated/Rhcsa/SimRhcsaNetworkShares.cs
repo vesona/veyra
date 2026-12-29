@@ -119,9 +119,8 @@ public sealed partial class SimMachine
     }
 
     /// <summary>The NFS lines of /etc/fstab, as (source, folder, options).</summary>
-    internal IEnumerable<(string Source, string Target, string Options)> NfsFstab() => (Files.GetValueOrDefault("/etc/fstab")?.Content ?? "").Split('\n')
-        .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        .Where(w => w.Length >= 3 && w[2] is "nfs" or "nfs4").Select(w => (w[0], w[1].TrimEnd('/'), w.Length > 3 ? w[3] : "defaults"));
+    internal IEnumerable<(string Source, string Target, string Options)> NfsFstab() => FstabEntries()
+        .Where(e => e.Type is "nfs" or "nfs4").Select(e => (e.Spec, e.Folder.TrimEnd('/'), e.Options));
 
     private static bool NfsOption(string option) => option.Split('=')[0] is "defaults" or "ro" or "rw" or "noexec" or "exec" or "nosuid" or "suid"
         or "nodev" or "dev" or "noatime" or "atime" or "relatime" or "nodiratime" or "sync" or "async" or "nofail" or "noauto" or "auto" or "_netdev"
