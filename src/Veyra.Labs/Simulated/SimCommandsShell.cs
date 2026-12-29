@@ -91,6 +91,7 @@ public sealed partial class SimCommands
         // As bash, a command whose sum could not be worked out is not run.
         var result = _sumFailed ? new Result("", 1) : Guarded(args, stdin, user);
         _toTerminal = false;
+        if (machine.IsRhcsa && args.Count > 0) result = AsLoginShell(args, result);
         if (args.Count == 0 && substituted) result = result with { Code = _status };
         var shown = new StringBuilder();
         var complaints = new StringBuilder();
