@@ -49,11 +49,12 @@ internal static class WindowsServices
         },
         new()
         {
-            // Its own virtual account or the account made for it; never SYSTEM or an administrator.
+            // Any account that is not SYSTEM and not an administrator: its virtual account, LocalService,
+            // NetworkService, the account made for it or another limited one.
             ["win_service_limited"] = $$"""
                 $who = (Get-CimInstance Win32_Service -Filter "Name='{{Name}}'").StartName
                 $admins = @(Get-LocalGroupMember -SID 'S-1-5-32-544' | ForEach-Object { ($_.Name -split '\\')[-1] })
-                ($who -eq '{{WindowsCatalog.ServiceAccount}}') -or (($who -split '\\')[-1] -eq 'svc_inventory' -and 'svc_inventory' -notin $admins)
+                $who -and ($who -split '\\')[-1] -notin @('LocalSystem', 'SYSTEM') + $admins
                 """,
             // Runs every job made on this server once, and sees that the service is still up afterwards.
             ["win_service_survives_jobs"] = $$"""
