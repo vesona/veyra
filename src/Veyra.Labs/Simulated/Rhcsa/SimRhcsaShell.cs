@@ -142,6 +142,7 @@ public sealed partial class SimCommands
         var verb = words[0];
         if (verb == "daemon-reload") return user == "root" ? new Result("") : Fail("Failed to reload daemon: Interactive authentication required.");
         if (verb is "get-default" or "set-default" or "isolate" or "default") return TargetVerb(words, user);
+        if (verb == "status" && words.Count == 2 && int.TryParse(words[1], out var pid)) return RhcsaStatusOfProcess(pid, user);
         var names = words.Skip(1).Select(WithSuffix).ToList();
         if (names.Count == 0) return Fail("Too few arguments.");
         if (verb is not ("status" or "is-active" or "is-enabled" or "cat") && user != "root")

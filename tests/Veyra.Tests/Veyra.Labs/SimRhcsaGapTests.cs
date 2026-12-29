@@ -161,4 +161,25 @@ public sealed class SimRhcsaGapTests
     [Fact]
     public void An_error_in_a_line_of_commands_stays_in_its_place() =>
         AsRoot(Server(), "setenforce nonsense; getenforce").Should().MatchRegex(@"(?s)usage:.*Enforcing");
+
+    [Fact]
+    public void Status_takes_a_process_id_and_cat_config_shows_the_drop_ins()
+    {
+        string shown = AsRoot(Server(), "systemctl status 1", "systemctl status 999999", "mkdir -p /etc/systemd/journald.conf.d",
+            "printf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf.d/v.conf", "systemd-analyze cat-config systemd/journald.conf",
+            "systemctl restart systemd-journald", "ls -d /run/log/journal", "ping -c1 localhost");
+        shown.Should().Contain("init.scope").And.Contain("PID 999999 doesn't exist").And.Contain("# /etc/systemd/journald.conf.d/v.conf")
+            .And.Contain("\r\n/run/log/journal\r\n").And.Contain("1 packets transmitted");
+    }
+
+    [Fact]
+    public void A_new_time_zone_moves_old_times_with_it()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "sleep 600 &", "logger zone-marker");
+        string before = AsRoot(lab, "journalctl -o short-iso | grep zone-marker");
+        AsRoot(lab, "timedatectl set-timezone Asia/Tokyo").Should().NotContain("invalid");
+        AsRoot(lab, "journalctl -o short-iso | grep zone-marker").Should().Contain("+09").And.NotBe(before);
+        AsRoot(lab, "ps -o time= -p 1").Should().NotContain("08:00");
+    }
 }

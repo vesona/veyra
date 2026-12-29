@@ -334,9 +334,38 @@ public sealed partial class SimCommands
         return null;
     }
 
+    // A process id stands for the unit the process runs in: its service, or the session it was started from.
+    private Result RhcsaStatusOfProcess(int pid, string user)
+    {
+        if (machine.Procs().FirstOrDefault(p => p.Pid == pid) is not { } process)
+            return Fail($"PID {pid} doesn't exist or is already gone.");
+        if (process.Unit.Length > 0) return RhcsaSystemctl(["status", process.Unit], user);
+        var (scope, title) = pid == 1 ? ("init.scope", "System and Service Manager") : ("session-1.scope", $"Session 1 of User {process.User}");
+        return new Result($"● {scope} - {title}\n     Loaded: loaded{(pid == 1 ? "" : $" (/run/systemd/transient/{scope}; transient)")}\n  Transient: yes\n     Active: active (running)\n"
+            + $"     CGroup: /{scope}\n             └─{pid} {process.Args}\n");
+    }
+
+    // The unit file or setting file as systemd puts it together: the main file, then each drop-in.
+    private Result CatConfig(List<string> names)
+    {
+        string[] places = ["/etc/", "/run/", "/usr/local/lib/", "/usr/lib/"];
+        var said = new List<string>();
+        foreach (var name in names)
+        {
+            var relative = places.FirstOrDefault(p => name.StartsWith(p, StringComparison.Ordinal)) is { } place ? name[place.Length..] : name;
+            var main = name.StartsWith('/') ? name : places.Select(p => p + relative).FirstOrDefault(machine.Files.ContainsKey);
+            if (main is not null && machine.Files.ContainsKey(main)) said.Add($"# {main}\n{machine.Text(main)}");
+            var dropIns = places.SelectMany(p => machine.Files.Keys.Where(f => f.StartsWith($"{p}{relative}.d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)))
+                .GroupBy(f => f[(f.LastIndexOf('/') + 1)..], StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.First());
+            said.AddRange(dropIns.Select(f => $"# {f}\n{machine.Text(f)}"));
+        }
+        return new Result(string.Join('\n', said.Select(s => s.EndsWith('\n') ? s : s + "\n")));
+    }
+
     private Result Analyze(List<string> args)
     {
-        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the simulated server only has \"systemd-analyze calendar\".");
+        if (args.Where(a => a != "--no-pager").ToList() is ["cat-config", _, ..] asked) return CatConfig([.. asked.Skip(1)]);
+        if (args is not ["calendar", _, ..]) return Fail("systemd-analyze: the simulated server only has \"systemd-analyze calendar\" and \"cat-config\".");
         var iterations = 1;
         var given = new List<string>();
         for (var i = 1; i < args.Count; i++)

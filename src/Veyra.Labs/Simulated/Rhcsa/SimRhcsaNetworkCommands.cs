@@ -105,6 +105,8 @@ public sealed partial class SimCommands
                 if (args[i] == "-c" && int.TryParse(args[i + 1], out var n)) (count, counted) = (Math.Clamp(n, 1, 10), true);
                 i++;
             }
+            else if (args[i].StartsWith("-c", StringComparison.Ordinal) && int.TryParse(args[i][2..], out var attached))
+                (count, counted) = (Math.Clamp(attached, 1, 10), true);
             else if (!args[i].StartsWith('-')) host = args[i];
         if (host is null) return Fail("ping: usage error: Destination address required", 1);
         if (machine.Lookup(host) is not { } found) return Fail($"ping: {host}: Name or service not known", 2);
