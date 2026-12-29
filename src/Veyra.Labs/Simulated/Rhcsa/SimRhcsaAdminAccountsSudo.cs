@@ -1,0 +1,231 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>One command a sudo rule allows or, written with "!", takes away.</summary>
+internal sealed record SudoGrant(string RunAs, string Command, bool NoPassword, bool Denied);
+
+/// <summary>What is wrong with a line of a sudo file, as visudo says it.</summary>
+internal sealed record SudoMistake(string Path, int Line, int Column, string Reason, string Text)
+{
+    public override string ToString()
+    {
+        // The line under it points at the word that is wrong and runs on to its end.
+        var from = Math.Max(0, Column - 1);
+        var length = 1;
+        while (from + length < Text.Length && Text[from + length] is not (' ' or '\t' or ',')) length++;
+        return $"{Path}:{Line}:{Column}: {Reason}\n{Text}\n{new string(' ', from)}^{new string('~', length - 1)}";
+    }
+}
+
+// sudo's rules and the umask a login starts with.
+public sealed partial class SimMachine
+{
+    internal const string SudoersPath = "/etc/sudoers", SudoersFolder = "/etc/sudoers.d";
+
+    private void SetUpSudoers()
+    {
+        Put(SudoersPath, "## Sudoers allows particular users to run various commands as\n## the root user, without needing the root password.\n##\n## This file must be edited with the 'visudo' command.\n\n"
+            + "Defaults   !visiblepw\nDefaults    always_set_home\nDefaults    env_reset\nDefaults    secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n\n"
+            + "## Allow root to run any commands anywhere\nroot\tALL=(ALL) \tALL\n\n## Allows people in group wheel to run all commands\n%wheel\tALL=(ALL)\tALL\n\n"
+            + "## Same thing without a password\n# %wheel\tALL=(ALL)\tNOPASSWD: ALL\n\n## Read drop-in files from /etc/sudoers.d (the # here does not mean a comment)\n@includedir /etc/sudoers.d\n", "root", "root", "440");
+        MakeFolders(SudoersFolder);
+        Files[SudoersFolder].Mode = Octal("750");
+        Put(SudoersFolder + "/student", "student ALL=(ALL) NOPASSWD: ALL\n", "root", "root", "440");
+    }
+
+    /// <summary>/etc/sudoers and, where it includes them, the drop-ins sudo would read, in order.</summary>
+    internal List<string> SudoFiles()
+    {
+        var files = new List<string>();
+        if (!Files.TryGetValue(SudoersPath, out var main)) return files;
+        files.Add(SudoersPath);
+        if (!main.Content.Split('\n').Any(l => l.Trim().Split(' ', '\t') is ["@includedir" or "#includedir", ..])) return files;
+        var folder = SudoersFolder + "/";
+        // A name with a dot in it, or ending in "~", is skipped without a word.
+        files.AddRange(Files.Where(f => f.Key.StartsWith(folder, StringComparison.Ordinal) && !f.Value.IsDirectory)
+            .Select(f => f.Key).Where(p => p[folder.Length..] is var name && !name.Contains('.') && !name.Contains('/') && !name.EndsWith('~'))
+            .Order(StringComparer.Ordinal));
+        return files;
+    }
+
+    private static List<(int Number, string Text)> SudoLines(string content)
+    {
+        var lines = new List<(int, string)>();
+        var all = content.Split('\n');
+        for (var i = 0; i < all.Length; i++)
+        {
+            var (number, text) = (i + 1, all[i]);
+            while (text.EndsWith('\\') && i + 1 < all.Length) text = text[..^1] + all[++i];
+            lines.Add((number, text));
+        }
+        return lines;
+    }
+
+    /// <summary>The first mistake of each bad line of one file.</summary>
+    internal List<SudoMistake> SudoMistakes(string path, string content)
+    {
+        var mistakes = new List<SudoMistake>();
+        foreach (var (number, raw) in SudoLines(content))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith('@') || line.StartsWith("Defaults", StringComparison.Ordinal)
+                || SudoAlias().IsMatch(line)) continue;
+            var offset = raw.Length - raw.TrimStart().Length;
+            var rule = SudoUserRule().Match(line);
+            if (!rule.Success)
+            {
+                var bad = line.IndexOf("NOPASSWD", StringComparison.Ordinal);
+                if (bad < 0) bad = line.IndexOf(' ') is var space and > 0 ? space + 1 : line.Length;
+                mistakes.Add(new(path, number, offset + bad + 1, "syntax error", raw));
+                continue;
+            }
+            foreach (var item in SplitCommands(rule.Groups["commands"].Value))
+            {
+                var command = SudoTags().Replace(item, "").TrimStart('!').Trim();
+                if (command == "ALL" || command.StartsWith('/') || SudoAliasName().IsMatch(command) || command.StartsWith("sudoedit ", StringComparison.Ordinal)) continue;
+                var at = offset + Math.Max(0, line.IndexOf(command, rule.Groups["commands"].Index, StringComparison.Ordinal));
+                mistakes.Add(new(path, number, at + 1, command.Contains('(') || command.Contains('=') ? "syntax error" : "expected a fully-qualified path name", raw));
+                break;
+            }
+        }
+        return mistakes;
+    }
+
+    private static IEnumerable<string> SplitCommands(string list) => list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>What the rules grant this user, in the order they are read, so that the last one to match counts.</summary>
+    internal List<SudoGrant> SudoGrants(string user)
+    {
+        var groups = RhcsaGroupsOf(user).ToHashSet(StringComparer.Ordinal);
+        var uid = "#" + RhcsaId(user).ToString(CultureInfo.InvariantCulture);
+        var users = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var commands = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var grants = new List<SudoGrant>();
+        bool Names(string who) => who == "ALL" || who == user || who == uid || who.StartsWith('%') && groups.Contains(who[1..])
+            || users.TryGetValue(who, out var members) && members.Any(m => m == user || m.StartsWith('%') && groups.Contains(m[1..]));
+        foreach (var path in SudoFiles())
+        {
+            var bad = SudoMistakes(path, Text(path)).Select(m => m.Line).ToHashSet();
+            foreach (var (number, raw) in SudoLines(Text(path)))
+            {
+                var line = raw.Trim();
+                if (bad.Contains(number) || line.Length == 0 || line.StartsWith('#') || line.StartsWith('@') || line.StartsWith("Defaults", StringComparison.Ordinal)) continue;
+                if (SudoAlias().Match(line) is { Success: true } alias)
+                {
+                    var members = SplitCommands(alias.Groups["members"].Value).ToArray();
+                    if (alias.Groups["kind"].Value == "User") users[alias.Groups["name"].Value] = members;
+                    else if (alias.Groups["kind"].Value == "Cmnd") commands[alias.Groups["name"].Value] = members;
+                    continue;
+                }
+                var rule = SudoUserRule().Match(line);
+                if (!rule.Success || !SplitCommands(rule.Groups["who"].Value).Any(Names)) continue;
+                var runAs = rule.Groups["runas"].Success ? rule.Groups["runas"].Value.Trim() : "root";
+                var free = false;
+                foreach (var item in SplitCommands(rule.Groups["commands"].Value))
+                {
+                    // A tag stays in force for the commands after it on the same line.
+                    foreach (Match tag in SudoTags().Matches(item))
+                        if (tag.Value.StartsWith("NOPASSWD", StringComparison.Ordinal)) free = true;
+                        else if (tag.Value.StartsWith("PASSWD", StringComparison.Ordinal)) free = false;
+                    var command = SudoTags().Replace(item, "").Trim();
+                    var denied = command.StartsWith('!');
+                    command = command.TrimStart('!').Trim();
+                    foreach (var each in commands.TryGetValue(command, out var listed) ? listed : [command])
+                        grants.Add(new(runAs, each.TrimStart('!'), free, denied || each.StartsWith('!')));
+                }
+            }
+        }
+        return grants;
+    }
+
+    // /bin and /usr/bin are one folder, and so are /sbin and /usr/sbin.
+    internal static string UsrPath(string command) => command.StartsWith("/bin/", StringComparison.Ordinal) || command.StartsWith("/sbin/", StringComparison.Ordinal)
+        ? "/usr" + command : command;
+
+    private static bool RunsAs(string runAs, string target)
+    {
+        var people = runAs.Split(':')[0].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return people.Length == 0 ? target == "root" : people.Any(p => p == "ALL" || p == target);
+    }
+
+    /// <summary>The rule that decides about a command line, or null when none names it.</summary>
+    internal SudoGrant? SudoDecision(string user, string command, string target = "root") => SudoGrants(user)
+        .LastOrDefault(g => RunsAs(g.RunAs, target) && (g.Command == "ALL" || Matches(UsrPath(g.Command), UsrPath(command))));
+
+    private bool RhcsaMaySudo(string user, string command) => user == "root" || SudoDecision(user, command) is { Denied: false };
+
+    // ---- umask ----------------------------------------------------------------------------------
+
+    /// <summary>A umask written as a number or as letters, applied to the one in force. Null when it is neither.</summary>
+    internal static int? ParseUmask(string text, int current)
+    {
+        if (text.Length is > 0 and <= 4 && text.All(c => c is >= '0' and <= '7')) return Octal(text) & 0x1FF;
+        var allowed = ~current & 0x1FF;
+        foreach (var clause in text.Split(','))
+        {
+            var match = UmaskClause().Match(clause);
+            if (!match.Success) return null;
+            var who = match.Groups[1].Value is "" or "a" ? "ugo" : match.Groups[1].Value;
+            var bits = match.Groups[3].Value.Sum(c => c == 'r' ? 4 : c == 'w' ? 2 : 1);
+            foreach (var each in who)
+            {
+                var shift = each == 'u' ? 6 : each == 'g' ? 3 : 0;
+                allowed = match.Groups[2].Value switch
+                {
+                    "=" => allowed & ~(7 << shift) | bits << shift,
+                    "+" => allowed | bits << shift,
+                    _ => allowed & ~(bits << shift),
+                };
+            }
+        }
+        return ~allowed & 0x1FF;
+    }
+
+    // The umask lines of a startup file, one after the other. A line under a condition counts too.
+    private int Sourced(string path, int mask)
+    {
+        foreach (var line in Text(path).Split('\n'))
+        {
+            var words = line.Split('#')[0].Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries);
+            if (words is ["umask", var value, ..]) mask = ParseUmask(value, mask) ?? mask;
+        }
+        return mask;
+    }
+
+    /// <summary>The umask a login shell of this user starts with: login.defs, then the files the shell reads.</summary>
+    internal int LoginUmask(string user)
+    {
+        var mask = LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
+        mask = Sourced("/etc/profile", mask);
+        foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
+            .Order(StringComparer.Ordinal).ToList())
+            mask = Sourced(path, mask);
+        return HomeUmask(user, mask, login: true);
+    }
+
+    /// <summary>What the user's own files change. .bash_profile reads .bashrc first, so its own lines come last.</summary>
+    internal int HomeUmask(string user, int mask, bool login)
+    {
+        var home = HomeDirOf(user).TrimEnd('/');
+        mask = Sourced(home + "/.bashrc", mask);
+        foreach (var path in Files.Keys.Where(p => p.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
+            mask = Sourced(path, mask);
+        return login ? Sourced(home + "/.bash_profile", mask) : mask;
+    }
+
+    [GeneratedRegex(@"\A(?<kind>User|Cmnd|Runas|Host)_Alias\s+(?<name>[A-Z][A-Z0-9_]*)\s*=\s*(?<members>.+)\z")]
+    private static partial Regex SudoAlias();
+
+    [GeneratedRegex(@"\A(?<who>[%#]?[\w.-]+\$?(\s*,\s*[%#]?[\w.-]+)*)\s+[\w.-]+(\s*,\s*[\w.-]+)*\s*=\s*(\((?<runas>[^()]*)\))?\s*(?<commands>[^()\s=].*)\z")]
+    private static partial Regex SudoUserRule();
+
+    [GeneratedRegex(@"\b(NOPASSWD|PASSWD|NOEXEC|EXEC|SETENV|NOSETENV|LOG_OUTPUT|NOLOG_OUTPUT):\s*")]
+    private static partial Regex SudoTags();
+
+    [GeneratedRegex(@"\A[A-Z][A-Z0-9_]*\z")] private static partial Regex SudoAliasName();
+
+    [GeneratedRegex(@"\A([ugo]*|a)([=+\-])([rwx]*)\z")] private static partial Regex UmaskClause();
+}

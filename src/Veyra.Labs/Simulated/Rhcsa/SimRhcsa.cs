@@ -158,6 +158,7 @@ public sealed partial class SimMachine
         }
         Put(ActiveUnits + name, "");
         Log("systemd[1]", $"Started {name}.");
+        StartedSystem(name);
         return null;
     }
 
@@ -174,5 +175,5 @@ public sealed partial class SimMachine
 
     /// <summary>Answers a check on a machine that was just restarted, which the caller does.</summary>
     internal bool RhcsaHolds(string command) => RhcsaCatalog.Read(command) is var (type, args) && BootStage.Length == 0
-        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? false);
+        && (StorageHolds(type, args) ?? NetworkHolds(type, args) ?? BootHolds(type, args) ?? AdminHolds(type, args) ?? ManualsHolds(type, args) ?? false);
 }

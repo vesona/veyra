@@ -21,8 +21,10 @@ public sealed partial class SimCommands(SimMachine start)
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
     // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames)
-        .Concat(RhcsaStorageNames).Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaManualsNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+
+    // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
+    internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(["apropos", "mandb", "whatis"]);
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 
@@ -61,7 +63,7 @@ public sealed partial class SimCommands(SimMachine start)
             try
             {
                 SyncAccountFiles();
-                return Interpret(line, user, input);
+                return Answering(line) ?? Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
             catch (Exception fault)
@@ -86,6 +88,7 @@ public sealed partial class SimCommands(SimMachine start)
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;
+        if (machine.IsRhcsa && StartJob(line, user) is { } job) return job;
 
         var output = new StringBuilder();
         var errors = new StringBuilder();
@@ -285,6 +288,7 @@ public sealed partial class SimCommands(SimMachine start)
     {
         if (command is "python3" or "python" or "sh" or "bash")
             return Fail($"{command}: the simulated server cannot run programs by hand. Start the service, then read its journal.", 126);
+        if (machine.IsRhcsa && machine.InstalledOnly(command) is { } package) return Fail($"{command}: the {package} package is installed, but the simulated server cannot run {command}", 126);
         // A real server has some of these, so "not found" alone would teach the wrong thing.
         return Fail(NotSimulated.Contains(command)
             ? $"{command}: the simulated server does not have this command"
@@ -424,7 +428,7 @@ public sealed partial class SimCommands(SimMachine start)
         lock (machine.Gate)
         {
             path = Follow(path);
-            if (IsAccountFile(path))
+            if (!machine.IsRhcsa && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
@@ -440,8 +444,9 @@ public sealed partial class SimCommands(SimMachine start)
             if (!dir.IsDirectory) return "Not a directory";
             if (!Reachable(path, user) || !machine.Allows(dir, user, 2)) return "Permission denied";
             // A setgid folder hands its group to what is made inside it.
-            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : user;
+            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user;
             machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
+            if (machine.IsRhcsa) machine.Files[path].Mode = NewMode(user, folder: false);
             return null;
         }
     }

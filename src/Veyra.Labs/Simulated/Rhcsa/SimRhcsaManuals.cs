@@ -22,8 +22,6 @@ public sealed partial class SimCommands
     }
 
     // As man does, the lowest section wins, with administration commands right after user commands.
-    internal static readonly string[] RhcsaManualsNames = ["apropos", "less", "man", "mandb", "more", "whatis"];
-
     private const string SectionOrder = "1 8 2 3 4 5 6 7 9";
 
     private static readonly Dictionary<string, string> ShortWords = new(StringComparer.Ordinal)

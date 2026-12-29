@@ -1,0 +1,102 @@
+using System.Globalization;
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>What the accounts tasks set up, and how they are graded.</summary>
+public sealed partial class SimMachine
+{
+    private bool ApplyAccountsTask(StepSpec step)
+    {
+        string? Or(string key) => step.Args.GetValueOrDefault(key);
+        switch (step.Op)
+        {
+            case "rhcsa_accounts_group":
+                if (FindGroup(step.Args["name"]) is null)
+                    SaveGroup(new(step.Args["name"], Or("gid") is { } gid ? int.Parse(gid, CultureInfo.InvariantCulture) : NextId(false, [.. RhcsaGroups().Select(g => g.Gid)], "GID"), []));
+                return true;
+            case "rhcsa_accounts_user":
+            {
+                var name = step.Args["name"];
+                if (FindUser(name) is not null) return true;
+                AddRhcsaUser(name, Or("uid") is { } uid ? int.Parse(uid, CultureInfo.InvariantCulture) : null,
+                    (Or("comment") ?? "").Replace('+', ' '), shell: Or("shell") ?? "/bin/bash");
+                foreach (var group in (Or("groups") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (FindGroup(group) is { } found) SaveGroup(found with { Members = [.. found.Members, name] });
+                if (Or("password") is { } password) SetPassword(name, password);
+                return true;
+            }
+            case "rhcsa_accounts_homefile":
+                Put($"/home/{step.Args["user"]}/{step.Args["file"]}", "Practice data.\n", step.Args["user"], step.Args["user"], "644");
+                return true;
+            case "rhcsa_accounts_broken":
+            {
+                var user = step.Args["user"];
+                SetPassword(user, step.Args["password"]);
+                var entry = FindShadow(user)!;
+                SaveShadow(entry with { Hash = "!" + entry.Hash, Expire = 1 });
+                SaveUser(FindUser(user)! with { Shell = "/sbin/nologin" });
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private bool? AccountsHolds(string type, IReadOnlyDictionary<string, string> args)
+    {
+        string A(string key) => args[key];
+        string? Or(string key) => args.GetValueOrDefault(key);
+        string Number(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? "";
+        switch (type)
+        {
+            case "rhcsa_accounts_group":
+                return FindGroup(A("name")) is { } group && (Or("gid") is null || Number(group.Gid) == A("gid"));
+            case "rhcsa_accounts_account":
+                return FindUser(A("name")) is { } account
+                    && (Or("uid") is null || Number(account.Uid) == A("uid"))
+                    && (Or("comment") is null || account.Gecos == A("comment").Replace('+', ' '))
+                    && (Or("home") is null || account.Home == A("home") && Files.GetValueOrDefault(account.Home) is { IsDirectory: true } home && home.Owner == account.Name)
+                    && (Or("shell") is null || (A("shell") == "nologin" ? IsNoLoginShell(account.Shell) : account.Shell == A("shell")));
+            case "rhcsa_accounts_member":
+                return FindUser(A("user")) is not null && RhcsaGroupsOf(A("user")).Contains(A("group")) != (Or("member") == "no");
+            case "rhcsa_accounts_password":
+                return FindUser(A("user")) is not null && PasswordMatches(A("user"), A("password"));
+            case "rhcsa_accounts_absent":
+                return FindUser(A("user")) is null && !Files.ContainsKey("/home/" + A("user"));
+            case "rhcsa_accounts_aging":
+                return FindShadow(A("user")) is { } aged && Number(A("field") switch { "min" => aged.Min, "max" => aged.Max, "warn" => aged.Warn, _ => aged.Inactive }) == A("value");
+            case "rhcsa_accounts_expires":
+                return FindShadow(A("user"))?.Expire == (int)(DateTime.ParseExact(A("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture) - DateTime.UnixEpoch).TotalDays;
+            case "rhcsa_accounts_mustchange":
+                return FindShadow(A("user"))?.Changed == 0;
+            case "rhcsa_accounts_locked":
+                return FindUser(A("user")) is not null && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today);
+            case "rhcsa_accounts_login":
+                return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password"))
+                    && (Files.GetValueOrDefault("/etc/shells")?.Content.Split('\n').Contains(person.Shell) ?? false)
+                    && !(FindShadow(A("user"))?.Expire <= Today);
+            case "rhcsa_accounts_logindefs":
+                return LoginDef(A("key")) == A("value");
+            case "rhcsa_accounts_file":
+                return Files.GetValueOrDefault(A("path")) is { IsDirectory: false } file && (Or("owner") is null || file.Owner == A("owner"));
+            case "rhcsa_accounts_sudo":
+            {
+                if (FindUser(A("user")) is null) return false;
+                var command = A("command").Replace('+', ' ');
+                var allowed = SudoDecision(A("user"), command) is { Denied: false };
+                if (Or("allowed") == "no") return !allowed;
+                var free = SudoGrants(A("user")).Any(g => g.NoPassword && !g.Denied);
+                return allowed && Or("nopasswd") switch { "yes" => free, "no" => !free, _ => true };
+            }
+            case "rhcsa_accounts_sudoers":
+                return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
+                    && Files[p].Mode == Octal("440") && Files[p].Owner == "root");
+            case "rhcsa_accounts_umask":
+                return FindUser(A("user")) is { } login && !IsNoLoginShell(login.Shell)
+                    && Convert.ToString(LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");
+            default:
+                return null;
+        }
+    }
+}

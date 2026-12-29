@@ -137,6 +137,7 @@ public sealed partial class SimCommands
         if (!above.IsDirectory) return $"mv: cannot stat '{destination}': Not a directory";
         if (!Reachable(from, user) || !Reachable(to, user) || !machine.Allows(machine.Files[Parent(from)], user, 2) || !machine.Allows(above, user, 2))
             return $"mv: cannot move '{name}' to '{destination}': Permission denied";
+        if (Stuck(from, user) || (machine.Files.ContainsKey(to) && Stuck(to, user))) return $"mv: cannot move '{name}' to '{destination}': Operation not permitted";
         if (machine.Files.TryGetValue(to, out var there))
         {
             if (there.IsDirectory && !file.IsDirectory) return $"mv: cannot overwrite directory '{destination}' with non-directory";

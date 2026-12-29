@@ -1,0 +1,154 @@
+using System.Globalization;
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+// How the tasks set the server up, and how they are graded.
+public sealed partial class SimMachine
+{
+    private const string ProgramFolder = "/usr/local/bin/";
+
+    private bool ApplySystemTask(StepSpec step)
+    {
+        string Arg(string name, string other = "") => step.Args.GetValueOrDefault(name) ?? other;
+        switch (step.Op)
+        {
+            case "rhcsa_system_user":
+                Groups.TryAdd(Arg("name"), []);
+                MakeFolder("/home/" + Arg("name"), Arg("name"), Arg("name"), "700");
+                return true;
+            case "rhcsa_system_program":
+                InstallProgram(Arg("name"), Arg("kind"), Arg("start", "service"), Arg("user", "root"));
+                return true;
+            case "rhcsa_system_errors":
+                var errors = Arg("name");
+                Put(ProgramFolder + errors, RhcsaCatalog.ErrorScript(errors, Arg("code")), mode: "755");
+                Put($"{UnitFolder}{errors}.service", RhcsaCatalog.OneShotUnit(errors));
+                EnableUnit(errors + ".service", true);
+                StartUnit(errors + ".service");
+                SettleOneshots();
+                return true;
+            case "rhcsa_system_volatile_journal":
+                Put("/etc/systemd/journald.conf", "[Journal]\nStorage=volatile\n");
+                foreach (var old in Files.Keys.Where(k => k.StartsWith("/var/log/journal/", StringComparison.Ordinal)).ToList()) Files.Remove(old);
+                DecideJournal();
+                return true;
+            case "rhcsa_system_script":
+                Put(ProgramFolder + Arg("name"), RhcsaCatalog.JobScript(Arg("name")), mode: "755");
+                return true;
+            case "rhcsa_system_crontab":
+                Put(CronSpool + Arg("user", "root"), "15 4 * * 0 /usr/bin/find /tmp -name \"*.tmp\" -delete\n", Arg("user", "root"), Arg("user", "root"), "600");
+                return true;
+            case "rhcsa_system_stopped":
+                EnableUnit(Arg("unit"), false);
+                StopUnit(Arg("unit"));
+                return true;
+            case "rhcsa_system_tuned":
+                Put(TunedActive, Arg("profile") + "\n");
+                Put("/etc/tuned/profile_mode", "manual\n");
+                Put("/run/veyra/tuned", Arg("profile") + "\n");
+                return true;
+            default: return false;
+        }
+    }
+
+    private void InstallProgram(string name, string kind, string start, string user)
+    {
+        var path = ProgramFolder + name;
+        Put(path, RhcsaCatalog.ProgramScript(name, kind), mode: "755");
+        if (kind == "signal") MakeFolder("/var/lib/" + name, user, user);
+        if (start == "service")
+        {
+            Put($"{UnitFolder}{name}.service", RhcsaCatalog.ProgramUnit(name, user));
+            EnableUnit(name + ".service", true);
+            StartUnit(name + ".service");
+        }
+        else
+        {
+            var table = CronSpool + user;
+            Put(table, Text(table) + $"@reboot {path}\n", user, user, "600");
+            Spawn([path], user);
+        }
+    }
+
+    private bool? SystemHolds(string type, IReadOnlyDictionary<string, string> args)
+    {
+        string Arg(string name) => args.GetValueOrDefault(name) ?? "";
+        switch (type)
+        {
+            case "rhcsa_system_unit_off": return UnitFileOf(Arg("unit")) is null || IsUnitMasked(Arg("unit")) || !IsUnitActive(Arg("unit")) && !IsUnitEnabled(Arg("unit"));
+            case "rhcsa_system_unit_on": return IsUnitActive(Arg("unit")) && IsUnitEnabled(Arg("unit"));
+            case "rhcsa_system_no_process": return Procs().All(p => !p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) && p.Comm != Arg("name"));
+            case "rhcsa_system_file_has": return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal);
+            case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal);
+            case "rhcsa_system_nice":
+                var found = Procs().Where(p => p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) || p.Comm == Arg("name")).ToList();
+                return found.Count > 0 && found.All(p => p.Nice.ToString(CultureInfo.InvariantCulture) == Arg("nice"));
+            case "rhcsa_system_nice_report":
+                return Text(Arg("path")).Split('\n').Any(l => l.Contains($"new priority {Arg("nice")}", StringComparison.Ordinal)
+                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal));
+            case "rhcsa_system_tuned":
+                return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
+            case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
+            case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Arg("minute"), Arg("hour"), Arg("days"));
+            case "rhcsa_system_cron_line":
+                return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
+            case "rhcsa_system_at":
+                bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time") && commands.Contains(Arg("path"), StringComparison.Ordinal);
+                return IsUnitActive("atd.service") && IsUnitEnabled("atd.service")
+                    && (AtJobs().Any(j => Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
+                        || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));
+            case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture));
+            case "rhcsa_system_chrony":
+                return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server");
+            case "rhcsa_system_timezone": return ZoneName == Arg("zone");
+            case "rhcsa_system_may": return MaySchedule(Arg("user"), Arg("tool") == "at" ? "at" : "cron") == (Arg("allowed") == "yes");
+            default: return null;
+        }
+    }
+
+    // "days" is a range of week days, 0 being Sunday. Every line for this program together must give exactly those times.
+    private bool CronMatches(string user, string path, string minute, string hour, string days)
+    {
+        if (!IsUnitActive("crond.service") || !IsUnitEnabled("crond.service")) return false;
+        var lines = CronLines().Where(l => l.User == user && l.Line.Contains(path, StringComparison.Ordinal)).Select(l => l.Line).ToList();
+        if (lines.Count == 0) return false;
+        var ends = days.Split('-');
+        var (first, last) = (int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[^1], CultureInfo.InvariantCulture));
+        // Four whole weeks from a Sunday, checked at the times that could matter.
+        var sunday = new DateTime(2027, 1, 3);
+        var due = new HashSet<DateTime>();
+        foreach (var line in lines)
+        {
+            if (!SimCommands.CronReads(line)) return false;
+            var words = line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            for (var day = 0; day < 364; day++)
+                for (var m = 0; m < 1440; m++)
+                {
+                    // The hour and minute fields are the same every day, so most minutes are skipped at once.
+                    if (!line.StartsWith('@') && (!SimCommands.CronField(words[0], m % 60, 0) || !SimCommands.CronField(words[1], m / 60, 1))) continue;
+                    var at = sunday.AddDays(day).AddMinutes(m);
+                    if (SimCommands.CronDue(line, at) is not null) due.Add(at);
+                    if (due.Count > 1000) return false;
+                }
+        }
+        var time = new TimeSpan(int.Parse(hour, CultureInfo.InvariantCulture), int.Parse(minute, CultureInfo.InvariantCulture), 0);
+        var wanted = Enumerable.Range(0, 364).Select(d => sunday.AddDays(d)).Where(d => (int)d.DayOfWeek >= first && (int)d.DayOfWeek <= last).Select(d => d + time).ToHashSet();
+        return due.SetEquals(wanted);
+    }
+
+    private bool TimerEvery(string path, int minutes) => ActiveTimers().Where(IsUnitEnabled).Any(timer =>
+    {
+        var target = TimerTarget(timer);
+        if (!UnitSettingsOf(target).GetValueOrDefault("ExecStart", "").Contains(path, StringComparison.Ordinal)) return false;
+        var (calendar, monotonic, _) = Triggers(timer);
+        var every = TimeSpan.FromMinutes(minutes);
+        // Counted from the last run, it needs something to set it off the first time.
+        if (calendar.Count == 0)
+            return monotonic.GetValueOrDefault("OnUnitActiveSec") == every
+                && (monotonic.ContainsKey("OnBootSec") || monotonic.ContainsKey("OnActiveSec") || monotonic.ContainsKey("OnStartupSec"));
+        if (monotonic.Count > 0 || !calendar.All(c => c.EveryDay)) return false;
+        var times = calendar.SelectMany(c => c.TimesOfDay()).Distinct().Order().ToList();
+        return times.Count == 1440 / minutes && times.Zip(times.Skip(1)).All(p => p.Second - p.First == minutes * 60);
+    });
+}

@@ -1,0 +1,398 @@
+using System.Globalization;
+using System.Text;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>su and sudo, who somebody is, the umask of a session, and editing the sudo rules.</summary>
+public sealed partial class SimCommands
+{
+    // The umask a session was given when it began, or was set to since, by how deep the login is.
+    private readonly Dictionary<int, (int Boots, string User, int Mask)> _masks = [];
+
+    // Who has given their password to sudo in this terminal.
+    private readonly HashSet<string> _sudoers = new(StringComparer.Ordinal);
+
+    // A restart forgets who has proved themselves.
+    private string SudoKey(string user) => $"{machine.Boots}:{user}";
+
+    private int Umask(string user)
+    {
+        // Run as somebody else by sudo: the caller's own mask, and never looser than 022.
+        if (user != User) return SessionMask(User) | SimMachine.Octal("022");
+        return SessionMask(user);
+    }
+
+    private int SessionMask(string user)
+    {
+        if (_masks.TryGetValue(_logins.Count, out var kept) && kept.Boots == machine.Boots && kept.User == user) return kept.Mask;
+        var mask = machine.LoginUmask(user);
+        _masks[_logins.Count] = (machine.Boots, user, mask);
+        return mask;
+    }
+
+    private void KeepMask(string user, int mask) => _masks[_logins.Count] = (machine.Boots, user, mask);
+
+    /// <summary>The permission bits of a file or folder this user makes now.</summary>
+    private int NewMode(string user, bool folder) => SimMachine.Octal(folder ? "777" : "666") & ~Umask(user);
+
+    /// <summary>su and sudo, which are taken before the shell's own handling of logins.</summary>
+    private Result? RhcsaLogins(string command, List<string> args, string stdin, string user) => command switch
+    {
+        "su" => RhSu(args, stdin, user),
+        "sudo" => RhSudo(args, stdin, user),
+        _ => null,
+    };
+
+    private const string NoSuchUser = " does not exist or the user entry does not contain all the required fields";
+
+    private Result RhSu(List<string> args, string stdin, string user)
+    {
+        var login = false;
+        string? run = null, shell = null, name = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (a is "-" or "-l" or "--login") login = true;
+            else if (a is "-c" or "--command" && i + 1 < args.Count) run = args[++i];
+            else if (a.StartsWith("--command=", StringComparison.Ordinal)) run = a[10..];
+            else if (a is "-s" or "--shell" && i + 1 < args.Count) shell = args[++i];
+            else if (a is "-m" or "-p" or "--preserve-environment") continue;
+            else if (a.StartsWith('-')) return Fail($"su: invalid option -- '{a.TrimStart('-')}'\nTry 'su --help' for more information.");
+            else name ??= a;
+        }
+        Pending = null;
+        name ??= "root";
+        if (machine.FindUser(name) is not { } account) return Fail($"su: user {name}{NoSuchUser}");
+        var target = name;
+        Result Go(string said) => Become(account, login, run, shell, said, user);
+        if (user == "root") return Go("");
+        return Ask("", "Password: ", true, stdin, password =>
+        {
+            if (!machine.PasswordMatches(target, password) || target == "root" && machine.Files.ContainsKey(SimMachine.RootLockedFile))
+                return Fail("su: Authentication failure");
+            if (machine.AccountRefusal(target) is { } refused) return Fail(refused + "\nsu: User account has expired");
+            if (machine.PasswordDue(target) is { } due)
+                return Ask(due + "\n", "Current password: ", true, "", current => !machine.PasswordMatches(target, current)
+                    ? Fail("su: Authentication token manipulation error")
+                    : NewPassword("", target, target, "", () => Go("")));
+            var warning = "";
+            if (machine.FindShadow(target) is { Changed: > 0 and var since, Max: { } max and < 10000, Warn: { } warn })
+                if (since + max - machine.Today is var left && left >= 0 && left < warn)
+                    warning = $"Warning: your password will expire in {left} day{(left == 1 ? "" : "s")}.\n";
+            return Go(warning);
+        });
+    }
+
+    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, string from)
+    {
+        var using_ = shell ?? account.Shell;
+        if (SimMachine.IsNoLoginShell(using_)) return new Result(said + "This account is currently not available.\n", 1);
+        var warning = "";
+        var home = account.Home;
+        var homeThere = machine.Files.TryGetValue(home, out var folder) && folder.IsDirectory;
+        if (login && !homeThere) warning = $"su: warning: cannot change directory to {home}: No such file or directory\n";
+        // A login reads the files afresh; without "-" the mask comes along, and only .bashrc adds to it.
+        var mask = login ? machine.LoginUmask(account.Name) : machine.HomeUmask(account.Name, Umask(from), login: false);
+        if (run is not null)
+        {
+            var child = Child();
+            child._loginUser = account.Name;
+            child.Cwd = login ? homeThere ? home : "/" : Cwd;
+            child.KeepMask(account.Name, mask);
+            var result = child.RunScript(run, account.Name);
+            // A question asked inside is answered at this terminal.
+            Pending = child.Pending;
+            return new Result(said + result.Output, result.Code, warning + result.Error);
+        }
+        if (Nesting == 0)
+        {
+            var here = Cwd;
+            Enter(machine, account.Name);
+            if (!login) Cwd = here;
+            else if (!homeThere) Cwd = "/";
+            KeepMask(account.Name, mask);
+        }
+        return new Result(said, 0, warning);
+    }
+
+    private static readonly HashSet<string> SbinPrograms = new(StringComparer.Ordinal)
+    {
+        "useradd", "userdel", "usermod", "groupadd", "groupdel", "groupmod", "chpasswd", "visudo", "vipw", "vigr", "adduser", "groupmems", "reboot", "shutdown", "poweroff",
+        "halt", "fdisk", "gdisk", "parted", "mkfs", "mkfs.xfs", "mkfs.ext4", "pvcreate", "pvremove", "pvs", "vgcreate", "vgextend", "vgremove", "vgs", "lvcreate",
+        "lvextend", "lvremove", "lvs", "lvresize", "mkswap", "swapon", "swapoff", "semanage", "setsebool", "getsebool", "restorecon", "setenforce", "getenforce", "tuned-adm",
+        "sshd", "ip", "ss", "xfs_growfs", "resize2fs", "blkid", "modprobe", "sysctl", "grubby", "nft", "auditctl", "ausearch", "sealert", "chronyd",
+    };
+
+    private Result RhSudo(List<string> args, string stdin, string user)
+    {
+        var target = "root";
+        string? other = null;
+        bool list = false, never = false, piped = false, loginShell = false, shellOnly = false;
+        var rest = args.ToList();
+        while (rest.Count > 0 && rest[0].Length > 1 && rest[0][0] == '-')
+        {
+            var option = rest[0];
+            rest.RemoveAt(0);
+            if (option == "--") break;
+            string? Value() { if (rest.Count == 0) return null; var v = rest[0]; rest.RemoveAt(0); return v; }
+            if (option.StartsWith("--", StringComparison.Ordinal))
+            {
+                var (name, value) = option.IndexOf('=') is var at and > 0 ? (option[..at], option[(at + 1)..]) : (option, null);
+                if (name == "--user") target = value ?? Value() ?? "";
+                else if (name == "--list") list = true;
+                else if (name == "--other-user") other = value ?? Value();
+                else if (name == "--login") loginShell = true;
+                else if (name == "--shell") shellOnly = true;
+                else if (name == "--non-interactive") never = true;
+                else if (name == "--stdin") piped = true;
+                else return Fail($"sudo: unrecognized option '{option}'");
+                continue;
+            }
+            for (var j = 1; j < option.Length; j++)
+            {
+                var letter = option[j];
+                if (letter is 'u' or 'U' or 'g')
+                {
+                    var value = j + 1 < option.Length ? option[(j + 1)..] : Value();
+                    if (value is null) return Fail($"sudo: option requires an argument -- '{letter}'");
+                    if (letter == 'u') target = value;
+                    else if (letter == 'U') other = value;
+                    break;
+                }
+                if (letter == 'l') list = true;
+                else if (letter == 'n') never = true;
+                else if (letter == 'S') piped = true;
+                else if (letter == 'i') loginShell = true;
+                else if (letter == 's') shellOnly = true;
+                else if (letter is 'k' or 'K') { _sudoers.Remove(SudoKey(user)); if (rest.Count == 0 && option.Length == 2) return new Result(""); }
+                else if (letter is not ('v' or 'E' or 'H' or 'b' or 'P')) return Fail($"sudo: invalid option -- '{letter}'");
+            }
+        }
+        Pending = null;
+        if (target.StartsWith('#')) target = machine.RhcsaUsers().FirstOrDefault(u => "#" + u.Uid.ToString(CultureInfo.InvariantCulture) == target)?.Name ?? target;
+        if (machine.FindUser(target) is null) return Fail($"sudo: unknown user {target}");
+        if (other is not null && machine.FindUser(other) is null) return Fail($"sudo: unknown user {other}");
+        if (!list && rest.Count == 0 && !loginShell && !shellOnly && !args.Contains("-v")) return Fail("usage: sudo -h | -K | -k | -V\nusage: sudo [-ABbEHnPS] [-g group] [-u user] [VAR=value] [-i | -s] [command [arg ...]]");
+
+        var bad = string.Concat(machine.SudoFiles().SelectMany(p => machine.SudoMistakes(p, machine.Files[p].Content)).Select(m => m + "\n"));
+        var command = rest.Count > 0 ? rest[0] : "/bin/bash";
+        if (rest.Count > 0 && command is "cd") return Fail("sudo: cd: command not found\nsudo: \"cd\" is a shell built-in command, it cannot be run directly.");
+        var path = command.Contains('/') ? Full(command) : (SbinPrograms.Contains(command) ? "/sbin/" : "/bin/") + command;
+        var line = string.Join(' ', new[] { path }.Concat(rest.Skip(1)));
+        var grants = machine.SudoGrants(user);
+        var decision = user == "root" ? null : machine.SudoDecision(user, line, target);
+
+        Result Go(string given)
+        {
+            if (list)
+            {
+                if (user != "root" && other is not null && other != user && machine.SudoDecision(user, "/usr/bin/bash", other) is not { Denied: false })
+                    return Fail($"Sorry, user {user} is not allowed to execute 'list' as {other} on {machine.Name}.");
+                return ListRules(other ?? user, rest.Count > 0 ? line : null);
+            }
+            if (user != "root" && target != user)
+            {
+                if (grants.Count == 0) return Fail($"{user} is not in the sudoers file.");
+                var locked = target == "root" && machine.Files.ContainsKey(SimMachine.RootLockedFile);
+                if (locked) return Fail($"{user} is not in the sudoers file.");
+                if (decision is not { Denied: false }) return Fail($"Sorry, user {user} is not allowed to execute '{line}' as {target} on {machine.Name}.");
+            }
+            if (args.Contains("-v") && rest.Count == 0) return new Result("");
+            if (loginShell)
+            {
+                var account = machine.FindUser(target)!;
+                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", "root");
+            }
+            if (shellOnly && rest.Count == 0)
+            {
+                if (Nesting == 0)
+                {
+                    var (here, mask) = (Cwd, Umask(user) | SimMachine.Octal("022"));
+                    Enter(machine, target);
+                    Cwd = here;
+                    KeepMask(target, mask);
+                }
+                return new Result("");
+            }
+            return Execute(rest, given, target);
+        }
+
+        var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }
+            || (list || args.Contains("-v")) && grants.Any(g => g.NoPassword) || _sudoers.Contains(SudoKey(user));
+        Result Answer()
+        {
+            if (free) return Go(stdin);
+            if (never) return Fail("sudo: a password is required");
+            var tries = 0;
+            Result Question(string said, string input) => Ask(said, $"[sudo] password for {user}: ", true, input, password =>
+            {
+                if (machine.PasswordMatches(user, password) && machine.AccountRefusal(user) is null)
+                {
+                    _sudoers.Add(SudoKey(user));
+                    return Go(piped ? "" : stdin);
+                }
+                return ++tries < 3 ? Question("Sorry, try again.\n", "") : Fail("sudo: 3 incorrect password attempts");
+            });
+            return Question("", piped ? stdin : "");
+        }
+        var result = Answer();
+        return bad.Length == 0 ? result : result with { Error = bad + result.Error };
+    }
+
+    private Result ListRules(string who, string? command)
+    {
+        if (command is not null)
+            return machine.SudoDecision(who, command) is { Denied: false } || who == "root" ? new Result(command + "\n") : new Result("", 1);
+        var grants = machine.SudoGrants(who);
+        if (grants.Count == 0) return new Result($"User {who} is not allowed to run sudo on {machine.Name}.\n");
+        var text = new StringBuilder($"Matching Defaults entries for {who} on {machine.Name}:\n    !visiblepw, always_set_home, match_group_by_gid, always_query_group_plugin, env_reset, "
+            + "secure_path=/sbin\\:/bin\\:/usr/sbin\\:/usr/bin\n\n" + $"User {who} may run the following commands on {machine.Name}:\n");
+        for (var i = 0; i < grants.Count;)
+        {
+            var runAs = grants[i].RunAs;
+            text.Append("    (").Append(runAs.Replace(":", " : ", StringComparison.Ordinal)).Append(") ");
+            var free = false;
+            for (var first = true; i < grants.Count && grants[i].RunAs == runAs; i++, first = false)
+            {
+                if (!first) text.Append(", ");
+                if (grants[i].NoPassword != free) text.Append((free = grants[i].NoPassword) ? "NOPASSWD: " : "PASSWD: ");
+                text.Append(grants[i].Denied ? "!" : "").Append(grants[i].Command);
+            }
+            text.Append('\n');
+        }
+        return new Result(text.ToString());
+    }
+
+    private Result RhId(List<string> args, string user)
+    {
+        var (options, operands, error) = GetOpts(args, "ugGnr", "", ("user", 'u'), ("group", 'g'), ("groups", 'G'), ("name", 'n'), ("real", 'r'));
+        if (error is not null) return BadUsage("id", error, "id [OPTION]... [USER]...");
+        var chosen = options.Select(o => o.Option).ToHashSet();
+        var output = new StringBuilder();
+        var errors = new StringBuilder();
+        foreach (var who in operands.Count > 0 ? operands : [user])
+        {
+            if (machine.FindUser(who) is null) { errors.Append($"id: ‘{who}’: no such user\n"); continue; }
+            var groups = machine.RhcsaGroupsOf(who).ToList();
+            var names = chosen.Contains('n');
+            string Tagged(string group) => $"{machine.RhcsaGid(group)}({group})";
+            output.Append(chosen.Contains('G') ? string.Join(' ', groups.Select(g => names ? g : machine.RhcsaGid(g).ToString(CultureInfo.InvariantCulture)))
+                : chosen.Contains('u') ? names ? who : machine.RhcsaId(who).ToString(CultureInfo.InvariantCulture)
+                : chosen.Contains('g') ? names ? groups[0] : machine.RhcsaGid(groups[0]).ToString(CultureInfo.InvariantCulture)
+                : $"uid={machine.RhcsaId(who)}({who}) gid={Tagged(groups[0])} groups={string.Join(',', groups.Select(Tagged))}").Append('\n');
+        }
+        return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    private Result RhGroups(List<string> args, string user)
+    {
+        var output = new StringBuilder();
+        var errors = new StringBuilder();
+        foreach (var who in args.Count > 0 ? args : [user])
+            if (machine.FindUser(who) is null) errors.Append($"groups: ‘{who}’: no such user\n");
+            else output.Append(args.Count > 0 ? $"{who} : " : "").Append(string.Join(' ', machine.RhcsaGroupsOf(who))).Append('\n');
+        return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    // getent for the account files; the other databases are left to the shell's own.
+    private Result? RhGetent(List<string> args, string user)
+    {
+        if (args is not [var database and ("passwd" or "group" or "shadow" or "gshadow"), .. var keys]) return null;
+        var path = "/etc/" + database;
+        if (database is "shadow" or "gshadow" && user != "root") return new Result("", keys.Count > 0 ? 2 : 0);
+        var lines = Lines(machine.Files.GetValueOrDefault(path)?.Content ?? "").Where(l => l.Length > 0 && l[0] != '#').ToList();
+        if (keys.Count == 0) return new Result(Join(lines));
+        var found = new List<string>();
+        var missing = false;
+        foreach (var key in keys)
+        {
+            var line = lines.FirstOrDefault(l => l.Split(':')[0] == key)
+                ?? (database is "passwd" or "group" ? lines.FirstOrDefault(l => l.Split(':') is { Length: > 2 } f && f[2] == key) : null);
+            if (line is null) missing = true;
+            else found.Add(line);
+        }
+        return new Result(Join(found), missing ? 2 : 0);
+    }
+
+    private Result RhUmask(List<string> args, string user)
+    {
+        var mask = Umask(user);
+        static string Letters(int mask) => string.Join(',', new[] { ('u', 6), ('g', 3), ('o', 0) }.Select(w =>
+            $"{w.Item1}={((mask >> w.Item2 & 4) == 0 ? "r" : "")}{((mask >> w.Item2 & 2) == 0 ? "w" : "")}{((mask >> w.Item2 & 1) == 0 ? "x" : "")}"));
+        var octal = Convert.ToString(mask, 8).PadLeft(4, '0');
+        switch (args)
+        {
+            case []: return new Result(octal + "\n");
+            case ["-S"]: return new Result(Letters(mask) + "\n");
+            case ["-p"]: return new Result($"umask {octal}\n");
+            case [var value] when !value.StartsWith('-') || value.Length > 1 && value[1] is 'r' or 'w' or 'x':
+                if (value.All(char.IsAsciiDigit) && (value.Length > 4 || value.Any(c => c > '7'))) return Fail($"bash: umask: {value}: octal number out of range");
+                if (SimMachine.ParseUmask(value, mask) is not { } next) return Fail($"bash: umask: `{value}': invalid symbolic mode operator");
+                KeepMask(user, next);
+                return new Result("");
+            default: return Fail("bash: umask: usage: umask [-p] [-S] [mode]", 2);
+        }
+    }
+
+    // "source FILE" for a file that sets the umask; anything else is not this area's.
+    private Result? RhSource(List<string> args, string user)
+    {
+        if (args is not [var file]) return null;
+        var (content, _) = Read(Full(file), user);
+        if (content is null || !content.Split('\n').Any(l => l.TrimStart().StartsWith("umask ", StringComparison.Ordinal))) return null;
+        foreach (var line in content.Split('\n'))
+            if (line.Split('#')[0].Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries) is ["umask", var value, ..])
+                KeepMask(user, SimMachine.ParseUmask(value, Umask(user)) ?? Umask(user));
+        return new Result("");
+    }
+
+    // ---- editing the files that need care ---------------------------------------------------
+
+    private Result RhVisudo(List<string> args, string user)
+    {
+        var (options, operands, error) = GetOpts(args, "csq", "f", ("check", 'c'), ("file", 'f'), ("strict", 's'), ("quiet", 'q'));
+        if (error is not null || operands.Count > 1) return BadUsage("visudo", error ?? "too many arguments", "visudo [-chqsV] [[-f] sudoers ]");
+        var given = options.LastOrDefault(o => o.Option == 'f').Value ?? operands.FirstOrDefault();
+        var path = given is null ? SimMachine.SudoersPath : Full(given);
+        var check = options.Any(o => o.Option == 'c');
+        PendingEdit = null;
+        if (user != "root") return Fail($"visudo: {path}: Permission denied");
+        if (check)
+        {
+            var files = given is null ? machine.SudoFiles() : [path];
+            var output = new StringBuilder();
+            var errors = new StringBuilder();
+            foreach (var each in files)
+            {
+                if (!machine.Files.TryGetValue(each, out var file)) return Fail($"visudo: unable to open {each}: No such file or directory");
+                var mistakes = machine.SudoMistakes(each, file.Content);
+                if (mistakes.Count > 0) errors.Append(string.Concat(mistakes.Select(m => m + "\n")));
+                // Only the files sudo itself reads are held to their owner and mode.
+                else if (given is null && (file.Owner != "root" || file.Group != "root")) errors.Append($"{each}: wrong owner (uid, gid) should be (0, 0)\n");
+                else if (given is null && file.Mode != SimMachine.Octal("440")) errors.Append($"{each}: bad permissions, should be mode 0440\n");
+                else output.Append(each).Append(": parsed OK\n");
+            }
+            // With a mistake anywhere, only the mistakes are reported.
+            return errors.Length > 0 ? new Result("", 1, errors.ToString()) : new Result(output.ToString());
+        }
+        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text =>
+        {
+            if (machine.SudoMistakes(path, text) is [var first, ..]) return $"syntax error at line {first.Line} ({first.Reason}), not saved";
+            if (machine.Files.TryGetValue(path, out var file)) (file.Content, file.Modified) = (text, machine.Now);
+            else if (machine.Files.ContainsKey(Parent(path))) machine.Put(path, text, "root", "root", "440");
+            else return "No such file or directory";
+            return null;
+        });
+        return Interactive ? new Result("") : Fail("visudo: there is no terminal to edit in");
+    }
+
+    private Result RhVipw(string command, List<string> args, string user)
+    {
+        var shadow = args.Contains("-s") || args.Contains("--shadow");
+        var path = command == "vigr" || args.Contains("-g") ? shadow ? SimMachine.GshadowPath : SimMachine.GroupPath : shadow ? SimMachine.ShadowPath : SimMachine.PasswdPath;
+        PendingEdit = null;
+        if (user != "root") return Fail($"{command}: Permission denied.");
+        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text => Write(path, text, "root"));
+        return new Result("");
+    }
+}

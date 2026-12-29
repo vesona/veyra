@@ -65,6 +65,7 @@ tuned: GPL-2.0-or-later AND CC-BY-SA-3.0 (source package tuned-2.28.0-1.el10.src
 util-linux: GPL-1.0-or-later AND GPL-2.0-only AND GPL-2.0-or-later AND GPL-3.0-or-later AND LGPL-2.1-or-later AND EUPL-1.2 AND BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND LicenseRef-Fedora-Public-Domain (source package util-linux-2.40.2-24.el10_3.24.src.rpm)
 util-linux-core: GPL-2.0-only AND GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND LicenseRef-Fedora-Public-Domain (source package util-linux-2.40.2-24.el10_3.24.src.rpm)
 vim-common: Vim AND LGPL-2.1-or-later AND MIT AND GPL-1.0-only AND (GPL-2.0-only OR Vim) AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND GPL-2.0-or-later AND GPL-3.0-or-later AND OPUBL-1.0 (source package vim-9.1.083-26.el10_3.src.rpm)
+vim-minimal: Vim AND LGPL-2.1-or-later AND MIT AND GPL-1.0-only AND (GPL-2.0-only OR Vim) AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND GPL-2.0-or-later AND GPL-3.0-or-later AND OPUBL-1.0 (source package vim-9.1.083-26.el10_3.src.rpm)
 which: GPL-3.0-only (source package which-2.21-44.el10_0.src.rpm)
 xfsprogs: GPL-1.0-or-later AND LGPL-2.1-or-later (source package xfsprogs-6.16.0-2.el10_3.src.rpm)
 xz: 0BSD AND GPL-2.0-or-later AND LicenseRef-Fedora-Public-Domain (source package xz-5.6.2-5.el10.src.rpm)

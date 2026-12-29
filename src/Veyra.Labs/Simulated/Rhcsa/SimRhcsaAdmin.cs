@@ -2,19 +2,51 @@ using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
 
+/// <summary>The system administration tasks, one file for each area.</summary>
 public sealed partial class SimMachine
 {
-    private void SetUpAdmin() { }
-    private void BootAdmin() { }
-    private string? StartingAdmin(string unit) => null;
-    private void StoppedAdmin(string unit) { }
-    private bool ApplyAdminTask(StepSpec step) => false;
-    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => null;
+    private void SetUpAdmin()
+    {
+        SetUpAccounts();
+        SetUpSoftware();
+        SetUpSystem();
+        SetUpSelinux();
+        SetUpTools();
+    }
+
+    private void BootAdmin()
+    {
+        BootAccounts();
+        BootSoftware();
+        BootSystem();
+        BootSelinux();
+        BootTools();
+    }
+
+    private string? StartingAdmin(string unit) => StartingAccounts(unit) ?? StartingSoftware(unit) ?? StartingSystem(unit) ?? StartingSelinux(unit) ?? StartingTools(unit);
+
+    private void StoppedAdmin(string unit)
+    {
+        StoppedAccounts(unit);
+        StoppedSoftware(unit);
+        StoppedSystem(unit);
+        StoppedSelinux(unit);
+        StoppedTools(unit);
+    }
+
+    private bool ApplyAdminTask(StepSpec step) => ApplyAccountsTask(step) || ApplySoftwareTask(step) || ApplySystemTask(step) || ApplySelinuxTask(step) || ApplyToolsTask(step) || ApplyCombinedTask(step);
+
+    private bool? AdminHolds(string type, IReadOnlyDictionary<string, string> args) => AccountsHolds(type, args) ?? SoftwareHolds(type, args) ?? SystemHolds(type, args) ?? SelinuxHolds(type, args) ?? ToolsHolds(type, args) ?? CombinedHolds(type, args);
 }
 
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaAdminNames = [];
+    internal static string[] RhcsaAdminNames => [..RhcsaAccountsNames, ..RhcsaSoftwareNames, ..RhcsaSystemNames, ..RhcsaSelinuxNames, ..RhcsaToolsNames];
 
-    private Result? RhcsaAdmin(string command, List<string> args, string stdin, string user) => null;
+    private Result? RhcsaAdmin(string command, List<string> args, string stdin, string user) =>
+        RhcsaAccounts(command, args, stdin, user)
+        ?? RhcsaSoftware(command, args, stdin, user)
+        ?? RhcsaSystem(command, args, stdin, user)
+        ?? RhcsaSelinux(command, args, stdin, user)
+        ?? RhcsaTools(command, args, stdin, user);
 }

@@ -132,7 +132,7 @@ public sealed partial class SimCommands
         return !Reachable(path, user) || !machine.Allows(dir, user, 2) ? "Permission denied" : null;
     }
 
-    private static string HomeOf(string user) => user == "root" ? "/root" : $"/home/{user}";
+    private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) =>

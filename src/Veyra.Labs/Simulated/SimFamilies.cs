@@ -19,13 +19,13 @@ public sealed partial class SimMachine
     public bool TimerActive;
     public bool BackupFailed;
 
-    public bool UserExists(string name) => name is "root" or "nobody" or Learner or LabService.User || Groups.ContainsKey(name)
+    public bool UserExists(string name) => IsRhcsa ? RhcsaUserExists(name) : name is "root" or "nobody" or Learner or LabService.User || Groups.ContainsKey(name)
         || (name == BackupJob.User && Files.ContainsKey(BackupJob.ServicePath));
 
-    public bool GroupExists(string name) => name == "nogroup" || (name != "nobody" && UserExists(name)) || NamedGroups.Contains(name) || Groups.Values.Any(g => g.Contains(name));
+    public bool GroupExists(string name) => IsRhcsa ? RhcsaGroupExists(name) : name == "nogroup" || (name != "nobody" && UserExists(name)) || NamedGroups.Contains(name) || Groups.Values.Any(g => g.Contains(name));
 
     // Ubuntu gives "nobody" the group "nogroup"; everyone else has a group named after them.
-    public IEnumerable<string> GroupsOf(string user) => new[] { user == "nobody" ? "nogroup" : user }.Concat(Groups.GetValueOrDefault(user)?.Order() ?? Enumerable.Empty<string>());
+    public IEnumerable<string> GroupsOf(string user) => IsRhcsa ? RhcsaGroupsOf(user) : new[] { user == "nobody" ? "nogroup" : user }.Concat(Groups.GetValueOrDefault(user)?.Order() ?? Enumerable.Empty<string>());
 
     /// <summary>bits: 4 read, 2 write, 1 execute.</summary>
     public bool Allows(SimFile file, string user, int bits)

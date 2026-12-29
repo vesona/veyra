@@ -19,7 +19,7 @@ public sealed partial class SimCommands
     public SimMachine Machine => machine;
 
     /// <summary>The home folder of who is typing.</summary>
-    public string Home => User == "root" ? "/root" : $"/home/{User}";
+    public string Home => machine.IsRhcsa ? machine.HomeDirOf(User) : User == "root" ? "/root" : $"/home/{User}";
 
     // A program that is waiting for its own lines, such as fdisk or a yes-or-no question. It gets every line until it ends.
     private Func<string, Result>? _program;
@@ -37,6 +37,7 @@ public sealed partial class SimCommands
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
+        _masks.Remove(_logins.Count);
         Cwd = Home;
     }
 
@@ -44,6 +45,7 @@ public sealed partial class SimCommands
     public bool Leave()
     {
         if (_logins.Count == 0) return false;
+        NoteLeaving();
         (machine, _loginUser, var cwd) = _logins.Pop();
         Cwd = cwd;
         return true;
@@ -56,7 +58,8 @@ public sealed partial class SimCommands
 
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
-        Session(command, args, user)
+        RhcsaLogins(command, args, stdin, user)
+        ?? Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
         ?? RhcsaManuals(command, args, stdin, user)
         ?? RhcsaStorage(command, args, stdin, user)
@@ -77,7 +80,7 @@ public sealed partial class SimCommands
         {
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
-                return new Result("logout\n");
+                return new Result("logout\n" + LeftNote());
             case "sudo" when args is ["-i"] or ["-s"] or ["su"] or ["su", "-"] or ["su", "-", "root"] or ["bash"]:
                 if (user == "root") return new Result("");
                 if (locked || !machine.MaySudo(user, "/usr/bin/bash")) return Fail($"{user} is not in the sudoers file.");

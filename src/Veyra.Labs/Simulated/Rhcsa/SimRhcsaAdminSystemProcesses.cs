@@ -1,0 +1,398 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>A process of the practice server. It is kept under /run, so a restart ends it.</summary>
+internal sealed class Proc
+{
+    public int Pid, Parent = 1, Nice, Job;
+    public string User = "root", Comm = "", Args = "", Tty = "?", Unit = "", State = "S", Script = "";
+    public double Cpu;
+    public int Kib = 3200;
+    public DateTime Started, Ends = DateTime.MaxValue;
+}
+
+public sealed partial class SimMachine
+{
+    internal const string ProcFolder = "/run/veyra/proc/";
+    internal const int LoginShell = 2001;
+
+    internal List<Proc> Procs()
+    {
+        var found = new List<Proc>();
+        var now = Now;
+        foreach (var (path, file) in Files.Where(f => f.Key.StartsWith(ProcFolder, StringComparison.Ordinal) && !f.Value.IsDirectory).ToList())
+        {
+            var values = file.Content.Split('\n').Where(l => l.Contains('=')).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            string Get(string key) => values.GetValueOrDefault(key, "");
+            int Number(string key) => int.TryParse(Get(key), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : 0;
+            DateTime When(string key, DateTime other) => DateTime.TryParse(Get(key), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : other;
+            var process = new Proc
+            {
+                Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
+                Args = Get("args"), Tty = Get("tty"), Unit = Get("unit"), State = Get("state"), Script = Get("script"), Kib = Number("kib"),
+                Cpu = double.Parse(Get("cpu"), CultureInfo.InvariantCulture), Started = When("started", now), Ends = When("ends", DateTime.MaxValue),
+            };
+            if (process.Ends <= now) Files.Remove(path);
+            else found.Add(process);
+        }
+        return [.. found.OrderBy(p => p.Pid)];
+    }
+
+    internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+
+    private int NextPid()
+    {
+        var pid = int.TryParse(Text("/run/veyra/pid"), out var last) ? last + 7 : 641;
+        if (pid == LoginShell) pid += 7;
+        Put("/run/veyra/pid", pid.ToString(CultureInfo.InvariantCulture));
+        return pid;
+    }
+
+    private void BootProcesses()
+    {
+        Keep(new Proc { Pid = 1, Parent = 0, Comm = "systemd", Args = "/usr/lib/systemd/systemd --switched-root --system --deserialize=31", Kib = 17200, Started = Now });
+        Keep(new Proc { Pid = LoginShell, Parent = 1, User = Learner, Comm = "bash", Args = "-bash", Tty = "pts/0", Kib = 5400, Started = Now });
+    }
+
+    private static readonly Dictionary<string, string> Daemons = new(StringComparer.Ordinal)
+    {
+        ["sshd.service"] = "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", ["crond.service"] = "/usr/sbin/crond -n",
+        ["atd.service"] = "/usr/sbin/atd -f", ["chronyd.service"] = "/usr/sbin/chronyd -F 2", ["tuned.service"] = "/usr/bin/python3 -Es /usr/sbin/tuned -l -P",
+        ["rsyslog.service"] = "/usr/sbin/rsyslogd -n", ["systemd-journald.service"] = "/usr/lib/systemd/systemd-journald",
+        ["firewalld.service"] = "/usr/bin/python3 -sP /usr/sbin/firewalld --nofork --nopid", ["httpd.service"] = "/usr/sbin/httpd -DFOREGROUND",
+    };
+
+    /// <summary>What a command would look like as a running process.</summary>
+    internal (string Comm, string Args, string Script, double Cpu, int Kib, bool Stays, DateTime Ends) Shape(IReadOnlyList<string> words, string directory)
+    {
+        var program = words[0];
+        var name = program[(program.LastIndexOf('/') + 1)..];
+        var path = name is "bash" or "sh" && words.Count > 1 && !words[1].StartsWith('-') ? words[1] : program;
+        if (!path.StartsWith('/') && path.Contains('/')) path = directory.TrimEnd('/') + "/" + (path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path);
+        else if (!path.StartsWith('/') && Files.ContainsKey("/usr/local/bin/" + path)) path = "/usr/local/bin/" + path;
+        var script = Files.TryGetValue(path, out var file) && !file.IsDirectory ? path : "";
+        var args = string.Join(' ', words);
+        var content = script.Length > 0 ? Text(script) : args;
+        var comm = (script.Length > 0 ? script[(script.LastIndexOf('/') + 1)..] : name);
+        if (comm.Length > 15) comm = comm[..15];
+        if (script.Length > 0 && name is not ("bash" or "sh")) args = "/bin/bash " + script + string.Concat(words.Skip(1).Select(w => " " + w));
+        var busy = BusyLoop().IsMatch(content) || content.Contains("if=/dev/zero of=/dev/null", StringComparison.Ordinal) || name == "yes"
+            || name.EndsWith("sum", StringComparison.Ordinal) && words.Contains("/dev/zero");
+        var kib = 3200;
+        var hoard = Hoard().Match(content);
+        if (hoard.Success)
+            kib = int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
+        var ends = DateTime.MaxValue;
+        if (name == "sleep" && words.Count > 1 && words[1] != "infinity" && double.TryParse(words[1].TrimEnd('s'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
+            ends = Now.AddSeconds(Math.Min(seconds, 1e8));
+        var stays = busy || hoard.Success || name is "sleep" or "yes" || program.StartsWith("/usr/sbin/", StringComparison.Ordinal)
+            || name == "tail" && words.Contains("-f") || LongLoop().IsMatch(content);
+        return (comm, args, script, busy ? 99.3 : 0, kib, stays, ends);
+    }
+
+    internal Proc Spawn(IReadOnlyList<string> words, string user, int nice = 0, string unit = "", string tty = "?", string directory = "/")
+    {
+        var shape = Shape(words, directory);
+        var process = new Proc
+        {
+            Pid = NextPid(), Parent = tty == "?" ? 1 : LoginShell, User = user, Nice = Math.Clamp(nice, -20, 19), Unit = unit, Tty = tty, Comm = shape.Comm,
+            Args = shape.Args, Script = shape.Script, Cpu = shape.Cpu, Kib = shape.Kib, State = shape.Cpu > 0 ? "R" : "S", Started = Now, Ends = shape.Ends,
+        };
+        Keep(process);
+        return process;
+    }
+
+    // ---- services -----------------------------------------------------------------------------
+
+    /// <summary>A unit's settings: the file, then its drop-ins, the last of each name winning.</summary>
+    internal Dictionary<string, string> UnitSettingsOf(string unit)
+    {
+        var text = new StringBuilder(UnitFileOf(unit) is { } path ? Text(path) : "");
+        foreach (var folder in new[] { VendorUnits, UnitFolder, ControlFolder })
+            foreach (var drop in Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+                text.Append('\n').Append(Text(drop));
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in text.ToString().Split('\n').Select(l => l.Trim()))
+            if (line.Length > 0 && line[0] is not ('#' or ';' or '[') && line.IndexOf('=') is var at and > 0)
+                settings[line[..at].Trim()] = line[(at + 1)..].Trim();
+        return settings;
+    }
+
+    // Only units somebody wrote are judged: the ones that came with the system, and other areas' own, are taken as they are.
+    private string? StartingService(string unit)
+    {
+        if (!unit.EndsWith(".service", StringComparison.Ordinal) || !Files.ContainsKey(UnitFolder + unit)) return null;
+        var settings = UnitSettingsOf(unit);
+        var command = settings.GetValueOrDefault("ExecStart", "").TrimStart('-', '@', '+', '!');
+        var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+            return $"Failed to start {unit}: Unit {unit} has a bad unit file setting.\nSee system logs and 'systemctl status {unit}' for details.";
+        var program = words[0];
+        var reason = !program.StartsWith('/') ? null
+            : !(program.StartsWith("/usr/local/", StringComparison.Ordinal) || program.StartsWith("/opt/", StringComparison.Ordinal)
+                || program.StartsWith("/home/", StringComparison.Ordinal) || program.StartsWith("/root/", StringComparison.Ordinal)) ? null
+            : !Files.TryGetValue(program, out var file) ? "No such file or directory"
+            : (file.Mode & 0b001_001_001) == 0 ? "Permission denied" : null;
+        if (reason is null) return null;
+        Note("(" + program[(program.LastIndexOf('/') + 1)..] + ")", $"{unit}: Failed to locate executable {program}: {reason}", 3, unit);
+        Note("systemd[1]", $"{unit}: Main process exited, code=exited, status=203/EXEC", 5, unit);
+        return $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
+    }
+
+    private void StartedService(string unit)
+    {
+        var settings = UnitSettingsOf(unit);
+        var nice = int.TryParse(settings.GetValueOrDefault("Nice"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n) ? n : 0;
+        var user = settings.GetValueOrDefault("User") is { Length: > 0 } named ? named : "root";
+        var command = settings.GetValueOrDefault("ExecStart", "").TrimStart('-', '@', '+', '!');
+        if (command.Length == 0) command = Daemons.GetValueOrDefault(unit, "");
+        if (command.Length == 0) return;
+        if (Daemons.ContainsKey(unit) && !Files.ContainsKey(UnitFolder + unit))
+        {
+            var process = Spawn(command.Split(' '), user, nice, unit);
+            (process.Args, process.Comm) = (Daemons[unit], unit[..^8]);
+            if (process.Comm == "rsyslog") process.Comm = "rsyslogd";
+            (process.Kib, process.Script) = (unit == "tuned.service" ? 31200 : 9200, "");
+            Keep(process);
+            return;
+        }
+        var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var oneshot = settings.GetValueOrDefault("Type") == "oneshot";
+        if (!oneshot && Shape(words, "/").Stays)
+        {
+            Spawn(words, user, nice, unit);
+            return;
+        }
+        // A program that does its work and ends.
+        if (!Files.ContainsKey(UnitFolder + unit)) return;
+        foreach (var key in new[] { "ExecStart" })
+        {
+            var (before, running) = (RunningUnit, Scheduling);
+            (RunningUnit, Scheduling) = (unit, true);
+            var shell = new SimCommands(this).Unattended(user);
+            // /usr/bin/echo and echo are the same program here.
+            var line = SystemPath().Replace(command, "");
+            var result = shell.Run(line, user);
+            var label = words[0][(words[0].LastIndexOf('/') + 1)..];
+            foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
+                Note($"{label}[{Text("/run/veyra/pid")}]", said, 6, unit);
+            (RunningUnit, Scheduling) = (before, running);
+            if (result.Code != 0)
+            {
+                Note("systemd[1]", $"{unit}: Main process exited, code=exited, status={result.Code}/FAILURE", 5, unit);
+                Note("systemd[1]", $"{unit}: Failed with result 'exit-code'.", 4, unit);
+            }
+            else Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+        }
+        if (settings.GetValueOrDefault("RemainAfterExit") is not ("yes" or "true")) Put("/run/veyra/done/" + unit, "");
+    }
+
+    /// <summary>A one-off service is no longer active once its program has ended.</summary>
+    internal void SettleOneshots()
+    {
+        foreach (var path in Files.Keys.Where(f => f.StartsWith("/run/veyra/done/", StringComparison.Ordinal)).ToList())
+        {
+            Files.Remove(ActiveUnits + path["/run/veyra/done/".Length..]);
+            Files.Remove(path);
+        }
+    }
+
+    [GeneratedRegex(@"while\s+(:|true)\s*;?\s*do\s*(:|true)?\s*;?\s*done")] private static partial Regex BusyLoop();
+    [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero")] private static partial Regex Hoard();
+    [GeneratedRegex(@"(?m)(^|;)\s*(while|until)\s|sleep\s+infinity")] private static partial Regex LongLoop();
+    [GeneratedRegex(@"\A/(usr/)?s?bin/(?=(echo|bash|sh|date|logger|touch|cp|cat|tee|printf|mkdir|rm|mv|tar|find)\b)")] private static partial Regex SystemPath();
+}
+
+public sealed partial class SimCommands
+{
+    private static readonly string[] RhcsaSignals =
+    [
+        "0", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT",
+        "CHLD", "CONT", "STOP", "TSTP",
+    ];
+
+    private static int? SignalNumber(string word)
+    {
+        if (int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return n <= 64 ? n : null;
+        var at = Array.IndexOf(RhcsaSignals, word.ToUpperInvariant().Replace("SIG", "", StringComparison.Ordinal));
+        return at > 0 ? at : null;
+    }
+
+    /// <summary>Sends a signal. Null, or why it was not allowed.</summary>
+    private string? Deliver(Proc process, int signal, string user, StringBuilder notices)
+    {
+        if (user != "root" && process.User != user) return "Operation not permitted";
+        if (signal is 0 or 17 or 28 || process.Pid == 1) return null;
+        if (process.Pid == SimMachine.LoginShell) return signal == 9 ? "the simulated server keeps your own shell open; type exit to leave" : null;
+        if (process.Unit == "sshd.service") return "the simulated server keeps sshd running, so that you are not locked out";
+        if (signal is 19 or 20) { process.State = "T"; machine.Keep(process); return null; }
+        if (signal == 18) { if (process.State == "T") { process.State = process.Cpu > 0 ? "R" : "S"; machine.Keep(process); } return null; }
+        var ends = signal is not (21 or 22 or 23);
+        // A script says for itself what a signal does to it. KILL cannot be caught.
+        if (signal != 9 && process.Script.Length > 0 && Trap(machine.Text(process.Script), signal) is { } handler)
+        {
+            ends = false;
+            if (handler.Length > 0)
+            {
+                var (before, running) = (machine.RunningUnit, machine.Scheduling);
+                (machine.RunningUnit, machine.Scheduling) = (process.Unit, true);
+                var exits = Regex.IsMatch(handler, @"(\A|;)\s*exit\b");
+                Unattended(process.User).Run(Regex.Replace(handler, @"(\A|;)\s*exit\b[^;]*", ""), process.User);
+                (machine.RunningUnit, machine.Scheduling) = (before, running);
+                ends = exits;
+            }
+        }
+        if (!ends) return null;
+        machine.Files.Remove(SimMachine.ProcFolder + process.Pid);
+        if (process.Job > 0)
+            notices.Append($"[{process.Job}]+  {(signal == 9 ? "Killed" : "Terminated"),-23} {process.Args}\n");
+        if (process.Unit.Length == 0) return null;
+        var unit = process.Unit;
+        var settings = machine.UnitSettingsOf(unit);
+        var clean = signal is 1 or 2 or 13 or 15;
+        machine.Files.Remove(SimMachine.ActiveUnits + unit);
+        if (clean) machine.Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+        else
+        {
+            machine.Note("systemd[1]", $"{unit}: Main process exited, code=killed, status={signal}/{RhcsaSignals.ElementAtOrDefault(signal)}", 5, unit);
+            machine.Note("systemd[1]", $"{unit}: Failed with result 'signal'.", 4, unit);
+        }
+        var restart = settings.GetValueOrDefault("Restart", "no");
+        if (restart == "always" || restart is "on-failure" or "on-abnormal" or "on-abort" && !clean) machine.StartUnit(unit);
+        return null;
+    }
+
+    // "trap 'commands' HUP TERM" in a script: the commands, empty for a signal that is ignored, or null when not caught.
+    private static string? Trap(string script, int signal)
+    {
+        foreach (var line in script.Split('\n').Select(l => l.Trim()))
+        {
+            var match = Regex.Match(line, @"\Atrap\s+(?:'([^']*)'|""([^""]*)""|(\S+))\s+([A-Z0-9 ]+)\s*(#.*)?\z");
+            if (match.Success && match.Groups[4].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(s => SignalNumber(s) == signal))
+                return match.Groups[1].Value + match.Groups[2].Value;
+        }
+        return null;
+    }
+
+    private Result RhcsaKill(List<string> args, string user)
+    {
+        if (args is ["-l" or "-L", .. var names]) return SignalList(names);
+        var signal = 15;
+        if (args.Count > 1 && args[0] is "-s" or "-n" or "--signal")
+        {
+            if (SignalNumber(args[1]) is not { } named) return Fail($"bash: kill: {args[1]}: invalid signal specification");
+            (signal, args) = (named, args[2..]);
+        }
+        else if (args.Count > 0 && args[0].Length > 1 && args[0][0] == '-' && args[0] != "--")
+        {
+            if (SignalNumber(args[0][1..]) is not { } named) return Fail($"bash: kill: {args[0][1..]}: invalid signal specification");
+            (signal, args) = (named, args[1..]);
+        }
+        if (args is ["--", ..]) args = args[1..];
+        if (args.Count == 0) return Fail("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", 2);
+        var errors = new StringBuilder();
+        var notices = new StringBuilder();
+        foreach (var target in args)
+        {
+            Proc? process;
+            if (target.StartsWith('%'))
+            {
+                process = FindJob(target);
+                if (process is null) { errors.Append($"bash: kill: {target}: no such job\n"); continue; }
+            }
+            else if (!int.TryParse(target, out var pid)) { errors.Append($"bash: kill: {target}: arguments must be process or job IDs\n"); continue; }
+            else if ((process = machine.Procs().FirstOrDefault(p => p.Pid == pid)) is null) { errors.Append($"bash: kill: ({pid}) - No such process\n"); continue; }
+            if (Deliver(process, signal, user, notices) is { } why) errors.Append($"bash: kill: ({process.Pid}) - {why}\n");
+        }
+        return new Result(notices.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    private Result RhcsaPgrep(string command, List<string> args, string user)
+    {
+        int signal = 15, count = 0;
+        bool full = false, exact = false, list = false, all = false, newest = false, oldest = false, counting = false;
+        string[]? owners = null;
+        string? pattern = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var a = args[i];
+            if (command == "pkill" && a.Length > 1 && a[0] == '-' && SignalNumber(a[1..]) is { } given && a[1] != 'u') { signal = given; continue; }
+            if (a == "--signal" && i + 1 < args.Count) { if (SignalNumber(args[++i]) is not { } s) return Fail($"{command}: unknown signal"); signal = s; continue; }
+            if (a is "-u" or "-U" or "--euid" or "--uid") { if (i + 1 >= args.Count) return Fail($"{command}: option requires an argument -- 'u'", 2); owners = args[++i].Split(','); continue; }
+            if (a == "--full") { full = true; continue; }
+            if (a.Length > 1 && a[0] == '-')
+            {
+                foreach (var letter in a[1..])
+                    switch (letter)
+                    {
+                        case 'f': full = true; break;
+                        case 'x': exact = true; break;
+                        case 'l': list = true; break;
+                        case 'a': all = true; break;
+                        case 'n': newest = true; break;
+                        case 'o': oldest = true; break;
+                        case 'c': counting = true; break;
+                        default: return Fail($"{command}: invalid option -- '{letter}'", 2);
+                    }
+                continue;
+            }
+            if (pattern is not null) return Fail($"{command}: only one pattern can be provided\nTry `{command} --help' for more information.", 2);
+            pattern = a;
+        }
+        if (pattern is null && owners is null) return Fail($"{command}: no matching criteria specified\nTry `{command} --help' for more information.", 2);
+        foreach (var owner in owners ?? [])
+            if (!machine.UserExists(owner)) return Fail($"{command}: invalid user name: {owner}", 2);
+        var match = new Regex(exact ? $@"\A(?:{pattern ?? ""})\z" : pattern ?? "", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        var found = machine.Procs().Where(p => (owners is null || owners.Contains(p.User)) && (pattern is null || match.IsMatch(full ? p.Args : p.Comm))).ToList();
+        if (newest && found.Count > 0) found = [found[^1]];
+        if (oldest && found.Count > 0) found = [found[0]];
+        count = found.Count;
+        if (command == "pgrep")
+            return new Result(counting ? $"{count}\n" : Join(found.Select(p => all ? $"{p.Pid} {p.Args}" : list ? $"{p.Pid} {p.Comm}" : $"{p.Pid}")), count > 0 ? 0 : 1);
+        var errors = new StringBuilder();
+        var notices = new StringBuilder();
+        foreach (var process in found)
+            if (Deliver(process, signal, user, notices) is { } why) errors.Append($"pkill: killing pid {process.Pid} failed: {why}\n");
+        return new Result(notices.ToString(), count > 0 && errors.Length == 0 ? 0 : 1, errors.ToString());
+    }
+
+    private Result RhcsaKillall(List<string> args, string user)
+    {
+        var signal = 15;
+        string? owner = null;
+        var names = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is "-u" or "--user" && i + 1 < args.Count) owner = args[++i];
+            else if (args[i] is "-s" or "--signal" && i + 1 < args.Count) { if (SignalNumber(args[++i]) is not { } s) return Fail($"killall: {args[i]}: unknown signal"); signal = s; }
+            else if (args[i].Length > 1 && args[i][0] == '-')
+            {
+                if (SignalNumber(args[i][1..]) is not { } s) return Fail($"killall: invalid option -- '{args[i].TrimStart('-')}'");
+                signal = s;
+            }
+            else names.Add(args[i]);
+        }
+        if (names.Count == 0 && owner is null) return Fail("Usage: killall [OPTION]... [--] NAME...");
+        var errors = new StringBuilder();
+        var notices = new StringBuilder();
+        foreach (var name in names.Count > 0 ? names : [""])
+        {
+            var found = machine.Procs().Where(p => (owner is null || p.User == owner) && (name.Length == 0 || p.Comm == (name.Length > 15 ? name[..15] : name))).ToList();
+            if (found.Count == 0) errors.Append($"{(name.Length > 0 ? name : owner)}: no process found\n");
+            foreach (var process in found)
+                if (Deliver(process, signal, user, notices) is { } why) errors.Append($"{name}({process.Pid}): {why}\n");
+        }
+        return new Result(notices.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+    }
+
+    private Result RhcsaPidof(List<string> args)
+    {
+        var names = args.Where(a => !a.StartsWith('-')).Select(a => a.Length > 15 ? a[..15] : a).ToHashSet(StringComparer.Ordinal);
+        var pids = machine.Procs().Where(p => names.Contains(p.Comm)).Select(p => p.Pid).OrderDescending().ToList();
+        return pids.Count == 0 ? new Result("", 1) : new Result(string.Join(' ', pids) + "\n");
+    }
+}

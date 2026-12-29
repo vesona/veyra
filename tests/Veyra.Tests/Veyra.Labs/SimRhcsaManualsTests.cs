@@ -21,24 +21,25 @@ public sealed class SimRhcsaManualsTests
     [Theory]
     [InlineData("man semanage-fcontext", "semanage-fcontext - SELinux Policy Management file context tool")]
     [InlineData("man nmcli-examples", "nmcli-examples - usage examples of nmcli")]
-    [InlineData("man 5 fstab", "fstab(5)")]
+    [InlineData("man 5 fstab", "FSTAB(5)")]
     [InlineData("man 5 passwd", "passwd - password file")]
     [InlineData("man passwd.5", "passwd - password file")]
     [InlineData("man firewalld.richlanguage", "rich")]
     [InlineData("man systemd.timer", "OnCalendar=")]
     [InlineData("man 5 autofs", "autofs - Format of the automounter maps")]
+    [InlineData("man namei", "follow a pathname until a terminal point is found")]
     [InlineData("useradd --help", "Usage: useradd [options] LOGIN")]
     [InlineData("semanage fcontext --help", "usage: semanage fcontext")]
     [InlineData("nmcli con mod help", "nmcli connection modify")]
     [InlineData("help umask", "umask: umask")]
-    [InlineData("cat /usr/share/doc/at/timespec", "noon")]
+    [InlineData("cat /usr/share/doc/at/timespec", "timespec")]
     public void The_real_text_can_be_read(string command, string expected) =>
         Shell().Run(command).Output.Should().Contain(expected);
 
     [Fact]
     public void A_page_in_a_pipe_has_no_formatting_marks()
     {
-        var text = Shell().Run("man 8 useradd").Output;
+        string text = Shell().Run("man 8 useradd").Output;
         text.Should().StartWith("USERADD(8)").And.NotContain("\x01").And.NotContain("\x02").And.NotContain("\b");
         Shell().Run("man useradd | grep -c -- --expiredate").Output.Trim().Should().NotBe("0");
     }
@@ -50,14 +51,14 @@ public sealed class SimRhcsaManualsTests
     [InlineData("man -k zzzz", 16, "zzzz: nothing appropriate.\n")]
     public void Mistakes_are_answered_as_man_answers_them(string command, int code, string error)
     {
-        var result = Shell().Run(command);
+        SimCommands.Result result = Shell().Run(command);
         (result.Code, result.Error).Should().Be((code, error));
     }
 
     [Fact]
     public void Searching_the_summaries_finds_pages_by_a_word()
     {
-        var shell = Shell();
+        SimCommands shell = Shell();
         shell.Run("man -k passwd").Output.Should().Contain("passwd (5)           - password file\n");
         shell.Run("apropos 'logical volume'").Output.Should().Contain("lvextend (8)");
         shell.Run("man -f passwd").Output.Should().Contain("passwd (1)").And.Contain("passwd (5)");
@@ -69,7 +70,10 @@ public sealed class SimRhcsaManualsTests
     public void Every_listed_name_opens_a_page()
     {
         RhcsaManualPages.Names.Should().HaveCountGreaterThan(250);
-        foreach (var name in RhcsaManualPages.Names) RhcsaManualPages.Entry("man/" + name.Page).Should().NotBeNullOrEmpty(name.Word);
+        foreach (RhcsaManualPages.Name name in RhcsaManualPages.Names)
+        {
+            RhcsaManualPages.Entry("man/" + name.Page).Should().NotBeNullOrEmpty(name.Word);
+        }
     }
 
     [Fact]

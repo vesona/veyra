@@ -86,7 +86,8 @@ public sealed partial class SimTerminal : ITerminalSession
         return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
     }
 
-    private int PromptWidth() => _commands.ProgramPrompt is { } asking ? asking.Length : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
+    private int PromptWidth() => _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
+        : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
 
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
     private string RhcsaPrompt()
@@ -98,7 +99,9 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private string Prompt()
     {
-        if (_commands.ProgramPrompt is { } asking) return asking;
+        if (_commands.Pending is { } asking) return asking.Prompt;
+        if (_atLines is not null) return "at> ";
+        if (_commands.ProgramPrompt is { } waiting) return waiting;
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
         return $"\x1b[1;32m{SimMachine.Learner}@{_machine.Name}\x1b[0m:\x1b[1;34m{cwd}\x1b[0m$ ";
@@ -111,6 +114,7 @@ public sealed partial class SimTerminal : ITerminalSession
             (_columns, _rows) = (columns, rows);
             _editor?.Draw();
             _pager?.Draw();
+            _vim?.Draw();
         }
     }
 
@@ -133,6 +137,7 @@ public sealed partial class SimTerminal : ITerminalSession
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
                 if (_pager is not null) _pager.Key(key);
+                else if (_vim is not null) _vim.Key(key);
                 else if (_editor is not null) _editor.Key(key);
                 else Key(key);
             }
@@ -144,6 +149,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private void Key(string key)
     {
+        if (RhcsaKey(key)) return;
         switch (key)
         {
             case "\r" or "\n": Submit(); break;
@@ -159,16 +165,18 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _line.Clear(); _cursor = 0; _cut = false; _commands.EndWait(); _output("^C\r\n" + Prompt()); break;
+            case "\x03": ClearGhost(); _commands.Pending = null; _commands.EndWait(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
-            case "\t": Complete(); break;
+            case "\t": if (_commands.Pending is null) Complete(); break;
             default:
                 if (key.Length != 1 || char.IsControl(key[0])) break;
                 if (_line.Length >= 1000) _cut = true;
                 else
                 {
                     _line.Insert(_cursor++, key);
+                    // A password is typed unseen.
+                    if (_commands.Pending is { Secret: true }) break;
                     if (_cursor == _line.Length) _output(Suggest() ? key + "\x1b[K" + Ghost() : key);
                     else Redraw();
                 }
@@ -178,6 +186,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private void Redraw()
     {
+        if (_commands.Pending is { Secret: true }) return;
         var back = _line.Length - _cursor;
         _output("\r" + Prompt() + _line + "\x1b[K" + (back > 0 ? $"\x1b[{back}D" : Ghost()));
     }
@@ -195,6 +204,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private void Submit()
     {
         ClearGhost();
+        if (_commands.Pending is not null) { Answer(); return; }
         var line = _line.ToString().Trim();
         _line.Clear();
         _cursor = 0;
@@ -217,6 +227,7 @@ public sealed partial class SimTerminal : ITerminalSession
         }
         if (line.Length > 0) _history.Add(line);
         _historyAt = _history.Count;
+        if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
 
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var sudo = words.Length > 0 && words[0] == "sudo";
@@ -226,7 +237,9 @@ public sealed partial class SimTerminal : ITerminalSession
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
-        if ((rest is ["nano", _] || (sudo && rest is ["visudo", "-f", _])) && rest[^1] is var file)
+        if (_machine.IsRhcsa && OpenVim(rest, sudo)) return;
+        if ((rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
+            || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
             var user = sudo ? "root" : _commands.User;
             var path = _commands.Full(file);
@@ -239,7 +252,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (line)
         {
             case "exit" or "logout" when _commands.Leave():
-                _output("logout\r\n" + Prompt());
+                _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
                 return;
             case "exit" or "logout":
                 _done = true;
@@ -256,8 +269,37 @@ public sealed partial class SimTerminal : ITerminalSession
         _commands.RunDueCron();
         Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
+        Show(result);
+    }
+
+    // What a command said, then the file it wants edited or the prompt, its own question included.
+    private void Show(SimCommands.Result result)
+    {
+        if (_commands.PendingEdit is { } edit)
+        {
+            _commands.PendingEdit = null;
+            _output((result.Output + result.Error).Replace("\n", "\r\n"));
+            _editor = new Editor(this, edit.Path, "root", edit.Content, edit.Save);
+            _editor.Draw();
+            return;
+        }
         var said = (result.Output + result.Error).Replace("\n", "\r\n");
         if (!ShowPage(said)) _output(said + Prompt());
+    }
+
+    // The line typed at a command's question.
+    private void Answer()
+    {
+        var (asking, answer) = (_commands.Pending!, _line.ToString());
+        _line.Clear();
+        _cursor = 0;
+        _cut = false;
+        _commands.Pending = null;
+        SimCommands.Result result = new("");
+        _output("\r\n");
+        lock (_machine.Gate) Watch("", () => result = asking.Answer(answer));
+        _changed?.Invoke();
+        Show(result);
     }
 
     public void Dispose() => _done = true;

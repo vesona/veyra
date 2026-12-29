@@ -15,4 +15,5 @@ useradd.8 usermod.8 userdel.8 groupadd.8 groupmod.8 groupdel.8 passwd.1 chage.1 
 # selinux
 selinux.8 selinux_config.5 sestatus.8 getenforce.8 setenforce.8 getsebool.8 setsebool.8 semanage.8 semanage-fcontext.8 semanage-port.8 semanage-boolean.8 semanage-login.8 restorecon.8 chcon.1 matchpathcon.8 fixfiles.8 sealert.8 audit2why.1 audit2allow.1 ausearch.8 runcon.1
 # more that candidates look up
+namei.1 vi.1 ssh-agent.1
 regex.7 signal.7 hier.7 file-hierarchy.7 glob.7 ssh-agent.1 ssh-add.1 sysctl.8 sysctl.conf.5 modprobe.8 localectl.1 loginctl.1 free.1 uptime.1 w.1 who.1 last.1 watch.1 sleep.1 printenv.1 which.1 locate.1 updatedb.8
