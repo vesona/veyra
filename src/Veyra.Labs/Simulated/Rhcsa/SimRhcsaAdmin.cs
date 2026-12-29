@@ -43,9 +43,9 @@ public sealed partial class SimCommands
     internal static string[] RhcsaAdminNames => [..RhcsaAccountsNames, ..RhcsaSoftwareNames, ..RhcsaSystemNames, ..RhcsaSelinuxNames, ..RhcsaToolsNames];
 
     private Result? RhcsaAdmin(string command, List<string> args, string stdin, string user) =>
-        RhcsaAccounts(command, args, stdin, user)
+        RhcsaSelinux(command, args, stdin, user)
+        ?? RhcsaAccounts(command, args, stdin, user)
         ?? RhcsaSoftware(command, args, stdin, user)
         ?? RhcsaSystem(command, args, stdin, user)
-        ?? RhcsaSelinux(command, args, stdin, user)
         ?? RhcsaTools(command, args, stdin, user);
 }

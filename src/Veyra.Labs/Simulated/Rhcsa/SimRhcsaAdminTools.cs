@@ -150,11 +150,13 @@ public sealed partial class SimCommands
     private Result PracticeStat(List<string> args, string user)
     {
         var at = args.IndexOf("-c");
-        if (at >= 0 && at + 1 < args.Count && args[at + 1].Contains("%i", StringComparison.Ordinal))
+        // %i and %C (the SELinux context) are filled in here; the rest of the format goes on.
+        if (at >= 0 && at + 1 < args.Count && (args[at + 1].Contains("%i", StringComparison.Ordinal) || args[at + 1].Contains("%C", StringComparison.Ordinal)))
         {
             var names = args.Where((_, i) => i != at && i != at + 1).ToList();
             var results = names.Select(n => machine.Files.TryGetValue(Full(n), out var found)
-                ? StatAll(["-c", args[at + 1].Replace("%i", machine.InodeOf(found).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal), n], user)
+                ? StatAll(["-c", args[at + 1].Replace("%i", machine.InodeOf(found).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("%C", machine.ContextOf(Full(n)), StringComparison.Ordinal), n], user)
                 : Fail($"stat: cannot statx '{n}': No such file or directory")).ToList();
             return new Result(string.Concat(results.Select(r => r.Output)), results.Select(r => r.Code).DefaultIfEmpty(1).Max(), string.Concat(results.Select(r => r.Error)));
         }

@@ -60,4 +60,14 @@ public sealed class SimRhcsaSelinuxTests
         shell.Run("getsebool httpd_can_sendmail httpd_use_nfs").Output.Should().Be("httpd_can_sendmail --> off\nhttpd_use_nfs --> on\n");
         shell.Run("semanage port -l | grep ^http_port_t").Output.Should().Contain("82, 80");
     }
+
+    [Fact]
+    public void The_usual_commands_show_contexts()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("id -Z").Output.Should().StartWith("unconfined_u:");
+        shell.Run("ps -eZ").Output.Should().Contain("sshd_t");
+        shell.Run("stat -c %C /etc/hosts").Output.Should().Be("system_u:object_r:etc_t:s0\n");
+        shell.Run("getenforce").Output.Should().Be("Enforcing\n");
+    }
 }
