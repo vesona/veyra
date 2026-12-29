@@ -85,6 +85,8 @@ public sealed partial class SimCommands(SimMachine start)
         RegexMatchTimeoutException => $"{command}: this pattern takes too long to match on the simulated server",
         ArgumentException => $"{command}: invalid pattern or argument",
         OverflowException => $"{command}: number too large",
+        PathTooLongException => $"{command}: File name too long",
+        InsufficientExecutionStackException => $"{command}: these folders go too deep for the simulated server",
         _ => $"{command}: the simulated server cannot run this",
     };
 
@@ -148,8 +150,23 @@ public sealed partial class SimCommands(SimMachine start)
         return result with { Error = errors };
     }
 
-    /// <summary>Runs one command, its words already filled in. This switch is where a command's name leads to its code.</summary>
+    // How many commands are running one another just now.
+    private int _inside;
+
+    /// <summary>
+    /// Runs one command, its words already filled in. sudo, command, nohup, nice, find -exec and others run the rest of
+    /// their line by calling this again, so a line of thousands would use up the stack, which ends the whole app.
+    /// </summary>
     private Result Execute(List<string> args, string stdin, string user)
+    {
+        if (_inside > 32) return Fail($"{args.FirstOrDefault()}: too many commands inside one another");
+        _inside++;
+        try { return ExecuteOne(args, stdin, user); }
+        finally { _inside--; }
+    }
+
+    /// <summary>This switch is where a command's name leads to its code.</summary>
+    private Result ExecuteOne(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
         var command = args[0];
@@ -165,9 +182,6 @@ public sealed partial class SimCommands(SimMachine start)
         switch (command)
         {
             // ---- the shell itself ----
-            // Each of these runs the rest of the line by calling this again, so a line of thousands would end the app.
-            case "sudo" or "command" when rest.Count(a => a is "sudo" or "command") > 32:
-                return Fail($"{command}: too many commands inside one another");
             case "sudo": return Sudo(rest, stdin, user);
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
@@ -510,8 +524,13 @@ public sealed partial class SimCommands(SimMachine start)
         return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], IsFolder(p)));
     }
 
-    public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+    public IEnumerable<string> Children(string directory)
+    {
+        // Every command that walks folders asks this at each level, from inside the level above. Very deep ones would use up
+        // the stack, which ends the whole app. This stops first, with an error that is caught.
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        return machine.Files.Keys.Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+    }
 
     // ---- errors and lines --------------------------------------------------------------------
 

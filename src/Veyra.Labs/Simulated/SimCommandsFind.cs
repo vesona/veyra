@@ -122,9 +122,14 @@ public sealed partial class SimCommands
             return left;
         }
 
+        // Each part is asked from inside the one before it, so thousands would use up the stack, which ends the whole app.
+        private const int MostParts = 500;
+        private int _parts;
+
         // One part, perhaps with ! before it or parentheses around it.
         private Func<Found, bool>? Unary()
         {
+            if (++_parts > MostParts) return Wrong("find: the simulated server stops an expression this long");
             if (_at >= _words.Count) return Wrong($"find: expected an expression after '{_words[^1]}'");
             if (_words[_at] is "!" or "-not")
             {

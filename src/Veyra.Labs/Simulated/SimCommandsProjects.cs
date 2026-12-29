@@ -22,6 +22,8 @@ public sealed partial class SimCommands
         if (args.Count == 0) return Missing("mkdir", "missing operand");
         foreach (var name in args)
         {
+            if (name.Length > SimMachine.LongestPath || Full(name).Length > SimMachine.LongestPath)
+                return Fail($"mkdir: cannot create directory ‘{name}’: File name too long");
             var path = Full(name);
             if (machine.Files.TryGetValue(path, out var existing))
             {
