@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Veyra.Labs.Simulated;
 
 namespace Veyra.Labs.Environments;
 
@@ -55,17 +58,41 @@ public static partial class CheckCatalog
 {
     private static CheckProbe? PracticeFileProbe(ConditionSpec check)
     {
-        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line" or "home_file_lacks_line")) return null;
+        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line" or "home_file_lacks_line" or "home_json_true" or "home_sql_true")) return null;
         var path = check.Args.GetValueOrDefault("path", "");
         if (!OperationCatalog.IsHomePath(path)) throw new InvalidDataException($"{check.Type} needs a path inside the home folder.");
         var full = $"{PracticeHome.VmHome}/{path}";
         if (check.Type == "home_path_exists") return new($"test -e {full} && echo yes", o => o.Trim() == "yes");
         if (check.Type == "home_path_gone") return new($"test -e {full} || echo yes", o => o.Trim() == "yes");
+        if (check.Type == "home_json_true")
+        {
+            // The question is a jq filter written with the problem. It is asked of what the file means, so any layout passes.
+            var ask = JqFilter.Compile(check.Args.GetValueOrDefault("filter", ""));
+            return new($"cat {full}", o => Holds(o, ask));
+        }
+        if (check.Type == "home_sql_true")
+        {
+            // As above, with a query that answers 1 when the database is as it should be.
+            var query = check.Args.GetValueOrDefault("query", "");
+            return new($"cat {full}", o => SimSqlite.Engine?.Run(o, [], [query], "") is { Code: 0 } run && run.Output.Trim() == "1");
+        }
         var line = check.Args.GetValueOrDefault("line", "").Trim();
         if (line.Length == 0) throw new InvalidDataException($"{check.Type} needs a line.");
         // Read whole and compared here, so the line never reaches a shell. Spaces around it do not matter.
         if (check.Type == "home_file_has_line") return new($"cat {full}", o => o.Split('\n').Any(l => l.Trim() == line));
         // A missing or emptied file prints nothing, and does not pass for having had the line taken out.
         return new($"cat {full} 2>/dev/null", o => o.Trim().Length > 0 && o.Split('\n').All(l => l.Trim() != line));
+    }
+
+    // A file that is not sound JSON, or that the question does not fit, does not pass.
+    private static bool Holds(string json, Func<JsonNode?, IEnumerable<JsonNode?>> ask)
+    {
+        if (JsonMistake.Find(json) is not null) return false;
+        try
+        {
+            var answers = ask(JsonNode.Parse(json)).ToList();
+            return answers.Count > 0 && answers.All(JqFilter.Truthy);
+        }
+        catch (Exception fault) when (fault is JqException or JsonException) { return false; }
     }
 }

@@ -10,7 +10,7 @@ namespace Veyra.Labs.Environments;
 /// </summary>
 public static class RouteLab
 {
-    public const string Netplan = "/etc/netplan/50-server.yaml";
+    public const string NetplanFile = "/etc/netplan/50-server.yaml";
     public const string Address = "10.0.2.15";
     public const string Internet = "10.0.2.2";
     public const string Office = "10.0.2.254";
@@ -30,37 +30,18 @@ public static class RouteLab
     public static (List<Route> Routes, string? Error) Read(string yaml)
     {
         var routes = new List<Route>();
-        string? to = null, via = null, error = null;
-        int? block = null;
-        void Close()
+        foreach (var file in Files(yaml))
         {
-            if (to is null && via is null) return;
-            if (to is null || via is null) error ??= "Error in network definition: a route needs both 'to' and 'via'";
-            else if (to != "default" && Prefix(to) is null) error ??= $"Error in network definition: invalid route destination '{to}'";
-            else if (!IsAddress(via)) error ??= $"Error in network definition: invalid route gateway '{via}'";
-            else routes.Add(new(to, via));
-            to = via = null;
+            var (read, problem) = Netplan.Routes(file);
+            if (problem is not null) return (routes, problem.Message);
+            routes.AddRange(read);
         }
-        foreach (var line in yaml.Split('\n'))
-        {
-            if (line.Contains('\t')) error ??= "Invalid YAML: tabs are not allowed for indentation";
-            var text = line.Split('#')[0].TrimEnd();
-            if (text.Length == 0) continue;
-            var indent = text.Length - text.TrimStart().Length;
-            var word = text.Trim();
-            if (word == "routes:") { Close(); block = indent; continue; }
-            if (block is null) continue;
-            if (indent < block || indent == block && !word.StartsWith('-')) { Close(); block = null; continue; }
-            if (word.StartsWith('-')) { Close(); word = word[1..].Trim(); }
-            var at = word.IndexOf(':');
-            if (at < 0) { error ??= $"Invalid YAML near '{word}'"; continue; }
-            var value = word[(at + 1)..].Trim().Trim('"', '\'');
-            if (word[..at] == "to") to = value;
-            else if (word[..at] == "via") via = value;
-        }
-        Close();
-        return (routes, error);
+        return (routes, null);
     }
+
+    // Several files printed one after another, each starting with its own "network:".
+    private static IEnumerable<string> Files(string text) =>
+        System.Text.RegularExpressions.Regex.Split(text, "(?<=\n)(?=network:)");
 
     public static bool IsAddress(string text) =>
         text.Split('.').Length == 4 && IPAddress.TryParse(text, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
@@ -117,7 +98,7 @@ public static partial class OperationCatalog
         return true;
     }
 
-    [GeneratedRegex(@"\A(missing|default|host)\z")] private static partial Regex RouteFaultPattern();
+    [GeneratedRegex(@"\A(missing|default|host|indent)\z")] private static partial Regex RouteFaultPattern();
 }
 
 public static partial class CheckCatalog
