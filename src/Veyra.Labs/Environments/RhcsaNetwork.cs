@@ -63,7 +63,7 @@ public static partial class RhcsaCatalog
         "rhcsa_network_firewall_running" => "systemctl is-active -q firewalld && systemctl is-enabled -q firewalld",
         // The firewall is asked what it would do with each way in; rich rules are matched as written.
         "rhcsa_network_firewall_open" => PortOpen(args),
-        "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && ! {{ {PortOpen(args)}}}",
+        "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && ! {PortOpen(args)}",
         "rhcsa_network_web" =>
             $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/ | grep -q {args.GetValueOrDefault("page", "")}",
         "rhcsa_network_key_login" =>
@@ -88,7 +88,8 @@ public static partial class RhcsaCatalog
     {
         var (port, from) = (args["port"], args.GetValueOrDefault("from", "172.25.250.11"));
         var proto = args.GetValueOrDefault("proto", "tcp");
-        return $"python3 - {port} {proto} {from} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n";
+        // Braces, so that what follows the last line of the program still reads as shell.
+        return $"{{ python3 - {port} {proto} {from} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n}";
     }
 
     private const string FirewallJudge = """
