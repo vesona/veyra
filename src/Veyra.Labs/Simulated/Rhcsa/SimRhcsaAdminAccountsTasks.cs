@@ -71,7 +71,7 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_mustchange":
                 return FindShadow(A("user"))?.Changed == 0;
             case "rhcsa_accounts_locked":
-                return FindUser(A("user")) is not null && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today);
+                return FindUser(A("user")) is { } blocked && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today || IsNoLoginShell(blocked.Shell));
             case "rhcsa_accounts_login":
                 return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password"))
                     && (Files.GetValueOrDefault("/etc/shells")?.Content.Split('\n').Contains(person.Shell) ?? false)

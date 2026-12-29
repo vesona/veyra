@@ -73,7 +73,7 @@ public static partial class RhcsaCatalog
             case "rhcsa_accounts_mustchange":
                 return $"test {Shadow(A("user"), 3)} = 0";
             case "rhcsa_accounts_locked":
-                return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || "
+                return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || getent passwd {A("user")} | grep -qE \"(nologin|/false)$\" || "
                     + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
             case "rhcsa_accounts_login":
                 return $"{HasPassword(A("user"), A("password"))} && getent passwd {A("user")} | cut -d: -f7 | grep -qxF -f /etc/shells && "

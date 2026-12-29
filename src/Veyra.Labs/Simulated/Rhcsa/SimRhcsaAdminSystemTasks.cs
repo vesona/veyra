@@ -95,10 +95,8 @@ public sealed partial class SimMachine
             case "rhcsa_system_cron_line":
                 return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
             case "rhcsa_system_at":
-                // "at -f script" and "at < script" queue the script's own lines, not its path.
-                var body = Text(Arg("path")).Trim();
-                bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time")
-                    && (commands.Contains(Arg("path"), StringComparison.Ordinal) || body.Length > 0 && commands.Contains(body, StringComparison.Ordinal));
+                bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time") && (commands.Contains(Arg("path"), StringComparison.Ordinal)
+                    || string.Join('\n', Text(Arg("path")).Split('\n').Where(l => !l.StartsWith("#!", StringComparison.Ordinal))).Trim() is { Length: > 0 } body && commands.Contains(body, StringComparison.Ordinal));
                 return IsUnitActive("atd.service") && IsUnitEnabled("atd.service")
                     && (AtJobs().Any(j => Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
                         || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));
