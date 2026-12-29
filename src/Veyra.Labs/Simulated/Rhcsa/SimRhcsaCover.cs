@@ -75,6 +75,8 @@ public sealed partial class SimMachine
             case "rhcsa_cover_script":
                 return Runnable(A("path")) && RunAs($"{A("path")} {A("args").Replace('+', ' ')}", Learner) is { Code: 0 } said
                     && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace(',', '\n');
+            case "rhcsa_cover_sshd":
+                return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
             case "rhcsa_cover_mode":
                 return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
             default: return null;

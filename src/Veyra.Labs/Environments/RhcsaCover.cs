@@ -28,6 +28,7 @@ public static partial class RhcsaCatalog
             "rhcsa_cover_rescue_list" => $"grep -Eq \"rescue[.]target +loaded +active\" {A("path")} && ! grep -Eq \"(multi-user|graphical)[.]target +loaded +active\" {A("path")}",
             // In "args" and "says" a "+" stands for a space, and in "says" a "," for the end of a line.
             "rhcsa_cover_script" => $"test -x {A("path")} && out=$(runuser -u student -- {A("path")} {A("args").Replace('+', ' ')}) && test \"$(echo \"$out\" | tr \"\\n\" ,)\" = \"{A("says").Replace('+', ' ')},\"",
+            "rhcsa_cover_sshd" => $"systemctl is-active --quiet sshd && sshd -T | grep -qix \"{A("setting")} {A("value")}\"",
             "rhcsa_cover_mode" => $"test \"$(stat -c %U:%G:%a {A("path")})\" = {A("owner")}:{A("group")}:{A("mode")}",
             _ => null,
         };
