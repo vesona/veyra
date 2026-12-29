@@ -339,7 +339,9 @@ public sealed partial class JqFilter
             given = Pipe();
             Need(")");
         }
-        JqException Unknown() => new($"jq: error: {name}/{(given is null ? 0 : 1)} is not defined", compile: true);
+        JqException Unknown() => new(name == "del"
+            ? "jq: error: the simulated server's jq only reads. Change the file with nano or sed."
+            : $"jq: error: {name}/{(given is null ? 0 : 1)} is not defined", compile: true);
         if (given is { } f)
             return name switch
             {
