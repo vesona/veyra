@@ -75,6 +75,7 @@ public sealed partial class SimMachine
     internal void Reboot()
     {
         var boots = Boots + 1;
+        RememberMounts();
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/run/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
         SetBootStage("");
         Put("/var/lib/veyralab/boots", $"{boots}\n");

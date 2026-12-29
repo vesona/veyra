@@ -13,13 +13,23 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? SimMachine.Learner;
+    public string User => _loginUser ?? (machine.BootStage == "emergency" ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
 
     /// <summary>The home folder of who is typing.</summary>
     public string Home => User == "root" ? "/root" : $"/home/{User}";
+
+    // A program that is waiting for its own lines, such as fdisk or a yes-or-no question. It gets every line until it ends.
+    private Func<string, Result>? _program;
+
+    /// <summary>What the waiting program shows where the shell prompt would be, or null when the shell is reading.</summary>
+    public string? ProgramPrompt { get; private set; }
+
+    internal void Wait(string prompt, Func<string, Result> program) => (ProgramPrompt, _program) = (prompt, program);
+
+    internal void EndWait() => (ProgramPrompt, _program) = (null, null);
 
     /// <summary>Starts a session for another user, on this machine or on a peer. "exit" ends it.</summary>
     internal void Enter(SimMachine on, string user)
@@ -92,6 +102,7 @@ public sealed partial class SimCommands
         var host = machine.Name;
         machine.Reboot();
         LeaveAll();
+        EndWait();
         var said = new StringBuilder($"Connection to {host} closed by remote host.\n");
         if (command != "reboot") said.Append("A practice server cannot stay off, so it has started again.\n");
         said.Append($"... {host} is starting ...\n");
@@ -99,7 +110,6 @@ public sealed partial class SimCommands
         {
             said.Append("You are in emergency mode. After logging in, type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot.\n"
                 + "You are on the console as root.\n");
-            Enter(machine, "root");
         }
         else if (machine.BootStage.Length > 0) said.Append(BootMessage());
         else said.Append($"Reconnected. You are logged in as {SimMachine.Learner}.\n");
