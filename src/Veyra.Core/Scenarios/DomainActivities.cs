@@ -31,7 +31,9 @@ internal sealed class KerberoastingActivity : Activity
 
     public override string ActorKind => "any";
 
-    public override ImmutableArray<string> Produces { get; } = [SourceIdsText.WindowsSecurity];
+    public override ImmutableArray<string> Produces => _label == CausalLabel.BenignSuspicious
+        ? [SourceIdsText.WindowsSecurity, SourceIdsText.WindowsSysmon]
+        : [SourceIdsText.WindowsSecurity];
 
     public override StepResult Plan(ActivityContext context)
     {
@@ -42,6 +44,13 @@ internal sealed class KerberoastingActivity : Activity
         SimInstant at = context.Start;
         SimInstant last = context.Start;
         string[] services = [.. context.Args.List("services").OfType<TextValue>().Select(v => v.Text)];
+        // A tool on a timer has a start of its own: a batch logon and a program. Someone collecting tickets does not.
+        if (_label == CausalLabel.BenignSuspicious)
+        {
+            context.Schedule(at, new ScheduledRunAction(source.Id, account.SamAccountName, "cmd.exe /c \"C:\\ProgramData\\Scheduled\\collect.cmd\""), cause);
+            at += Seconds(5);
+        }
+
         foreach (string service in services)
         {
             context.Schedule(at, new ServiceTicketAction(account.SamAccountName, source.Id, service, "0x17"), cause);
