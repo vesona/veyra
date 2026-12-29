@@ -12,16 +12,16 @@ public sealed partial class SimCommands
 
     private string ShellOf(string name) => machine.UserShells.GetValueOrDefault(name, name is SimMachine.Learner or "root" ? "/bin/bash" : "/usr/sbin/nologin");
 
-    private string HomeFor(string name) => name == "root" ? "/root" : Id(name) < 1000 || name == "nobody" ? "/nonexistent" : $"/home/{name}";
+    private string HomeFor(string name) => name == "root" ? "/root" : name == "www-data" ? "/var/www" : Id(name) < 1000 || name == "nobody" ? "/nonexistent" : $"/home/{name}";
 
-    private List<string> AllAccounts() => [.. new[] { "root", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nobody" }
+    private List<string> AllAccounts() => [.. new[] { "root", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nobody", "www-data" }
         .Concat(machine.Groups.Keys).Where(machine.UserExists).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
 
-    private List<string> AllGroups() => [.. new[] { "root", "sudo", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nogroup" }
+    private List<string> AllGroups() => [.. new[] { "root", "sudo", SimMachine.Learner, Environments.LabService.User, Environments.BackupJob.User, "nogroup", "www-data" }
         .Concat(machine.Groups.Keys).Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups)
         .Where(machine.GroupExists).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
 
-    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(machine.IsRhcsa ? name : machine.PrimaryGroup(name))}:{(name is "root" or "nobody" ? name : "")}:{HomeFor(name)}:{ShellOf(name)}";
+    private string PasswdLine(string name) => $"{name}:x:{Id(name)}:{Id(machine.IsRhcsa ? name : machine.PrimaryGroup(name))}:{(name is "root" or "nobody" or "www-data" ? name : "")}:{HomeFor(name)}:{ShellOf(name)}";
 
     private string GroupLine(string name) =>
         $"{name}:x:{Id(name)}:{string.Join(',', machine.Groups.Where(p => p.Value.Contains(name)).Select(p => p.Key).Order(StringComparer.Ordinal))}";
@@ -241,11 +241,7 @@ public sealed partial class SimCommands
                 .Where(w => w.Length > 1).Select(w => $"{w[0],-15} {string.Join(' ', w.Skip(1))}")));
 
         // Every account and group the machine knows, in the order of their numbers.
-        var known = new[] { "root", SimMachine.Learner, LabService.User, BackupJob.User, database == "group" ? "nogroup" : "nobody" }
-            .Concat(machine.Groups.Keys);
-        if (database == "group") known = known.Concat(machine.Groups.Values.SelectMany(g => g)).Concat(machine.NamedGroups);
-        if (keys.Count == 0)
-            keys = [.. known.Where(n => database == "group" ? machine.GroupExists(n) : machine.UserExists(n)).Distinct().OrderBy(Id).ThenBy(n => n, StringComparer.Ordinal)];
+        if (keys.Count == 0) keys = database == "group" ? AllGroups() : AllAccounts();
 
         var lines = new List<string>();
         var missing = false;

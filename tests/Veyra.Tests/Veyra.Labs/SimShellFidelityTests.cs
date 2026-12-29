@@ -80,7 +80,6 @@ public sealed class SimShellFidelityTests
     [InlineData("(cd /tmp && ls)")]
     [InlineData("case a in a) echo A;; esac")]
     [InlineData("f() { echo; }; f")]
-    [InlineData("cat <<END")]
     [InlineData("diff <(echo a) <(echo b)")]
     public void What_the_simulator_lacks_is_said_and_nothing_made_up(string line)
     {

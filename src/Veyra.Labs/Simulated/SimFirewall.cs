@@ -38,9 +38,16 @@ public sealed partial class SimCommands
         }
         if (args is ["add" or "insert" or "delete", "rule", var family, var table, var chain, .. var rest] && rest.Count > 0)
             return ChangeRule(args[0], family, table, chain, rest);
+        if (args is ["chain", var chainFamily, var chainTable, var chainName, .. var change]
+            && Regex.Match(string.Join(' ', change), @"\A\{\s*policy (accept|drop)\s*;?\s*\}\z") is { Success: true } policy)
+            return ChangePolicy(chainFamily, chainTable, chainName, policy.Groups[1].Value);
+        // Only checks the file, as far as the braces go, and changes nothing.
+        if ((args is ["-c", "-f", _] or ["-cf", _] or ["--check", "--file", _]) && machine.Files.TryGetValue(Full(args[^1]), out var draft))
+            return draft.Content.Count(c => c == '{') == draft.Content.Count(c => c == '}') ? new Result("")
+                : Fail($"{args[^1]}: Error: syntax error, unexpected end of file", 1);
         if (line == "flush ruleset") { machine.LoadRules(""); return new Result(""); }
         if (args is ["-f", var path] && machine.Files.TryGetValue(Full(path), out var file)) { machine.LoadRules(file.Content); return new Result(""); }
-        return Fail("The simulated server supports: nft [-a] list ruleset, nft flush ruleset, nft -f FILE, nft add|insert|delete rule FAMILY TABLE CHAIN ...", 1);
+        return Fail("The simulated server supports: nft [-a] list ruleset, nft flush ruleset, nft [-c] -f FILE, nft add|insert|delete rule FAMILY TABLE CHAIN ..., nft chain FAMILY TABLE CHAIN '{ policy drop; }'", 1);
     }
 
     private static bool IsRule(string line) => line.Split('#')[0].Trim() is { Length: > 0 } text && !text.EndsWith('{') && text != "}"
@@ -59,6 +66,25 @@ public sealed partial class SimCommands
         // Listing rules that have their numbers already changes nothing, so nothing on the machine is written.
         var numbered = string.Join('\n', lines);
         if (numbered != machine.Ruleset) machine.LoadRules(numbered);
+    }
+
+    private Result ChangePolicy(string family, string table, string chain, string policy)
+    {
+        var (inTable, inChain) = (false, false);
+        var lines = machine.Ruleset.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var text = lines[i].Split('#')[0].Trim();
+            if (text.StartsWith("table ", StringComparison.Ordinal)) inTable = text.TrimEnd('{').Trim() == $"table {family} {table}";
+            else if (text.StartsWith("chain ", StringComparison.Ordinal)) inChain = inTable && text.TrimEnd('{').Trim() == $"chain {chain}";
+            else if (inChain && text.StartsWith("type ", StringComparison.Ordinal))
+            {
+                lines[i] = Regex.Replace(lines[i], @"\s*policy \w+;", "").TrimEnd() + $" policy {policy};";
+                machine.LoadRules(string.Join('\n', lines));
+                return new Result("");
+            }
+        }
+        return Fail("Error: Could not process rule: No such file or directory", 1);
     }
 
     private Result ChangeRule(string verb, string family, string table, string chain, List<string> rest)

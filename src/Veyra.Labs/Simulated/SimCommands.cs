@@ -90,7 +90,7 @@ public sealed partial class SimCommands(SimMachine start)
 
     private Result Interpret(string line, string user, string input = "")
     {
-        if (machine.IsRhcsa && FullShell(line, user) is { } full) return full;
+        if ((machine.IsRhcsa || BashInput.HasHereDocument(line)) && FullShell(line, user) is { } full) return full;
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;

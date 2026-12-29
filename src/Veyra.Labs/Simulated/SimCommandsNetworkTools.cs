@@ -590,18 +590,18 @@ public sealed partial class SimCommands
         // A dropped packet gets no answer at all, which is not the same as being refused.
         if (Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port))
         {
-            var at = args.IndexOf("-w");
+            var at = CurlValue(args, 'w', "--write-out");
             var written = at >= 0 && at + 1 < args.Count ? args[at + 1].Replace("%{http_code}", "000").Replace("\\n", "\n") : "";
             return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
         }
-        var method = args.Any(a => a is "-I" or "--head") ? "HEAD" : "GET";
+        var method = CurlFlag(args, 'I', "--head") ? "HEAD" : "GET";
         var (status, body) = DockerFetch(uri.Host, uri.Port, uri.AbsolutePath, method) ?? machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
-        var format = args.IndexOf("-w");
-        var discard = args.IndexOf("-o") >= 0;
-        var head = args.Any(a => a is "-I" or "-i" or "--head" or "--include");
+        var format = CurlValue(args, 'w', "--write-out");
+        var discard = CurlValue(args, 'o', "--output") >= 0;
+        var head = method == "HEAD" || CurlFlag(args, 'i', "--include");
         var output = "";
         if (status != 0 && head) output += $"HTTP/1.0 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : status == 404 ? "File not found" : "Service Unavailable")}\n\n";
-        if (status != 0 && !discard && !args.Any(a => a is "-I" or "--head")) output += body;
+        if (status != 0 && !discard && method != "HEAD") output += body;
         if (format >= 0 && format + 1 < args.Count) output += args[format + 1].Replace("%{http_code}", status.ToString("000")).Replace("\\n", "\n");
         // With -f an error page is a failure too.
         if (status >= 400 && args.Any(a => a == "--fail" || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('f')))
@@ -610,6 +610,14 @@ public sealed partial class SimCommands
             ? new Result(output)
             : new Result(output, 7, Quiet(args) ? "" : $"curl: (7) Failed to connect to {uri.Host} port {uri.Port}: Connection refused\n");
     }
+
+    /// <summary>Whether a one-letter option is given, alone or in a group such as -sI.</summary>
+    private static bool CurlFlag(List<string> args, char letter, string name) =>
+        args.Any(a => a == name || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains(letter));
+
+    /// <summary>Where an option that takes a value stands. In a group such as -so it comes last, and the value follows.</summary>
+    private static int CurlValue(List<string> args, char letter, string name) =>
+        args.FindIndex(a => a == name || a.Length > 1 && a[0] == '-' && a[1] != '-' && a.EndsWith(letter));
 
     /// <summary>-s keeps curl's errors to itself, unless -S asks for them back.</summary>
     private static bool Quiet(List<string> args) =>

@@ -247,7 +247,7 @@ public sealed partial class SimTerminal : ITerminalSession
             _output((told.Output + told.Error).Replace("\n", "\r\n") + Prompt());
             return;
         }
-        if (_machine.IsRhcsa && !_commands.InRecovery && _atLines is null)
+        if ((_machine.IsRhcsa || _more is not null || BashInput.HasHereDocument(line)) && !_commands.InRecovery && _atLines is null)
         {
             line = typed;
             if (!Entered(ref line)) return;
