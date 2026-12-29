@@ -373,7 +373,8 @@ public sealed partial class SimCommands
         if (user != "root") return Fail($"visudo: {path}: Permission denied");
         if (check)
         {
-            var files = given is null ? machine.SudoFiles() : [path];
+            // The main file is read with every file it includes, as sudo reads it.
+            var files = path == SimMachine.SudoersPath ? machine.SudoFiles() : [path];
             var output = new StringBuilder();
             var errors = new StringBuilder();
             foreach (var each in files)

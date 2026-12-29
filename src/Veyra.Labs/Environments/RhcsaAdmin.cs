@@ -12,7 +12,8 @@ public static partial class RhcsaCatalog
         ?? CombinedScript(op, args)
         ?? DepthScript(op, args)
         ?? BrokenScript(op, args)
-        ?? CoverScript(op, args);
+        ?? CoverScript(op, args)
+        ?? MockScript(op, args);
 
     private static string? AdminCheck(string type, IReadOnlyDictionary<string, string> args) =>
         AccountsCheck(type, args)
@@ -24,5 +25,6 @@ public static partial class RhcsaCatalog
         ?? DepthCheck(type, args)
         ?? FirstCheck(type, args)
         ?? BrokenCheck(type, args)
-        ?? CoverCheck(type, args);
+        ?? CoverCheck(type, args)
+        ?? MockCheck(type, args);
 }

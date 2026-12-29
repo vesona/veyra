@@ -105,6 +105,10 @@ public sealed partial class SimCommands
                     if (Next()?.Split(',', 2) is not [var id, var url]) return "argument --repofrompath: expected repo,path";
                     o.FromPath.Add((id, url));
                     break;
+                case "--disableexcludes" or "--disableexcludepkgs":
+                    if (Next() is null) return $"argument {name}: expected one argument";
+                    o.Set["excludepkgs"] = "";
+                    break;
                 case "--setopt":
                     if (Next()?.Split('=', 2) is not [var key, var set]) return "argument --setopt: expected option=value";
                     o.Set[key] = set;
@@ -236,7 +240,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         var errors = new StringBuilder(warnings);
         var skipped = new List<string>();
-        var excluded = o.Exclude.Concat($"{machine.DnfMain().GetValueOrDefault("exclude")} {machine.DnfMain().GetValueOrDefault("excludepkgs")}"
+        var excluded = o.Exclude.Concat((o.Set.GetValueOrDefault("excludepkgs") ?? $"{machine.DnfMain().GetValueOrDefault("exclude")} {machine.DnfMain().GetValueOrDefault("excludepkgs")}")
             .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)).ToList();
         foreach (var repo in enabled)
         {
