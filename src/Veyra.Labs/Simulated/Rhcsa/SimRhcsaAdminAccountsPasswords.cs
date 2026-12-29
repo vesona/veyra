@@ -10,7 +10,11 @@ public sealed partial class SimCommands
     internal sealed record Asking(string Prompt, bool Secret, Func<string, Result> Answer);
 
     /// <summary>A file a command wants edited, such as visudo. "Save" says why it refuses, or null.</summary>
-    internal sealed record Editing(string Path, string Content, Func<string, string?> Save);
+    internal sealed record Editing(string Path, string Content, Func<string, string?> Save)
+    {
+        /// <summary>Opened in nano even where vi is the editor, as systemctl edit does.</summary>
+        public bool Nano { get; init; }
+    }
 
     internal Asking? Pending { get; set; }
 

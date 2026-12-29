@@ -69,4 +69,61 @@ public sealed class SimRhcsaGapTests
             "systemctl show -p MainPID --value httpd");
         shown.Should().Contain("403").And.Contain("# /sbin/restorecon -v /var/www/html/index.html").And.Contain("1300");
     }
+
+    [Fact]
+    public void Visudo_opens_vi_and_checks_what_it_saves()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        foreach (string key in (string[])["sudo visudo -f /etc/sudoers.d/x\r", "i", "sam ALL=(ALL) ALL", "\x1b", ":", "w", "q", "\r"])
+        {
+            terminal.Write(key);
+        }
+
+        lab.Machine.Files["/etc/sudoers.d/x"].Content.Should().Be("sam ALL=(ALL) ALL\n");
+    }
+
+    [Fact]
+    public void Systemctl_edit_writes_a_drop_in()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        // Down to the empty line kept for the new settings, then write and leave as in nano.
+        foreach (string key in (string[])["sudo systemctl edit sshd\r", "\x1b[B", "\x1b[B", "\x1b[B", "[Service]", "\r", "Restart=always", "\x0f", "\r", "\x18"])
+        {
+            terminal.Write(key);
+        }
+
+        lab.Machine.Files["/etc/systemd/system/sshd.service.d/override.conf"].Content.Should().Contain("[Service]\nRestart=always");
+    }
+
+    [Fact]
+    public void A_recovery_password_is_not_shown_and_needs_the_relabel()
+    {
+        SimulatedLab lab = Server();
+        StringBuilder shown = new();
+        SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
+        lab.Machine.Put("/var/lib/veyralab/root-locked", "");
+        lab.Machine.SetBootStage("init rw");
+        foreach (string line in (string[])["passwd", "Sturdy-words-42", "Sturdy-words-42", "exec /sbin/init"])
+        {
+            terminal.Write(line + "\r");
+        }
+
+        shown.ToString().Should().NotContain("Sturdy").And.Contain("Login incorrect");
+    }
+
+    [Fact]
+    public void A_traced_script_prints_each_line_before_what_it_does() =>
+        AsRoot(Server(), "printf 'echo a\\necho b\\n' > s.sh", "bash -x s.sh").Should().Contain("+ echo a\r\na\r\n+ echo b\r\nb");
+
+    [Fact]
+    public void Tmp_is_sticky_and_the_documented_files_are_there()
+    {
+        string shown = AsRoot(Server(), "ls -ld /tmp /usr/bin/passwd /usr/bin/write", "readlink /etc/system-release", "info ls");
+        shown.Should().Contain("drwxrwxrwt").And.Contain("-rwsr-xr-x. 1 root root 91424").And.Contain("-rwxr-sr-x. 1 root tty")
+            .And.Contain("rocky-release").And.Contain("Node: ls invocation");
+    }
 }

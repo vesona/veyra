@@ -193,7 +193,7 @@ public sealed partial class SimTerminal : ITerminalSession
                 {
                     _line.Insert(_cursor++, key);
                     // A password is typed unseen.
-                    if (_commands.Pending is { Secret: true }) break;
+                    if (_commands.Pending is { Secret: true } || _commands.TypingRecoveryPassword) break;
                     if (_cursor == _line.Length) _output(Suggest() ? key + "\x1b[K" + Ghost() : key);
                     else Redraw();
                 }
@@ -203,7 +203,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private void Redraw()
     {
-        if (_commands.Pending is { Secret: true }) return;
+        if (_commands.Pending is { Secret: true } || _commands.TypingRecoveryPassword) return;
         var back = _line.Length - _cursor;
         // A recalled here-document takes several rows: the next drawing starts again at its first.
         var up = _rowsDrawn > 0 ? $"\x1b[{_rowsDrawn}A" : "";
@@ -253,7 +253,7 @@ public sealed partial class SimTerminal : ITerminalSession
             if (!Entered(ref line)) return;
             line = line.Trim();
         }
-        Remember(line);
+        if (!_commands.TypingRecoveryPassword) Remember(line);
         _commands.TypedLines = _history;
         if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
 
@@ -307,11 +307,12 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             _commands.PendingEdit = null;
             _output((result.Output + result.Error).Replace("\n", "\r\n"));
-            _editor = new Editor(this, edit.Path, "root", edit.Content, edit.Save);
-            _editor.Draw();
+            OpenEditor(edit.Path, "root", edit.Content, edit.Save, edit.Nano);
             return;
         }
         var said = (result.Output + result.Error).Replace("\n", "\r\n");
+        // passwd's question in a recovery shell is answered on its own line, with no shell prompt in front.
+        if (_commands.TypingRecoveryPassword && said.EndsWith(": \r\n", StringComparison.Ordinal)) { _output(said[..^2]); return; }
         if (!ShowPage(said)) _output(said + Prompt());
     }
 

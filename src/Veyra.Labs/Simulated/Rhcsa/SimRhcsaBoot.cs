@@ -343,6 +343,10 @@ public sealed partial class SimCommands
         return new Result("passwd: password updated successfully\n");
     }
 
+    /// <summary>Whether what is typed now is a password at a recovery prompt, which is not shown or remembered.</summary>
+    internal bool TypingRecoveryPassword => InRecovery && machine.BootStage.Split(' ') is var stage
+        && (stage[0] == "rd-locked" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
+
     // Leaving the recovery shell: the start goes on, and what was done there now counts, or does not.
     private Result Continue(List<string> stage)
     {
@@ -361,6 +365,9 @@ public sealed partial class SimCommands
         }
         else if (password is not null)
             machine.Log("kernel", "SELinux: /etc/shadow was written without a label. Logins cannot read it.");
+        // A password written without a relabel is one the started system cannot read, so it refuses it at the login.
+        if (password is not null && !relabel && machine.Files.ContainsKey(SimMachine.RootLockedFile))
+            said.Append($"\n{machine.Name} login: root\nPassword: \nLogin incorrect\n\n(Nobody can sign in, so the practice server is restarted.)\n");
         return Restarted(said.ToString());
     }
 

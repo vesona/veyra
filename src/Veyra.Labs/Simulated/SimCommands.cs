@@ -37,7 +37,11 @@ public sealed partial class SimCommands(SimMachine start)
     // Where "cd -" goes back to.
     private string _previous = $"/home/{SimMachine.Learner}";
 
-    public sealed record Result(string Output, int Code = 0, string Error = "");
+    public sealed record Result(string Output, int Code = 0, string Error = "")
+    {
+        /// <summary>Both streams of a script in the order they were printed, for when both reach the terminal.</summary>
+        internal string? Mixed { get; init; }
+    }
 
     private static Result Fail(string message, int code = 1) => new("", code, message + "\n");
 
@@ -351,6 +355,9 @@ public sealed partial class SimCommands(SimMachine start)
             if (Write(Full(target), stdin, user, append) is { } why) unwritten.Append($"tee: {target}: {why}\n");
         return new Result(stdin, unwritten.Length > 0 ? 1 : 0, unwritten.ToString());
     }
+
+    /// <summary>Whether a name is a real command that the simulated server does not have.</summary>
+    internal static bool Lacks(string command) => NotSimulated.Contains(command);
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
