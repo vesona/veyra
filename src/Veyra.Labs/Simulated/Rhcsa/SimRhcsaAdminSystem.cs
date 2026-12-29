@@ -15,11 +15,15 @@ public sealed partial class SimMachine
     /// <summary>The unit whose command is running now: what it logs belongs to it.</summary>
     internal string RunningUnit { get; set; } = "";
 
+    // While RunDue catches up, the minute whose jobs are running. They must see their own time, not the time of the next command.
+    private DateTime? _replayed;
+
     /// <summary>The time on the practice server, read in the zone /etc/localtime points to.</summary>
     internal DateTime RhcsaNow
     {
         get
         {
+            if (_replayed is { } minute) return minute;
             var utc = Clock.GetUtcNow();
             return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
         }

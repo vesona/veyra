@@ -146,6 +146,22 @@ public sealed partial class SimMachine
         return Files.ContainsKey($"/etc/{tool}.allow") ? Listed($"/etc/{tool}.allow") : Files.ContainsKey($"/etc/{tool}.deny") && !Listed($"/etc/{tool}.deny");
     }
 
+    /// <summary>The time to replay from, so that after a long pause only the newest runs of cron and the timers are made.</summary>
+    private DateTime StartOfNewestRuns(DateTime from, DateTime until, List<DateTime> cronRuns)
+    {
+        var runs = new List<DateTime>(cronRuns);
+        foreach (var (calendar, spans, _) in ActiveTimers().Select(Triggers))
+            for (var minute = until; minute > from; minute = minute.AddMinutes(-1))
+                if (calendar.Any(c => c.InMinute(minute)) || Repeats(spans, until - minute)) runs.Add(minute);
+        if (runs.Count <= SimCommands.MostRunsCaughtUp) return from;
+        runs.Sort();
+        return runs[^SimCommands.MostRunsCaughtUp].AddMinutes(-1);
+    }
+
+    // Whether a timer that runs again and again after a span has a run this long before the last one.
+    private static bool Repeats(Dictionary<string, TimeSpan> spans, TimeSpan before) =>
+        spans.TryGetValue("OnUnitActiveSec", out var span) && (int)before.TotalMinutes % Math.Max(1, (int)span.TotalMinutes) == 0;
+
     /// <summary>Runs everything that came due since the last command: cron, at and timers.</summary>
     internal void RunDue()
     {
@@ -161,14 +177,24 @@ public sealed partial class SimMachine
             // After a long pause only the last day is replayed.
             if (until - from > TimeSpan.FromDays(1)) from = until.AddDays(-1);
             var cron = IsUnitActive("crond.service") ? CronJobs().ToList() : [];
-            var runs = 0;
-            for (var minute = from.AddMinutes(1); minute <= until && runs < 200; minute = minute.AddMinutes(1))
-            {
+            var due = new List<(DateTime At, string User, string Command, Dictionary<string, string> Settings)>();
+            for (var minute = from.AddMinutes(1); minute <= until; minute = minute.AddMinutes(1))
                 foreach (var (user, line, settings) in cron)
-                    if (SimCommands.CronDue(line, minute) is { } command) { RunJob(minute, user, command, settings); runs++; }
-                // anacron runs the daily, weekly and monthly folders in the small hours.
-                if (cron.Count > 0 && minute is { Hour: 3, Minute: 5 }) Unattended("root", "run-parts /etc/cron.daily", "");
-                runs += RunTimers(minute);
+                    if (SimCommands.CronDue(line, minute) is { } command) due.Add((minute, user, command, settings));
+            from = StartOfNewestRuns(from, until, [.. due.Select(job => job.At)]);
+            var jobs = due.ToLookup(job => job.At);
+            for (var minute = from.AddMinutes(1); minute <= until; minute = minute.AddMinutes(1))
+            {
+                _replayed = minute;
+                try
+                {
+                    foreach (var job in jobs[minute]) RunJob(job.At, job.User, job.Command, job.Settings);
+                    // anacron runs the daily folder in the small hours. The weekly and monthly ones are never run here.
+                    if (cron.Count > 0 && minute is { Hour: 3, Minute: 5 }) Unattended("root", "run-parts /etc/cron.daily", "");
+                    RunTimers(minute);
+                    RunAtJobs(minute);
+                }
+                finally { _replayed = null; }
             }
         }
         RunAtJobs(now);

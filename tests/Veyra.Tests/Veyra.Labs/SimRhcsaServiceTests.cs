@@ -1,3 +1,4 @@
+using System;
 using AwesomeAssertions;
 using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
@@ -91,5 +92,58 @@ public sealed class SimRhcsaServiceTests
 
         shell.Run("nohup echo two &").Error.Should().Contain("nohup.out");
         shell.Run("cat nohup.out").Output.Should().Be("two\n");
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 3, 2, 10, 0, 30, TimeSpan.Zero);
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Pass(TimeSpan time) => _now += time;
+    }
+
+    // The same root shell, with a timer that is due each minute, on a clock the test moves.
+    private static (SimCommands Shell, Clock Clock) WithClock()
+    {
+        Clock clock = new();
+        SimulatedLab lab = new(clock);
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        shell.Run("printf '#!/bin/bash\\ndate +%%H:%%M >> /tmp/runs\\n' > /usr/local/bin/stamp; chmod +x /usr/local/bin/stamp");
+        shell.Run("printf '[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/stamp\\n' > /etc/systemd/system/stamp.service");
+        shell.Run("printf '[Timer]\\nOnCalendar=*:*\\n' > /etc/systemd/system/stamp.timer");
+        shell.Run("systemctl daemon-reload").Code.Should().Be(0);
+        return (shell, clock);
+    }
+
+    [Theory]
+    [InlineData("echo '* * * * * /usr/local/bin/stamp' | crontab -")]
+    [InlineData("systemctl start stamp.timer")]
+    public void After_a_long_pause_the_newest_runs_are_made_each_at_its_own_time(string schedule)
+    {
+        (SimCommands shell, Clock clock) = WithClock();
+        shell.Run(schedule).Code.Should().Be(0);
+
+        clock.Pass(TimeSpan.FromHours(9));
+
+        string[] runs = shell.Run("cat /tmp/runs").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        runs.Should().OnlyHaveUniqueItems().And.HaveCountGreaterThan(150).And.HaveCountLessThan(210);
+        runs[^1].Should().Be("19:00");
+        runs[^2].Should().Be("18:59");
+    }
+
+    [Fact]
+    public void A_job_of_at_sees_the_time_it_was_planned_for()
+    {
+        (SimCommands shell, Clock clock) = WithClock();
+        shell.Run("echo /usr/local/bin/stamp | at 10:20").Code.Should().Be(0);
+
+        clock.Pass(TimeSpan.FromHours(2));
+
+        shell.Run("cat /tmp/runs; date +%H:%M").Output.Should().Be("10:20\n12:00\n");
     }
 }

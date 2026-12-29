@@ -208,24 +208,18 @@ public sealed partial class SimMachine
         return due.Count == 0 ? null : due.Min();
     }
 
-    private int RunTimers(DateTime minute)
+    private void RunTimers(DateTime minute)
     {
-        var ran = 0;
         foreach (var timer in ActiveTimers())
         {
-            var (calendar, _, _) = Triggers(timer);
             var (activated, last) = TimerTimes(timer);
             var end = minute.AddSeconds(59);
             if (end < activated || last is { } done && done >= minute) continue;
-            var monotonic = NextElapse(timer, last ?? activated.AddSeconds(-1));
-            var (specs, spans, _) = Triggers(timer);
+            var (calendar, spans, _) = Triggers(timer);
             var due = calendar.Any(c => c.InMinute(minute)) && minute >= activated.AddSeconds(-activated.Second)
-                || spans.Count > 0 && specs.Count == 0 && monotonic is { } at && at <= end;
-            if (!due) continue;
-            Fire(timer, minute);
-            ran++;
+                || spans.Count > 0 && calendar.Count == 0 && NextElapse(timer, last ?? activated.AddSeconds(-1)) is { } at && at <= end;
+            if (due) Fire(timer, minute);
         }
-        return ran;
     }
 
     private void Fire(string timer, DateTime at)
