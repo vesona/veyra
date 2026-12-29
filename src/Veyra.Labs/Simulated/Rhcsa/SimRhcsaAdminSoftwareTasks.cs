@@ -86,8 +86,6 @@ public sealed partial class SimMachine
             UnpackFiles(package);
         }
         SavePackages(installed);
-        // The web server's own folder, which it does not start without.
-        if (installed.Any(i => i.Name == "httpd")) InstallHttpd();
     }
 
     private void Take(string name)

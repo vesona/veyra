@@ -58,6 +58,7 @@ public sealed partial class SimMachine
             return Failed;
         }
         Put(HttpdPorts, string.Join('\n', ports) + "\n");
+        LogHttpdStart();
         return null;
     }
 
@@ -135,6 +136,7 @@ public sealed partial class SimCommands
         if (server is null || !server.Listens("httpd", uri.Port)) return Refused();
         if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
         var (status, body) = server.HttpPage(uri.AbsolutePath);
+        server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
             + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
             + $"< HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\n< Server: Apache/2.4.63 (Rocky Linux)\n"

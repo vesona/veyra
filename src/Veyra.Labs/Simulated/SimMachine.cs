@@ -67,6 +67,12 @@ public sealed partial class SimMachine
     public const string HostName = "veyra-sim";
     public const string Learner = "student";
 
+    /// <summary>
+    /// How long one pattern may take on one text. It is only there to stop patterns that never end. The time is counted by the
+    /// clock, so a short limit would also stop good ones, and grade right work as wrong, whenever the computer is busy.
+    /// </summary>
+    internal static readonly TimeSpan LongestMatch = TimeSpan.FromSeconds(1);
+
     /// <summary>What this machine calls itself: in the prompt, to hostname and in its journal.</summary>
     public string Name { get; private set; } = HostName;
 

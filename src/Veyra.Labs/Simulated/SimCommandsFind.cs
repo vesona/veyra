@@ -41,9 +41,6 @@ public sealed partial class SimCommands
         private bool _hasAction;
         private bool _depthFirst;
 
-        // -xdev: do not look inside what is mounted below the starting folder.
-        private bool _oneFileSystem;
-
         // -L: links are followed. -quit has been reached. -prune keeps find out of the folder it is asked about.
         private bool _follow;
         private bool _stopped;
@@ -51,6 +48,9 @@ public sealed partial class SimCommands
 
         // The answers waiting for -ok.
         private readonly Queue<string> _answers = new(Lines(stdin));
+
+        // -xdev: do not look inside what is mounted below the starting folder.
+        private bool _oneFileSystem;
 
         public Result Run(List<string> args)
         {
@@ -404,6 +404,6 @@ public sealed partial class SimCommands
             else expression.Append(c == '*' ? ".*" : c == '?' ? "." : Regex.Escape(c.ToString()));
         }
         return new(expression.Append(@"\z").ToString(),
-            (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
+            (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None) | RegexOptions.Singleline, SimMachine.LongestMatch);
     }
 }

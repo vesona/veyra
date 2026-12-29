@@ -464,7 +464,7 @@ public sealed partial class SimTerminal
                 }
                 else text.Append(c is '+' or '?' or '|' or '(' or ')' or '{' or '}' ? "\\" + c : c.ToString());
             }
-            try { return new(text.ToString(), anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, TimeSpan.FromMilliseconds(200)); }
+            try { return new(text.ToString(), anyCase ? RegexOptions.IgnoreCase : RegexOptions.None, SimMachine.LongestMatch); }
             catch (ArgumentException) { return null; }
         }
 

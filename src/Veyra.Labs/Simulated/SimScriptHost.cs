@@ -31,7 +31,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
-            "column", "nl", "rev", "tac", "paste", "md5sum", "comm"];
+            "column", "nl", "rev", "tac", "paste", "md5sum", "sha1sum", "sha512sum", "comm"];
 
     private readonly SimMachine _machine;
     private readonly SimCommands _commands;
@@ -324,8 +324,8 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         "crontab" => args.Count == 0,
         "fdisk" => !args.Contains("-l"),
         "chage" or "passwd" => args.All(a => !a.StartsWith('-')),
-        "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
+        "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
         _ => false,
     };
 

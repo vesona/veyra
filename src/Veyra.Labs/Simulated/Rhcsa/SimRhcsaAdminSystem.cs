@@ -74,6 +74,9 @@ public sealed partial class SimMachine
     internal string ZoneName => Files.GetValueOrDefault("/etc/localtime")?.Link is { } link && link.IndexOf("zoneinfo/", StringComparison.Ordinal) is var at and >= 0
         ? link[(at + 9)..] : "Etc/UTC";
 
+    /// <summary>The zone the machine is set to: on the practice server the one timedatectl chose.</summary>
+    internal TimeZoneInfo LocalZone => IsRhcsa && TimeZoneInfo.TryFindSystemTimeZoneById(ZoneName, out var chosen) ? chosen : Clock.LocalTimeZone;
+
     internal static TimeSpan ZoneOffset(string zone, DateTimeOffset at) =>
         zone is "UTC" or "Etc/UTC" || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? TimeSpan.Zero : found.GetUtcOffset(at);
 
@@ -175,12 +178,7 @@ public sealed partial class SimCommands
         _ => null,
     };
 
-    private string ZoneLabel()
-    {
-        if (machine.ZoneName is "Etc/UTC" or "UTC") return "UTC";
-        var offset = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
-        return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(offset.Minutes == 0 ? "hh" : "hhmm", CultureInfo.InvariantCulture);
-    }
+    private string ZoneLabel() => SimMachine.ZoneAbbreviation(machine.ZoneName, machine.Clock.GetUtcNow());
 
     // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
     internal SimCommands Unattended(string user, string? path = null) => new(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };

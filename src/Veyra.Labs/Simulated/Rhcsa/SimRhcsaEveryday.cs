@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>Everyday commands a Rocky learner types that no other practice area owns.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "unalias", "whereis"];
+    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "sha1sum", "sha384sum", "sha512sum", "unalias", "whereis"];
 
     // What a fresh Rocky account has, from /etc/profile.d and its .bashrc.
     private static readonly Dictionary<string, string> CommonAliases = new(StringComparer.Ordinal)
@@ -54,6 +54,9 @@ public sealed partial class SimCommands
         "unalias" => Unalias(args),
         "cal" => Calendar(args),
         "md5sum" => Md5(args, stdin, user),
+        "sha1sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA1.HashData(bytes))),
+        "sha384sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA384.HashData(bytes))),
+        "sha512sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA512.HashData(bytes))),
         "whereis" => WhereIs(args),
         "touch" when args is ["-t" or "-d", _, _, ..] => TouchAt(args, user),
         _ => null,

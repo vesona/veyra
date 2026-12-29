@@ -27,6 +27,16 @@ public sealed class SimRhcsaCompareTests
         return shown.ToString();
     }
 
+    // A root shell on a fresh practice server, for tests that read the exit code and the errors.
+    private static SimCommands OnPracticeServer()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        return shell;
+    }
+
     [Fact]
     public void A_script_runs_in_the_folder_it_was_started_from()
     {
@@ -217,10 +227,7 @@ public sealed class SimRhcsaCompareTests
     [Fact]
     public void Nmcli_shows_the_fields_that_were_asked_for_in_that_order()
     {
-        SimulatedLab lab = new();
-        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
-        SimCommands shell = new(lab.Machine);
-        shell.Run("sudo -i");
+        SimCommands shell = OnPracticeServer();
         shell.Run("nmcli con add type ethernet con-name lab2 ifname enp2s0 ipv4.method manual ipv4.addresses 192.168.50.20/24").Code.Should().Be(0);
         shell.Run("nmcli con mod lab2 connection.autoconnect no ipv6.method manual ipv6.addresses fd00::10/64");
         shell.Run("nmcli -f NAME,AUTOCONNECT con show | grep lab2").Output.Should().MatchRegex(@"\Alab2 +no +\n\z");
@@ -230,6 +237,115 @@ public sealed class SimRhcsaCompareTests
         SimCommands.Result wrong = shell.Run("nmcli -f NAME,NOSUCH con show");
         wrong.Code.Should().Be(2);
         wrong.Error.Should().StartWith("Error: invalid field 'NOSUCH'; allowed fields: NAME,UUID,");
+    }
+
+    // What real Rocky answered to the examples of the lessons.
+    [Theory]
+    [InlineData("cp -d l new; readlink new", 0, "f\n", "")]
+    [InlineData("cp -P l new; readlink new", 0, "f\n", "")]
+    [InlineData("cp -a dl new; readlink new", 0, "d\n", "")]
+    [InlineData("cp -rL l new; readlink new", 1, "", "")]
+    [InlineData("cp l new; cat new", 0, "hi\n", "")]
+    [InlineData("ls b", 0, "b\n", "")]
+    [InlineData("ls b/", 2, "", "ls: cannot access 'b/': No such file or directory\n")]
+    [InlineData("ls -ld b/", 2, "", "ls: cannot access 'b/': No such file or directory\n")]
+    [InlineData("ls -L b", 2, "", "ls: cannot access 'b': No such file or directory\n")]
+    [InlineData("ls f/", 2, "", "ls: cannot access 'f/': Not a directory\n")]
+    [InlineData("cat f/", 1, "", "cat: f/: Not a directory\n")]
+    [InlineData("sha1sum f", 0, "55ca6286e3e4f4fba5d0448333fa99fc5a404a73  f\n", "")]
+    [InlineData("sha1sum f > s; echo x >> f; sha1sum -c s", 1, "f: FAILED\n", "sha1sum: WARNING: 1 computed checksum did NOT match\n")]
+    public void Links_and_checksums_answer_as_on_real_rocky(string line, int code, string output, string error)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mkdir /root/p; cd /root/p; echo hi > f; mkdir d; ln -s f l; ln -s d dl; ln -s nowhere b");
+        SimCommands.Result said = shell.Run(line);
+        said.Code.Should().Be(code);
+        said.Output.Should().Be(output);
+        said.Error.Should().Be(error);
+    }
+
+    [Fact]
+    public void A_unit_in_the_local_folder_works_like_any_other()
+    {
+        SimCommands shell = OnPracticeServer();
+        const string File = "/usr/local/lib/systemd/system/q.service";
+        shell.Run($"mkdir -p /usr/local/lib/systemd/system; printf '[Unit]\\nDescription=Q\\n[Service]\\nExecStart=/usr/bin/sleep 900\\n[Install]\\nWantedBy=multi-user.target\\n' > {File}; systemctl daemon-reload");
+        shell.Run("systemctl enable --now q").Error.Should().Be($"Created symlink '/etc/systemd/system/multi-user.target.wants/q.service' → '{File}'.\n");
+        shell.Run("systemctl is-active q").Output.Should().Be("active\n");
+        shell.Run("systemctl cat q").Output.Should().StartWith($"# {File}\n[Unit]\n");
+        shell.Run("systemctl status q").Output.Should().Contain($"Loaded: loaded ({File}; enabled; preset: disabled)");
+    }
+
+    [Fact]
+    public void The_web_server_writes_down_who_asked_and_why_a_page_was_refused()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("dnf -y -q install httpd; systemctl start httpd; echo hi > /var/www/html/a.html; echo hi > /root/h.html; mv /root/h.html /var/www/html/; echo hi > /var/www/html/m.html; chmod 600 /var/www/html/m.html");
+        shell.Run("tail -n 1 /var/log/httpd/error_log").Output.Should().EndWith("AH00094: Command line: '/usr/sbin/httpd -D FOREGROUND'\n");
+        shell.Run("for page in a.html h.html m.html nosuch; do curl -s http://localhost/$page; done");
+
+        shell.Run("cut -d' ' -f6-9 /var/log/httpd/access_log").Output.Should().Be("\"GET /a.html HTTP/1.1\" 200\n\"GET /h.html HTTP/1.1\" 403\n\"GET /m.html HTTP/1.1\" 403\n\"GET /nosuch HTTP/1.1\" 404\n");
+        shell.Run("tail -n 2 /var/log/httpd/error_log | head -n 1").Output.Should().Contain("[core:error]").And
+            .EndWith("AH00035: access to /h.html denied (filesystem path '/var/www/html/h.html') because search permissions are missing on a component of the path\n");
+        shell.Run("tail -n 1 /var/log/httpd/error_log").Output.Should().EndWith("AH00132: file permissions deny server access: /var/www/html/m.html\n");
+        shell.Run("ls -ld /var/log/httpd").Output.Should().StartWith("drwx------.");
+    }
+
+    // What real Rocky answered with the options of a filesystem on a spare disk.
+    [Theory]
+    [InlineData("-o noexec,nosuid", "rw,nosuid,noexec,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("-o user", "rw,nosuid,nodev,noexec,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("-o usrquota,discard", "rw,relatime,seclabel,attr2,discard,inode64,logbufs=8,logbsize=32k,usrquota")]
+    [InlineData("-o ro,noatime", "ro,noatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    [InlineData("", "rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
+    public void Findmnt_shows_the_options_a_filesystem_was_mounted_with(string options, string shown)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run($"mkfs.xfs -q /dev/vdb; mkdir /data; mount {options} /dev/vdb /data").Code.Should().Be(0);
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().Be(shown + "\n");
+        shell.Run("mount | grep /data").Output.Should().Be($"/dev/vdb on /data type xfs ({shown})\n");
+    }
+
+    [Fact]
+    public void Remount_changes_the_options_of_what_is_mounted()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mount -o remount,rw /").Should().Be(new SimCommands.Result(""));
+        shell.Run("mount -o remount,rw /boot").Code.Should().Be(0);
+        shell.Run("mount -o remount,ro /").Error.Should().StartWith("mount: /: mount point is busy.\n");
+        shell.Run("mount -o remount,rw /tmp").Error.Should().StartWith("mount: /tmp: mount point not mounted or bad option.\n");
+        shell.Run("mount -o remount,rw /nosuch").Error.Should().StartWith("mount: /nosuch: mount point does not exist.\n");
+
+        shell.Run("mkfs.xfs -q /dev/vdb; mkdir /data; mount /dev/vdb /data; mount -o remount,noexec /data");
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().StartWith("rw,noexec,relatime,");
+        shell.Run("mount -o remount,nosuch /data").Error.Should().StartWith("mount: /data: fsconfig system call failed: xfs: Unknown parameter 'nosuch'.\n");
+        shell.Run("printf '#!/bin/bash\\necho ran\\n' > /data/s.sh; chmod +x /data/s.sh; /data/s.sh").Code.Should().Be(126);
+        // Without other options it takes those of /etc/fstab.
+        shell.Run("echo '/dev/vdb /data xfs defaults,nodev 0 0' >> /etc/fstab; mount -o remount /data");
+        shell.Run("findmnt -no OPTIONS /data").Output.Should().StartWith("rw,nodev,relatime,");
+        shell.Run("/data/s.sh").Output.Should().Be("ran\n");
+    }
+
+    [Theory]
+    [InlineData("touch /data/new", "touch: cannot touch '/data/new': Read-only file system\n")]
+    [InlineData("touch /data/x /tmp/x", "touch: cannot touch '/data/x': Read-only file system\n")]
+    [InlineData("mkdir /data/d", "mkdir: cannot create directory ‘/data/d’: Read-only file system\n")]
+    [InlineData("rm -f /data/x", "rm: cannot remove '/data/x': Read-only file system\n")]
+    [InlineData("echo b > /data/x", "bash: /data/x: Read-only file system\n")]
+    [InlineData("echo b >> /data/new", "bash: /data/new: Read-only file system\n")]
+    [InlineData("chmod 700 /data/x", "chmod: changing permissions of '/data/x': Read-only file system\n")]
+    [InlineData("chown student /data/x", "chown: changing ownership of '/data/x': Read-only file system\n")]
+    [InlineData("cp /etc/hosts /data/", "cp: cannot create regular file '/data/hosts': Read-only file system\n")]
+    [InlineData("ln -s x /data/b", "ln: failed to create symbolic link '/data/b': Read-only file system\n")]
+    [InlineData("mv /data/x /data/y", "mv: cannot move '/data/x' to '/data/y': Read-only file system\n")]
+    public void Nothing_changes_on_a_filesystem_that_is_mounted_read_only(string line, string error)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("mkfs.xfs -q /dev/vdb; mkdir /data; mount /dev/vdb /data; echo a > /data/x; mount -o remount,ro /data");
+        SimCommands.Result said = shell.Run(line);
+        said.Code.Should().Be(1);
+        said.Error.Should().Be(error);
+        shell.Run("mount -o remount,rw /data; ls /data; cat /data/x").Output.Should().Be("x\na\n");
     }
 
     [Fact]
@@ -249,4 +365,119 @@ public sealed class SimRhcsaCompareTests
     [InlineData("# note\\nabc * * * * x", "2: bad minute")]
     public void Crontab_names_the_line_the_real_one_names(string table, string said) =>
         AsRoot($"printf '{table}\\n' > /tmp/j; crontab /tmp/j").Should().Contain($"\"/tmp/j\":{said}\r\nInvalid crontab file, can't install.");
+
+    [Theory]
+    [InlineData("printf 'Tq9-vLm2x\\nTq9-vLm2x\\n' | sudo passwd ann")]
+    [InlineData("bash -c 'printf \"Tq9-vLm2x\\nTq9-vLm2x\\n\" | passwd ann'")]
+    public void A_password_can_come_through_a_pipe(string line)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("useradd ann");
+        shell.Run(line).Code.Should().Be(0);
+        shell.Run("passwd -S ann").Output.Should().StartWith("ann P ");
+        shell.Run("bash -c 'echo Tq9-vLm2x | su - ann -c whoami'").Output.Should().Be("ann\n");
+    }
+
+    [Fact]
+    public void With_noclobber_a_file_is_only_replaced_on_purpose()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("set -o noclobber; echo a > /tmp/f");
+        SimCommands.Result refused = shell.Run("echo b > /tmp/f");
+        refused.Code.Should().Be(1);
+        refused.Error.Should().Be("bash: /tmp/f: cannot overwrite existing file\n");
+        shell.Run("echo c >> /tmp/f; cat /tmp/f; echo d > /dev/null").Output.Should().Be("a\nc\n");
+        shell.Run("echo d >| /tmp/f; cat /tmp/f").Output.Should().Be("d\n");
+        shell.Run("set +C; echo e > /tmp/f; cat /tmp/f").Output.Should().Be("e\n");
+    }
+
+    [Fact]
+    public void Read_waits_for_a_line_at_the_prompt()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("read -p 'Name: ' first rest; echo \"[$first][$rest]\"").Output.Should().BeEmpty();
+        shell.Waiting.Should().Be("Name: ");
+        shell.Answer("Ann B  Lee").Output.Should().Be("[Ann][B  Lee]\n");
+        shell.Run("echo $first").Output.Should().Be("Ann\n");
+        shell.Run("read -sp 'Password: ' word");
+        shell.Secret.Should().BeTrue();
+        shell.Answer("abc");
+        shell.Run("echo $word").Output.Should().Be("abc\n");
+    }
+
+    [Theory]
+    [InlineData("Europe/Berlin", "CET", "CEST")]
+    [InlineData("America/New_York", "EST", "EDT")]
+    [InlineData("Asia/Dubai", "+04", "+04")]
+    [InlineData("Australia/Sydney", "AEDT", "AEST")]
+    [InlineData("UTC", "UTC", "UTC")]
+    public void A_time_zone_has_its_short_name(string zone, string january, string july)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run($"timedatectl set-timezone {zone}");
+        shell.Run("date -d '2027-01-05 12:00' '+%H:%M %Z'; date -d '2027-07-05 12:00' '+%H:%M %Z'").Output.Should().Be($"12:00 {january}\n12:00 {july}\n");
+        shell.Run("timedatectl").Output.Should().MatchRegex($@"Time zone: {zone} \((\+04|[A-Z]+), [+-]\d{{4}}\)");
+    }
+
+    [Fact]
+    public void Without_a_home_folder_a_login_stays_where_it_was()
+    {
+        SimCommands.Result said = OnPracticeServer().Run("useradd -M nohome; cd /etc; su - nohome -c pwd");
+        said.Output.Should().Be("/etc\n");
+        said.Error.Should().Be("su: warning: cannot change directory to /home/nohome: No such file or directory\n");
+    }
+
+    [Fact]
+    public void Security_labels_line_up_in_a_listing()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("ls -Z /etc/hosts /etc/shadow").Output.Should().Be("system_u:object_r:net_conf_t:s0 /etc/hosts\n  system_u:object_r:shadow_t:s0 /etc/shadow\n");
+        shell.Run("ls -lZ /etc/hosts /etc/shadow").Output.Should().Contain("system_u:object_r:shadow_t:s0   ");
+    }
+
+    [Fact]
+    public void Rsyslog_follows_rules_in_the_old_and_the_new_form()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("grep -v '^#' /etc/rsyslog.conf | grep -c /var/log").Output.Should().Be("6\n");
+        shell.Run("echo 'local3.* /var/log/old.log' > /etc/rsyslog.d/a.conf; echo 'local4.err action(type=\"omfile\" file=\"/var/log/new.log\")' > /etc/rsyslog.d/b.conf; systemctl restart rsyslog");
+        shell.Run("logger -p local3.info one; logger -p local4.err two; logger -p local4.info three; logger -p cron.info four");
+        shell.Run("true");
+        shell.Run("cat /var/log/old.log").Output.Should().EndWith("one\n");
+        shell.Run("cat /var/log/new.log").Output.Should().EndWith("two\n").And.NotContain("three");
+        shell.Run("cat /var/log/cron").Output.Should().Contain("four\n");
+    }
+
+    [Theory]
+    [InlineData("tree t", "t\n├── a\n│   ├── lx -> x\n│   └── x\n└── c\n    └── y\n\n3 directories, 3 files\n")]
+    [InlineData("tree -L 1 t", "t\n├── a\n└── c\n\n3 directories, 0 files\n")]
+    [InlineData("tree -pug --noreport t/c", "[drwxr-xr-x root     root    ]  t/c\n└── [-rw-r--r-- root     root    ]  y\n")]
+    [InlineData("tree -P 'x*' -f t", "t\n├── t/a\n│   └── t/a/x\n└── t/c\n\n3 directories, 1 file\n")]
+    [InlineData("tree -d t", "t\n├── a\n└── c\n\n3 directories\n")]
+    public void Tree_draws_what_the_real_one_draws(string line, string drawn)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("dnf -y -q install tree; cd /tmp; mkdir -p t/a t/c; touch t/a/x t/c/y; ln -s x t/a/lx");
+        shell.Run(line).Output.Should().Be(drawn);
+    }
+
+    [Fact]
+    public void Shared_memory_is_empty_after_a_restart()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("echo a > /dev/shm/x; ls /dev/shm").Output.Should().Be("x\n");
+        lab.Machine.Reboot();
+        shell.Run("ls -ld /dev/shm; ls /dev/shm").Output.Should().StartWith("drwxrwxrwt").And.NotContain("x\n");
+    }
+
+    [Fact]
+    public void Semodule_lists_the_modules_of_the_policy()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("semodule -l | wc -l").Output.Should().Be("365\n");
+        shell.Run("semodule -l | head -2").Output.Should().Be("abrt\naccountsd\n");
+        shell.Run("semodule -r nosuch").Code.Should().Be(1);
+    }
 }

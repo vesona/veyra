@@ -74,8 +74,8 @@ public sealed partial class SimCommands
     private bool NeedsFullShell(string line) => (_options.Length > 0 && !TakesTheTerminal(line)) || BashInput.HasHereDocument(line) || ShellText.BeyondPrompt(line)
         || ChangedParameter().IsMatch(Quoted().Replace(line, "''"))
         || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || ShellOnly.Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
-        || (_declarations.Length > 0 && Declared().Matches(_declarations).Any(d => Regex.IsMatch(line, $@"\b{d.Groups["name"].Value}\b", RegexOptions.None, TimeSpan.FromMilliseconds(100))))
-        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, TimeSpan.FromMilliseconds(100))));
+        || (_declarations.Length > 0 && Declared().Matches(_declarations).Any(d => Regex.IsMatch(line, $@"\b{d.Groups["name"].Value}\b", RegexOptions.None, SimMachine.LongestMatch)))
+        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
 
     // Programs that ask questions or fill the screen only work from the prompt itself.
     private static bool TakesTheTerminal(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w is "sudo" || w.StartsWith('-')).FirstOrDefault()

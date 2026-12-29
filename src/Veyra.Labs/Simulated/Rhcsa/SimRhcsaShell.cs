@@ -63,6 +63,7 @@ public sealed partial class SimCommands
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
         LacksPackage(command) ? Fail($"bash: {command}: command not found", 127)
         : RhcsaHelp(command, args)
+        ?? OnReadOnly(command, args, stdin, user)
         ?? RhcsaMore(command, args, stdin, user)
         ?? RhcsaLogins(command, args, stdin, user)
         ?? Session(command, args, user)

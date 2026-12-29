@@ -68,6 +68,7 @@ public sealed partial class SimCommands
             // The redirection belongs to the calling shell, so sudo does not elevate it, and it is opened before the command runs.
             var append = op.EndsWith(">>", StringComparison.Ordinal);
             if (CannotWrite(path, user, append) is { } refused) return Fail($"bash: {name}: {refused}");
+            if (_noclobber && !append && path != "/dev/null" && machine.Files.ContainsKey(Follow(path))) return Fail($"bash: {name}: cannot overwrite existing file");
             opened.Add((path, append));
             var target = new Stream(Sink.File, path, append);
             if (op.StartsWith('&')) output = error = target;
@@ -140,6 +141,7 @@ public sealed partial class SimCommands
     {
         if (path == "/dev/null") return null;
         path = Follow(path);
+        if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
         if (machine.Files.TryGetValue(path, out var file))
             return file.IsDirectory ? "Is a directory" : !Reachable(path, user) || !machine.Allows(file, user, 2) ? "Permission denied"
                 : file.Attributes.Contains('i') || (!append && file.Attributes.Contains('a')) ? "Operation not permitted" : null;
@@ -240,7 +242,7 @@ public sealed partial class SimCommands
             }
             else expression.Append(c == StarMark ? ".*" : c == AnyMark ? "." : Regex.Escape(c == SetMark ? "[" : c.ToString()));
         }
-        return new(expression.Append(@"\z").ToString(), RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
+        return new(expression.Append(@"\z").ToString(), RegexOptions.Singleline, SimMachine.LongestMatch);
     }
 
     // "~" is your own home and "~name" somebody else's. A name nobody has stays as it was typed.

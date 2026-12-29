@@ -26,7 +26,7 @@ public sealed partial class SimMachine
     // ---- the text of a unit --------------------------------------------------------------------
 
     /// <summary>The drop-in files of a unit, in the order systemd reads them.</summary>
-    internal List<string> DropInsOf(string unit) => [.. new[] { VendorUnits, UnitFolder, ControlFolder }
+    internal List<string> DropInsOf(string unit) => [.. new[] { VendorUnits, LocalUnits, UnitFolder, ControlFolder }
         .SelectMany(folder => Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))];
 
     private string UnitTextOnDisk(string unit)

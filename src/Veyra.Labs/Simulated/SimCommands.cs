@@ -117,7 +117,7 @@ public sealed partial class SimCommands(SimMachine start)
             var rest = Interpret(line[(cut + 1)..].Trim(), user);
             return new Result(started.Output + rest.Output, rest.Code, started.Error + rest.Error);
         }
-        if (machine.IsRhcsa && (AskSudoFirst(line, user, input) ?? FullShell(line, user)) is { } full) return full;
+        if (machine.IsRhcsa && (AskSudoFirst(line, user, input) ?? WordOfThePrompt(line, user) ?? FullShell(line, user)) is { } full) return full;
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;
@@ -282,7 +282,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "cp":
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
+                var links = Has("L", "--dereference") ? false : Has("rRadP", "--recursive", "--archive", "--no-dereference");
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin));
                 var copied = Told(command, flags, operands, () => Copy(operands, user, how));
                 // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
                 if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
@@ -502,6 +503,7 @@ public sealed partial class SimCommands(SimMachine start)
             if (!machine.IsRhcsa && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
+            if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
             if (machine.Files.TryGetValue(path, out var file))
             {
@@ -532,6 +534,8 @@ public sealed partial class SimCommands(SimMachine start)
         foreach (var path in paths)
         {
             var (content, error) = path == "-" ? (stdin, null) : Read(Full(path), user);
+            // Full takes the "/" off, but "file/" asks for a folder.
+            if (error is null && path.EndsWith('/')) error = "Not a directory";
             if (error is null) output.Append(content);
             else errors.Append($"{tool}: {path}: {error}\n");
         }

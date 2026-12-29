@@ -101,7 +101,7 @@ public sealed partial class SimCommands
             if (parents && !isFolder && MakeDirectory(["-p", Parent(Full(into))], user) is { Code: not 0 } no) return no;
             foreach (var source in operands.Take(operands.Count - 1))
             {
-                if (Copy([source, into], user, new CopyHow(false, preserve, new Replacing(Replace.Yes, false))) is { Code: not 0 } failed)
+                if (Copy([source, into], user, new CopyHow(false, preserve, false, new Replacing(Replace.Yes, false))) is { Code: not 0 } failed)
                     return Fail(failed.Error.TrimEnd().Replace("cp:", "install:", StringComparison.Ordinal));
                 var placed = isFolder ? into.TrimEnd('/') + "/" + LastPart(source) : into;
                 made.Add(placed);
@@ -120,7 +120,7 @@ public sealed partial class SimCommands
     // The path a copy went to, as it follows from what was typed: a file in a folder that was named, or the name itself.
     private string Shown(string target, string given) => Follow(Full(given)) == Parent(target) ? given.TrimEnd('/') + "/" + LastPart(target) : given;
 
-    private sealed record CopyHow(bool Recursive, bool Preserve, Replacing Replacing);
+    private sealed record CopyHow(bool Recursive, bool Preserve, bool KeepLinks, Replacing Replacing);
 
     // "cp -t FOLDER FILE...": the same words with the folder at the end, or null when -t is not given.
     private static List<string>? FolderFirst(List<string> args)
@@ -144,8 +144,8 @@ public sealed partial class SimCommands
             var each = operands.Take(operands.Count - 1).Select(o => Copy([o, operands[^1]], user, how)).ToList();
             return new Result("", each.Max(r => r.Code), string.Concat(each.Select(r => r.Error)));
         }
-        // With -r and -a a link is copied as a link.
-        if (how.Recursive && !operands[0].EndsWith('/') && machine.Files.TryGetValue(Full(operands[0]), out var asLink) && asLink.Link is not null)
+        // With -r, -a, -d and -P a link is copied as a link.
+        if (how.KeepLinks && !operands[0].EndsWith('/') && machine.Files.TryGetValue(Full(operands[0]), out var asLink) && asLink.Link is not null)
         {
             var place = Follow(Full(operands[1]));
             var name = machine.Files.TryGetValue(place, out var within) && within.IsDirectory ? $"{operands[1].TrimEnd('/')}/{operands[0].Split('/')[^1]}" : operands[1];
@@ -194,7 +194,8 @@ public sealed partial class SimCommands
             KeepBackup(Follow(target), Shown(target, operands[1]));
             there = machine.Files.ContainsKey(Follow(target));
         }
-        if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{operands[1]}': {why}");
+        var named = at is { IsDirectory: true } ? $"{operands[1].TrimEnd('/')}/{LastPart(operands[0])}" : operands[1];
+        if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{named}': {why}");
         if (target == "/dev/null") return new Result("");
         // A file made by dd or fallocate has a length but no kept bytes, so the copy is given its length too.
         machine.Files[Follow(target)].Size = machine.Files[source].Size;
