@@ -52,10 +52,12 @@ public sealed partial class SimCommands
             if (verbose) said.Append(before == after ? $"mode of '{name}' retained as {after}\n" : $"mode of '{name}' changed from {before} to {after}\n");
         }
         static string Described(SimFile file) => $"{Convert.ToString(file.Mode, 8).PadLeft(4, '0')} ({Symbolic(file)[1..]})";
+        // As GNU chmod does, one name that fails does not stop the others.
+        var errors = new StringBuilder();
         foreach (var (name, file) in Targets(args.Skip(1), recursive))
         {
-            if (file is null) return Fail($"chmod: cannot access '{name}': No such file or directory");
-            if (user != "root" && file.Owner != user) return Fail($"chmod: changing permissions of '{name}': Operation not permitted");
+            if (file is null) { errors.Append($"chmod: cannot access '{name}': No such file or directory\n"); continue; }
+            if (user != "root" && file.Owner != user) { errors.Append($"chmod: changing permissions of '{name}': Operation not permitted\n"); continue; }
             if (OctalMode().IsMatch(spec))
             {
                 // As GNU chmod does, a directory keeps its set-user-ID and set-group-ID bits unless a fifth digit clears them.
@@ -94,7 +96,7 @@ public sealed partial class SimCommands
             }
             Change(name, file, mode);
         }
-        return new Result(said.ToString());
+        return new Result(said.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
     private Result Chown(string command, List<string> operands, string user, bool recursive)
@@ -107,17 +109,22 @@ public sealed partial class SimCommands
         if (command == "chown" && spec.Length > 1 && group == "") group = owner;
         if (owner != "" && !machine.UserExists(owner)) return Fail($"{command}: invalid user: ‘{operands[0]}’");
         if (group != "" && !machine.GroupExists(group)) return Fail($"{command}: invalid group: ‘{operands[0]}’");
+        var errors = new StringBuilder();
         foreach (var (name, file) in Targets(operands.Skip(1), recursive))
         {
-            if (file is null) return Fail($"{command}: cannot access '{name}': No such file or directory");
+            if (file is null) { errors.Append($"{command}: cannot access '{name}': No such file or directory\n"); continue; }
             // Only root gives a file away. Its owner may hand it to another of their own groups.
             var allowed = user == "root" || (file.Owner == user && (owner == "" || owner == user)
                 && (group == "" || group == file.Group || machine.GroupsOf(user).Contains(group)));
-            if (!allowed) return Fail($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted");
+            if (!allowed)
+            {
+                errors.Append($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted\n");
+                continue;
+            }
             if (owner != "") file.Owner = owner;
             if (group != "") file.Group = group;
         }
-        return new Result("");
+        return new Result("", errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
     /// <summary>The permission bits "u+s", "o+w" or "go=r" name, or null when it is not written that way.</summary>

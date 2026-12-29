@@ -157,13 +157,15 @@ public sealed partial class SimCommands
         return null;
     }
 
+    private const string NoRestart =
+        "the simulated server does not restart. The checks read what the next start would use: /etc/fstab and the default target.";
+
     /// <summary>The verbs about which target the server starts into.</summary>
     private Result TargetVerb(List<string> operands, string user)
     {
         var verb = operands[0];
         if (verb == "get-default") return new Result(machine.DefaultTargetName + "\n");
-        if (verb == "reboot")
-            return Fail("systemctl: the simulated server does not restart. The checks read what the next start would use: /etc/fstab and the default target.");
+        if (verb == "reboot") return Fail($"systemctl: {NoRestart}");
         if (user != "root") return Fail($"Failed to {verb}: Interactive authentication required.");
         var target = verb == "default" ? "default.target" : operands.ElementAtOrDefault(1) ?? "";
         // As systemd does, a name without a suffix is taken to be a target, and default.target stands for the chosen one.
