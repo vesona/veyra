@@ -25,7 +25,9 @@ public sealed partial class SimCommands
         {
             if (Pending is not { } question) return new Result("");
             Pending = null;
+            _toTerminal = Interactive;
             var result = question.Answer(line);
+            _toTerminal = false;
             _status = result.Code;
             return result;
         }
