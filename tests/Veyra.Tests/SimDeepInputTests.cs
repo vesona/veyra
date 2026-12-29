@@ -52,6 +52,33 @@ public class SimDeepInputTests
     }
 
     [Fact]
+    public void Very_deep_folders_do_not_use_up_the_stack_or_the_memory()
+    {
+        SimCommands shell = new(new SimMachine()) { Interactive = false };
+        shell.Run("w=a/a/a/a/a/a/a/a/");
+        for (int i = 0; i < 7; i++)
+        {
+            shell.Run("w=\"$w$w\"").Code.Should().Be(0);
+        }
+
+        // 1,024 folders are fine, and 32,768 are not.
+        shell.Run("mkdir -p deep/$w").Code.Should().Be(0);
+        foreach (string line in new[] { "find deep", "ls -R deep", "du deep", "chmod -R 700 deep", "cp -r deep other", "grep -r x deep", "rm -r other", "rm -r deep" })
+        {
+            shell.Run(line).Error.Should().NotContain("cannot run this", line);
+            shell.Run("echo still here").Output.Should().Be("still here\n");
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            shell.Run("w=\"$w$w\"").Code.Should().Be(0);
+        }
+
+        shell.Run("mkdir -p $w").Error.Should().Contain("File name too long");
+        shell.Run("echo still here").Output.Should().Be("still here\n");
+    }
+
+    [Fact]
     public void Braces_side_by_side_do_not_fill_the_memory()
     {
         string words = string.Concat(Enumerable.Repeat("{a,b}", 40));

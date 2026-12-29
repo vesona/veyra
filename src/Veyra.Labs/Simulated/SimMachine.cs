@@ -196,8 +196,12 @@ public sealed partial class SimMachine
 
     public static int Octal(string mode) => Convert.ToInt32(mode, 8);
 
+    /// <summary>As on Linux. Each folder on the way is kept under its whole path, so a very long one would fill the memory.</summary>
+    internal const int LongestPath = 4096;
+
     public void Put(string path, string content, string owner = "root", string group = "root", string mode = "644")
     {
+        if (path.Length > LongestPath) throw new PathTooLongException();
         var parent = path[..path.LastIndexOf('/')];
         for (var i = 1; i <= parent.Length; i++)
             if ((i == parent.Length || parent[i] == '/') && !Files.ContainsKey(parent[..i]))

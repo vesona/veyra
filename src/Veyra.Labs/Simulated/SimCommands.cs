@@ -81,6 +81,8 @@ public sealed partial class SimCommands(SimMachine start)
         RegexMatchTimeoutException => $"{command}: this pattern takes too long to match on the simulated server",
         ArgumentException => $"{command}: invalid pattern or argument",
         OverflowException => $"{command}: number too large",
+        PathTooLongException => $"{command}: File name too long",
+        InsufficientExecutionStackException => $"{command}: these folders go too deep for the simulated server",
         _ => $"{command}: the simulated server cannot run this",
     };
 
@@ -507,8 +509,13 @@ public sealed partial class SimCommands(SimMachine start)
         return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], IsFolder(p)));
     }
 
-    public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+    public IEnumerable<string> Children(string directory)
+    {
+        // Every command that walks folders asks this at each level, from inside the level above. Very deep ones would use up
+        // the stack, which ends the whole app. This stops first, with an error that is caught.
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        return machine.Files.Keys.Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+    }
 
     // ---- errors and lines --------------------------------------------------------------------
 
