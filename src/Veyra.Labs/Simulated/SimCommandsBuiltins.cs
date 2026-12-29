@@ -31,11 +31,13 @@ public sealed partial class SimCommands
         var errors = new StringBuilder();
         foreach (var name in args)
         {
-            if (ShellBuiltins.Contains(name)) output.Append(terse ? "builtin\n" : $"{name} is a shell builtin\n");
+            if (machine.IsRhcsa && Nesting == 0 && _aliases.TryGetValue(name, out var alias))
+                output.Append(terse ? "alias\n" : $"{name} is aliased to `{alias}'\n");
+            else if (ShellBuiltins.Contains(name)) output.Append(terse ? "builtin\n" : $"{name} is a shell builtin\n");
             else if (Program(name, user) is { } path) output.Append(terse ? "file\n" : $"{name} is {path}\n");
             else if (!terse) errors.Append($"bash: type: {name}: not found\n");
         }
-        var missing = args.Count(a => !ShellBuiltins.Contains(a) && Program(a, user) is null);
+        var missing = args.Count(a => !ShellBuiltins.Contains(a) && !(machine.IsRhcsa && _aliases.ContainsKey(a)) && Program(a, user) is null);
         return new Result(output.ToString(), args.Count > 0 && missing == 0 ? 0 : 1, errors.ToString());
     }
 

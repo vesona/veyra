@@ -31,7 +31,8 @@ public sealed partial class SimTerminal
         }
 
         IEnumerable<string> found;
-        if (words.Count == 0 && !word.Contains('/')) found = word.Length == 0 ? []
+        if (_machine.IsRhcsa && PracticeCompletions(words, word, sudo) is { } practice) found = practice;
+        else if (words.Count == 0 && !word.Contains('/')) found = word.Length == 0 ? []
             : _commands.Machine.IsRhcsa ? Commands.Concat(SimCommands.PracticeServerNames).Distinct().Order(StringComparer.Ordinal) : Commands;
         else if (words is ["systemctl"]) found = Verbs;
         else if (words is ["systemctl", ..] && !word.StartsWith('-') || words is [.., "-u"] && words[0] == "journalctl") found = UnitNames();
@@ -99,6 +100,8 @@ public sealed partial class SimTerminal
             return;
         }
         if (matches.Count == 0) return;
+        // As bash on a real server, a word that can only be one thing is finished with a space.
+        if (_machine.IsRhcsa && matches is [var only] && only[^1] is not ('/' or '=')) matches = [only + " "];
         var common = Common(matches);
         if (common.Length > word.Length) Insert(common[word.Length..]);
         else if (matches.Count > 1)

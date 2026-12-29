@@ -73,6 +73,7 @@ public sealed partial class SimCommands
             else if (op.StartsWith('2')) error = target;
             else output = target;
         }
+        if (machine.IsRhcsa) ExpandAlias(args);
         // Every file named is made, or emptied unless it is appended to, before the command runs.
         foreach (var (path, append) in opened)
             if (path == "/dev/null") continue;

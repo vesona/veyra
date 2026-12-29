@@ -93,7 +93,7 @@ public sealed partial class SimTerminal : ITerminalSession
         return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
     }
 
-    private int PromptWidth() => _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
+    private int PromptWidth() => _more is not null ? 2 : _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
         : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
 
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
@@ -116,6 +116,7 @@ public sealed partial class SimTerminal : ITerminalSession
     {
         if (_commands.Pending is { } asking) return asking.Prompt;
         if (_atLines is not null) return "at> ";
+        if (_more is not null) return "> ";
         if (_commands.ProgramPrompt is { } waiting) return waiting;
         if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
@@ -164,6 +165,7 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private void Key(string key)
     {
+        if (_machine.IsRhcsa && SearchKey(key)) return;
         if (RhcsaKey(key)) return;
         switch (key)
         {
@@ -180,7 +182,7 @@ public sealed partial class SimTerminal : ITerminalSession
             case "\x1b[F" or "\x05": _cursor = _line.Length; Redraw(); break;
             case "\x1b[A": Recall(_historyAt - 1); break;
             case "\x1b[B": Recall(_historyAt + 1); break;
-            case "\x03": ClearGhost(); _commands.CancelQuestion(); _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
+            case "\x03": ClearGhost(); _commands.CancelQuestion(); _commands.EndWait(); _more = null; _line.Clear(); _cursor = 0; _cut = false; _output("^C\r\n" + Prompt()); break;
             case "\x0c": _output("\x1b[2J\x1b[H"); Redraw(); break;
             case "\x15": _line.Remove(0, _cursor); _cursor = 0; _cut = false; Redraw(); break;
             case "\t": if (_commands.Pending is null) Complete(); break;
@@ -220,7 +222,8 @@ public sealed partial class SimTerminal : ITerminalSession
     {
         ClearGhost();
         if (_commands.Pending is not null) { Answer(); return; }
-        var line = _line.ToString().Trim();
+        var typed = _line.ToString();
+        var line = typed.Trim();
         _line.Clear();
         _cursor = 0;
         _output("\r\n");
@@ -240,8 +243,14 @@ public sealed partial class SimTerminal : ITerminalSession
             _output((told.Output + told.Error).Replace("\n", "\r\n") + Prompt());
             return;
         }
-        if (line.Length > 0) _history.Add(line);
-        _historyAt = _history.Count;
+        if (_machine.IsRhcsa && !_commands.InRecovery && _atLines is null)
+        {
+            line = typed;
+            if (!Entered(ref line)) return;
+            line = line.Trim();
+        }
+        Remember(line);
+        _commands.TypedLines = _history;
         if (_commands.Machine.IsRhcsa && RhcsaSystemLine(line)) return;
 
         var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -275,7 +284,7 @@ public sealed partial class SimTerminal : ITerminalSession
                 _closed();
                 return;
             case "clear": _output("\x1b[2J\x1b[3J\x1b[H" + Prompt()); return;
-            case "history":
+            case "history" when !_machine.IsRhcsa:
                 _output(string.Concat(_history.Select((h, n) => $"{n + 1,5}  {h}\r\n")) + Prompt());
                 return;
         }

@@ -165,8 +165,16 @@ internal sealed class DiskSet
             var name = spec[(spec.LastIndexOfAny(['=', '/']) + 1)..].Trim('"');
             return All.SelectMany(d => d.Parts.Where(p => p.Name == name && name.Length > 0).Select(p => d.Name + p.Number)).FirstOrDefault() ?? "";
         }
+        if (spec.StartsWith("PARTUUID=", StringComparison.Ordinal) || spec.StartsWith("/dev/disk/by-partuuid/", StringComparison.Ordinal))
+        {
+            var id = spec[(spec.LastIndexOfAny(['=', '/']) + 1)..].Trim('"');
+            return All.SelectMany(disk => disk.Parts.Select(p => disk.Name + p.Number)).FirstOrDefault(p => PartUuid(p) == id) ?? "";
+        }
         return Short(spec);
     }
+
+    /// <summary>The partition's own id, the same every time for the same place on the same disk.</summary>
+    public static string PartUuid(string partition) => $"9a1c4e70-2d5b-4f08-9c3e-{(int)partition[2]:x2}{int.Parse(partition[3..], CultureInfo.InvariantCulture):x10}";
 
     private string Labelled(string label) => Signatures.FirstOrDefault(s => s.Value.Label == label && label.Length > 0).Key ?? "";
 

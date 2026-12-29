@@ -160,6 +160,12 @@ public sealed partial class SimCommands
             if (type is "xfs" or "vfat") tags.Add(("BLOCK_SIZE", "512"));
             if (type is "ext4" or "ext3") tags.Add(("BLOCK_SIZE", "4096"));
             tags.Add(("TYPE", type));
+            foreach (var disk in disks.All)
+                if (disk.Parts.FirstOrDefault(p => disk.Name + p.Number == device) is { } part)
+                {
+                    if (part.Name.Length > 0) tags.Add(("PARTLABEL", part.Name));
+                    tags.Add(("PARTUUID", DiskSet.PartUuid(device)));
+                }
             if (tag is not null) tags = [.. tags.Where(t => t.Item1 == tag)];
             if (tags.Count > 0) found.Add((path, tags));
         }
@@ -232,19 +238,31 @@ public sealed partial class SimCommands
             rows.Add([e.Source, e.Type, human ? Rounded(e.Size) : e.Size.ToString(CultureInfo.InvariantCulture), human ? Rounded(e.Used) : e.Used.ToString(CultureInfo.InvariantCulture),
                 human ? Rounded(e.Available) : e.Available.ToString(CultureInfo.InvariantCulture), Percent(e.Used, e.Available), e.Folder]);
         if (!types) rows = [.. rows.Select(r => r.Where((_, i) => i != 1).ToArray())];
-        return new Result(Table(rows));
+        return new Result(DfTable(rows, types));
+    }
+
+    // As coreutils lines df up: names to the left, numbers to the right.
+    private static string DfTable(IReadOnlyList<string[]> rows, bool types)
+    {
+        var count = rows[0].Length;
+        bool Left(int i) => i == 0 || i == count - 1 || types && i == 1;
+        var widths = Enumerable.Range(0, count).Select(i => Math.Max(i == 0 ? 14 : i == count - 1 ? 0 : types && i == 1 ? 4 : i == count - 2 ? 4 : 5, rows.Max(r => r[i].Length))).ToArray();
+        return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => Left(i) ? cell.PadRight(widths[i]) : cell.PadLeft(widths[i]))).TrimEnd() + "\n"));
     }
 
     private Result ExamFree(List<string> args)
     {
         var disks = machine.ReadDisks();
         var swap = machine.ActiveSwap().Sum(d => d == "/dev/vda3" ? 2048L * DiskSet.MiB : disks.Size(disks.Short(d)));
-        string Show(long bytes) => args.Contains("-h") || args.Contains("--human") ? (bytes == 0 ? "0B" : Binary(bytes, "BKMGT") + "i")
+        string Show(long bytes) => args.Contains("-h") || args.Contains("--human") ? (bytes == 0 ? "0B" : OneDecimal(Binary(bytes, "BKMGT")) + "i")
             : (bytes / (args.Contains("-m") ? DiskSet.MiB : 1024)).ToString(CultureInfo.InvariantCulture);
         return new Result("               total        used        free      shared  buff/cache   available\n"
             + $"Mem:    {Show(2048 * DiskSet.MiB),12}{Show(412 * DiskSet.MiB),12}{Show(1302 * DiskSet.MiB),12}{Show(8 * DiskSet.MiB),12}{Show(334 * DiskSet.MiB),12}{Show(1636 * DiskSet.MiB),12}\n"
             + $"Swap:   {Show(swap),12}{Show(0),12}{Show(swap),12}\n");
     }
+
+    // free writes "2.0G" where the others write "2G".
+    private static string OneDecimal(string size) => size.Length == 2 && char.IsAsciiDigit(size[0]) ? $"{size[0]}.0{size[1]}" : size;
 
     private Result SwapShow(List<string> args)
     {
