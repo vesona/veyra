@@ -419,12 +419,12 @@ public sealed partial class SimCommands
                         if (prefix < 0) return Fail(Bad($"invalid prefix '{split[1]}'; <1-{max}> allowed"), 2);
                         addresses.Add($"{split[0]}/{prefix}");
                     }
-                    value = string.Join(',', addresses);
+                    value = SimMachine.ShortIps(string.Join(',', addresses));
                     break;
                 case "gateway" or "dns":
                     foreach (var item in SimMachine.Listed(value))
                         if (!ValidIp(item, six)) return Fail(Bad($"invalid IP address: Invalid IPv{(six ? 6 : 4)} address '{item}'"), 2);
-                    value = string.Join(',', SimMachine.Listed(value));
+                    value = SimMachine.ShortIps(value);
                     break;
                 case "dns-search": value = string.Join(',', SimMachine.Listed(value)); break;
             }

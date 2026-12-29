@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Veyra.Tests.Labs;
 
-/// <summary>Starting the practice server in the rescue target from its own screen, as Rocky Linux 10.3 does it.</summary>
+/// <summary>What the objective check added: rescue mode from the server's own screen, the journal by time, IPv6 written in full.</summary>
 [Trait("Category", "Labs")]
 public sealed class SimRhcsaRescueTests
 {
@@ -89,5 +89,19 @@ public sealed class SimRhcsaRescueTests
         Assert.Equal("2030-05-31", shell.Run("date -d 2030-05-31 +%F").Output.Trim());
         Assert.Equal(shell.Run("date -d '-1 day' +%F").Output, shell.Run("date --date='1 day ago' +%F").Output);
         Assert.Contains("invalid date", shell.Run("date -d someday").Error);
+    }
+
+    [Fact]
+    public void An_IPv6_address_may_be_written_in_full()
+    {
+        SimMachine machine = new SimulatedLab().Machine;
+        machine.Apply(new StepSpec { Op = "rhcsa_network_profile", Args = new() { ["name"] = "lab-net", ["device"] = "enp2s0", ["address"] = "192.168.50.20/24" } });
+        SimCommands shell = new(machine);
+        const string Full = "fd00:0050:0000:0000:0000:0000:0000:";
+        shell.Run($"sudo nmcli connection modify lab-net ipv6.addresses {Full}0020/64 ipv6.gateway {Full}0001 ipv6.dns {Full}0001 ipv6.method manual");
+        shell.Run("sudo nmcli connection up lab-net");
+        Assert.Contains("fd00:50::20/64", shell.Run("ip -br address show enp2s0").Output);
+        Assert.Contains("via fd00:50::1 ", shell.Run("ip -6 route").Output);
+        Assert.Contains("nameserver fd00:50::1\n", shell.Run("cat /etc/resolv.conf").Output);
     }
 }

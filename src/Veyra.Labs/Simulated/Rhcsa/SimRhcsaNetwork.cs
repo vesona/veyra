@@ -125,9 +125,16 @@ public sealed partial class SimMachine
                 }
                 else value = value.TrimEnd(';');
                 var had = settings.GetValueOrDefault($"{section}.addresses");
+                value = ShortIps(value);
                 settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
             }
-            else settings[$"{section}.{key}"] = key is "dns" or "dns-search" ? value.TrimEnd(';').Replace(';', ',') : value;
+            else settings[$"{section}.{key}"] = key switch
+            {
+                "dns" => ShortIps(value.Replace(';', ',')),
+                "dns-search" => value.TrimEnd(';').Replace(';', ','),
+                "gateway" => ShortIps(value),
+                _ => value,
+            };
         }
         if (settings.GetValueOrDefault("connection.autoconnect") is "false" or "no") settings["connection.autoconnect"] = "no";
         settings.TryAdd("connection.id", path[ProfileFolder.Length..^".nmconnection".Length]);
@@ -166,6 +173,13 @@ public sealed partial class SimMachine
     }
 
     internal static IEnumerable<string> Listed(string? list) => (list ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A list of addresses as NetworkManager shows them: IPv6 in its short form, however it was typed.</summary>
+    internal static string ShortIps(string list) => string.Join(',', Listed(list).Select(item =>
+    {
+        var parts = item.Split('/', 2);
+        return parts[0].Contains(':') && IPAddress.TryParse(parts[0], out var ip) ? string.Join('/', [ip.ToString(), .. parts[1..]]) : item;
+    }));
 
     internal static bool Fits(IReadOnlyDictionary<string, string> profile, string device) =>
         !profile.TryGetValue("connection.interface-name", out var wanted) || wanted.Length == 0 || wanted == device;
