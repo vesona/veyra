@@ -41,8 +41,9 @@ public sealed partial class SimMachine
         return [.. found.OrderBy(p => p.Pid)];
     }
 
+    // One line for each value, so a command typed over several lines is written on one.
     internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
-        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
 
     private int NextPid()
     {

@@ -66,4 +66,14 @@ public sealed class SimRhcsaServiceTests
         shell.Run("kill -9 $(pidof crond); systemctl is-failed crond").Output.Should().Be("failed\n");
         shell.Run("systemctl stop atd; systemctl is-failed atd").Output.Should().Be("inactive\n");
     }
+
+    [Fact]
+    public void A_command_typed_over_two_lines_does_not_break_the_list_of_processes()
+    {
+        SimCommands shell = Root("/usr/bin/true");
+        shell.Run("sleep 500 'first\npid=7' &");
+        SimCommands.Result list = shell.Run("ps aux");
+        list.Error.Should().BeEmpty();
+        list.Output.Should().Contain("sleep 500 first pid=7").And.Contain("systemd");
+    }
 }
