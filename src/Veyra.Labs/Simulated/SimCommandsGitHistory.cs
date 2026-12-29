@@ -24,16 +24,23 @@ public sealed partial class SimCommands
         var messages = new List<string>();
         var all = false;
         var keep = false;
+        var quiet = false;
+        // Short options may be written together, as in -qam, and m takes the rest of the word or the next one.
         for (var i = 0; i < args.Count; i++)
-            if (args[i] is "-a" or "--all") all = true;
+            if (args[i] == "--all") all = true;
+            else if (args[i] == "--quiet") quiet = true;
             else if (args[i] == "--no-edit") keep = true;
-            else if (args[i] is "-m" or "--message" or "-am")
+            else if (args[i].StartsWith("--message=", StringComparison.Ordinal)) messages.Add(args[i]["--message=".Length..]);
+            else if (args[i] == "--message" || args[i] is ['-', not '-', ..] && args[i][1..].TrimStart('a', 'q').StartsWith('m'))
             {
-                all |= args[i] == "-am";
-                if (i + 1 >= args.Count) return Fail("error: switch `m' requires a value", 129);
-                messages.Add(args[++i]);
+                var at = args[i] == "--message" ? args[i].Length : args[i].IndexOf('m') + 1;
+                if (args[i] != "--message") (all, quiet) = (all || args[i][..at].Contains('a'), quiet || args[i][..at].Contains('q'));
+                if (at < args[i].Length) messages.Add(args[i][at..]);
+                else if (i + 1 >= args.Count) return Fail("error: switch `m' requires a value", 129);
+                else messages.Add(args[++i]);
             }
-            else if (args[i].StartsWith("-m", StringComparison.Ordinal)) messages.Add(args[i][2..]);
+            else if (args[i] is ['-', not '-', ..] && args[i][1..].All(c => c is 'a' or 'q'))
+                (all, quiet) = (all || args[i].Contains('a'), quiet || args[i].Contains('q'));
             else return Fail($"git: the simulated server only has git commit with -a, -m and --no-edit, not {args[i]}", 129);
         var repo = git.Repo;
         if (repo.Unmerged.Count > 0 && !all)
@@ -59,7 +66,7 @@ public sealed partial class SimCommands
         var commit = repo.Save(index, parents, who!, GitNow(), message);
         repo.MoveHead(commit.Id);
         EndMerge(repo);
-        return new Result(Committed(repo, commit, head, dated: reverting));
+        return new Result(quiet ? "" : Committed(repo, commit, head, dated: reverting));
     }
 
     private static void EndMerge(SimGitRepo repo)
@@ -230,6 +237,9 @@ public sealed partial class SimCommands
         var repo = git.Repo;
         var staged = args.Remove("--staged") | args.Remove("--cached");
         var stat = args.Remove("--stat");
+        var quiet = args.Remove("--quiet");
+        // Both answer with the exit code: 1 when there is a difference.
+        var answers = args.Remove("--exit-code") | quiet;
         var names = new List<string>();
         var specs = new List<string>();
         for (var i = 0; i < args.Count; i++)
@@ -273,7 +283,8 @@ public sealed partial class SimCommands
         }
         foreach (var extra in old.Keys.Where(k => !Wanted(k)).ToList()) old.Remove(extra);
         foreach (var extra in now.Keys.Where(k => !Wanted(k)).ToList()) now.Remove(extra);
-        if (stat) return new Result(Stat(repo, old, now, read));
-        return new Result(combined + Patch(repo, old, now, Wanted, read));
+        var shown = stat ? Stat(repo, old, now, read) : combined + Patch(repo, old, now, Wanted, read);
+        var differs = answers && (combined.Length > 0 || Patch(repo, old, now, Wanted, read).Length > 0);
+        return new Result(quiet ? "" : shown, differs ? 1 : 0);
     }
 }

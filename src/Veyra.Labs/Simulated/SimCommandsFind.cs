@@ -167,6 +167,7 @@ public sealed partial class SimCommands
                 case "-readable" or "-writable" or "-executable": _at++; return AccessTest(option);
                 case "-delete": _at++; _hasAction = _depthFirst = true; return Delete;
                 case "-exec" or "-execdir" or "-ok": return Exec(option);
+                case "-printf": return PrintFormat();
                 case "-maxdepth" or "-mindepth" or "-name" or "-iname" or "-path" or "-wholename" or "-ipath" or "-type" or "-user" or "-group"
                     or "-perm" or "-size" or "-mtime" or "-mmin" or "-atime" or "-amin" or "-ctime" or "-cmin" or "-newer":
                     return WithValue(option);
@@ -194,6 +195,33 @@ public sealed partial class SimCommands
             }
             machine.Files.Remove(f.Path);
             return true;
+        }
+
+        // -printf: the fields of a file that scripts ask for, with \n and \t read as a new line and a tab.
+        private Func<Found, bool>? PrintFormat()
+        {
+            if (_at + 1 >= _words.Count) return Wrong("find: missing argument to `-printf'");
+            var format = _words[_at + 1].Replace("\\n", "\n", StringComparison.Ordinal).Replace("\\t", "\t", StringComparison.Ordinal);
+            if (Regex.Match(format, "%(?![pPfhsugm%])") is { Success: true })
+                return Wrong("find: the simulated server's -printf has %p, %P, %f, %h, %s, %u, %g, %m and %%");
+            _at += 2;
+            _hasAction = true;
+            return f =>
+            {
+                _output.Append(Regex.Replace(format, "%(.)", m => m.Groups[1].Value[0] switch
+                {
+                    'p' => f.Shown,
+                    'P' => f.Depth == 0 ? "" : string.Join('/', f.Shown.Split('/')[^f.Depth..]),
+                    'f' => f.Name,
+                    'h' => f.Shown.LastIndexOf('/') is var slash && slash < 0 ? "." : f.Shown[..slash],
+                    's' => shell.Bytes(f.File).ToString(CultureInfo.InvariantCulture),
+                    'u' => f.File.Owner,
+                    'g' => f.File.Group,
+                    'm' => Convert.ToString(f.File.Mode & 0xFFF, 8),
+                    _ => "%",
+                }));
+                return true;
+            };
         }
 
         // Runs a command line and keeps what it prints. Returns its exit status.

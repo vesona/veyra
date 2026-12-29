@@ -6,7 +6,7 @@ namespace Veyra.Labs.Simulated;
 
 /// <summary>
 /// awk as people use it on a server: patterns and actions, fields, variables, arrays, sums, print and printf,
-/// "if" and the two kinds of "for". No functions of your own, no getline and no redirection.
+/// "if", "?:", "while" and the two kinds of "for". No functions of your own, no getline and no redirection.
 /// </summary>
 public sealed partial class SimCommands
 {
@@ -42,7 +42,13 @@ public sealed partial class SimCommands
         if (interpreter.ReadsInput)
             source = Input(files, stdin, user, n => $"awk: cannot open {n}", 2);
         var errors = source.Error.Replace(": No such", " (No such").Replace("directory\n", "directory)\n");
-        return new Result(interpreter.Run(Lines(source.Output)), source.Code, errors);
+        var output = interpreter.Run(Lines(source.Output));
+        // What print sent to a file, with > or >>.
+        foreach (var (name, (append, text)) in interpreter.Files)
+            if (name == "/dev/stderr") errors += text;
+            else if (name == "/dev/stdout") output += text;
+            else if (Write(Full(name), text.ToString(), user, append) is { } why) return Fail($"awk: cannot open \"{name}\" for output ({why})", 2);
+        return new Result(output, interpreter.ExitCode ?? source.Code, errors);
     }
 
     private sealed class AwkException(string message) : Exception(message);
@@ -94,11 +100,21 @@ public sealed partial class SimCommands
         private readonly Dictionary<string, Dictionary<string, AwkValue>> _arrays = new(StringComparer.Ordinal);
         private readonly List<AwkRule> _rules = [];
         private readonly StringBuilder _output = new();
+
+        /// <summary>Each file print was sent to: whether it is added to, and the text.</summary>
+        public Dictionary<string, (bool Append, StringBuilder Text)> Files { get; } = new(StringComparer.Ordinal);
         private List<(string Kind, string Text)> _tokens = [];
         private string _record = "";
         private List<string> _fields = [];
         private int _at, _steps, _depth, _signs;
-        private bool _next;
+        private bool _next, _break, _continue;
+
+        /// <summary>What "exit" asked for, or null.</summary>
+        public int? ExitCode { get; private set; }
+        private bool _exiting;
+
+        // Whether something has said to leave the statements being run.
+        private bool Leaving => _next || _break || _continue || _exiting;
 
         public bool ReadsInput => _rules.Any(r => r.When != "BEGIN");
 
@@ -181,7 +197,7 @@ public sealed partial class SimCommands
                     string[] pairs = ["==", "!=", "<=", ">=", "&&", "||", "!~", "++", "--", "+=", "-=", "*=", "/=", ">>"];
                     var two = i + 1 < program.Length ? program.Substring(i, 2) : "";
                     if (pairs.Contains(two)) { tokens.Add(("sign", two)); i++; }
-                    else if ("{}()[];,\n+-*/%<>=!~$|".Contains(c)) tokens.Add(("sign", c.ToString()));
+                    else if ("{}()[];,\n+-*/%<>=!~$|?:".Contains(c)) tokens.Add(("sign", c.ToString()));
                     else throw new AwkException(AwkUnsupported);
                 }
             }
@@ -218,7 +234,8 @@ public sealed partial class SimCommands
                     {
                         if (_at >= _tokens.Count) throw new AwkException("awk: line 1: missing }");
                         parts.Add(Statement());
-                        if (!Ends) throw new AwkException("awk: line 1: syntax error");
+                        // A "}" ends a statement by itself.
+                        if (!Ends && _tokens[_at - 1] is not ("sign", "}")) throw new AwkException("awk: line 1: syntax error");
                         SkipLines();
                     }
                     _at++;
@@ -230,7 +247,7 @@ public sealed partial class SimCommands
                     _at++;
                     var items = new List<AwkNode>();
                     // printf("...", a) has its list in brackets.
-                    var bracketed = Is("(") && Closes(_at) is var close && (close + 1 >= _tokens.Count || _tokens[close + 1].Text is ";" or "\n" or "}");
+                    var bracketed = Is("(") && Closes(_at) is var close && (close + 1 >= _tokens.Count || _tokens[close + 1].Text is ";" or "\n" or "}" or ">" or ">>");
                     if (bracketed) _at++;
                     while (bracketed ? !Is(")") : !Ends && !Is(">") && !Is(">>") && !Is("|"))
                     {
@@ -240,8 +257,11 @@ public sealed partial class SimCommands
                         SkipLines();
                     }
                     if (bracketed) Expect(")");
-                    if (Is(">") || Is(">>") || Is("|")) throw new AwkException(AwkUnsupported);
-                    return new AwkNode(text, "", [.. items]);
+                    if (Is("|")) throw new AwkException(AwkUnsupported);
+                    var print = new AwkNode(text, "", [.. items]);
+                    if (!Is(">") && !Is(">>")) return print;
+                    var op = _tokens[_at++].Text;
+                    return new AwkNode("to", op, print, Expression(noGreater: true));
                 }
                 if (kind == "name" && text == "if")
                 {
@@ -285,12 +305,42 @@ public sealed partial class SimCommands
                     SkipLines();
                     return new AwkNode("for", key, new AwkNode("array", array), Statement());
                 }
+                if (kind == "name" && text == "while")
+                {
+                    _at++;
+                    Expect("(");
+                    var test = Expression();
+                    Expect(")");
+                    SkipLines();
+                    var nothing = new AwkNode("number", "0");
+                    return new AwkNode("loop", "", nothing, test, nothing, Statement());
+                }
+                if (kind == "name" && text is "break" or "continue")
+                {
+                    _at++;
+                    return new AwkNode(text);
+                }
+                if (kind == "name" && text == "exit")
+                {
+                    _at++;
+                    return Ends ? new AwkNode("exit") : new AwkNode("exit", "", Expression());
+                }
+                if (kind == "name" && text == "delete")
+                {
+                    _at++;
+                    var array = Name();
+                    if (!Is("[")) return new AwkNode("delete", array);
+                    _at++;
+                    var index = Expression();
+                    Expect("]");
+                    return new AwkNode("delete", array, index);
+                }
                 if (kind == "name" && text == "next")
                 {
                     _at++;
                     return new AwkNode("next");
                 }
-                if (kind == "name" && text is "while" or "do" or "getline" or "delete" or "exit" or "function")
+                if (kind == "name" && text is "do" or "getline" or "function")
                     throw new AwkException(AwkUnsupported);
                 return Expression();
             }
@@ -319,9 +369,16 @@ public sealed partial class SimCommands
             try
             {
                 var left = Level(0, noGreater);
+                if (Is("?"))
+                {
+                    _at++;
+                    var yes = Expression(noGreater);
+                    Expect(":");
+                    return new AwkNode("choose", "", left, yes, Expression(noGreater));
+                }
                 if (Peek is not ("sign", "=" or "+=" or "-=" or "*=" or "/=")) return left;
-                if (left.Kind == "field" || (left.Kind == "var" && left.Text == "NF")) throw new AwkException(AwkUnsupported);
-                if (left.Kind is not ("var" or "element")) throw new AwkException("awk: line 1: syntax error");
+                if (left.Kind == "var" && left.Text == "NF") throw new AwkException(AwkUnsupported);
+                if (left.Kind is not ("var" or "element" or "field")) throw new AwkException("awk: line 1: syntax error");
                 var op = _tokens[_at++].Text;
                 return new AwkNode("assign", op, left, Expression(noGreater));
             }
@@ -346,6 +403,12 @@ public sealed partial class SimCommands
                 var op = _tokens[_at++].Text;
                 SkipLines();
                 left = new AwkNode("binary", op, left, Level(level + 1, noGreater));
+            }
+            // "key in array" binds just looser than ~ and !~.
+            while (level == 2 && Peek is ("name", "in"))
+            {
+                _at++;
+                left = new AwkNode("has", Name(), left);
             }
             return left;
         }
@@ -411,7 +474,7 @@ public sealed partial class SimCommands
                     }
                     // What is not here must say so, not read as an empty variable.
                     if (Is("(") || text is "ORS" or "RS" or "FNR" or "FILENAME" or "SUBSEP" or "RSTART" or "RLENGTH" or "ENVIRON" or "ARGV" or "ARGC"
-                        or "match" or "rand" or "srand" or "systime" or "strftime" or "exit" or "getline" or "in")
+                        or "match" or "rand" or "srand" or "systime" or "strftime" or "exit" or "getline" or "in" or "break" or "continue")
                         throw new AwkException(AwkUnsupported);
                     return new AwkNode("var", text);
                 default: throw new AwkException("awk: line 1: syntax error");
@@ -424,7 +487,7 @@ public sealed partial class SimCommands
         {
             foreach (var rule in _rules.Where(r => r.When == "BEGIN")) Do(rule.Action!);
             var number = 0;
-            if (_rules.Any(r => r.When != "BEGIN"))
+            if (!_exiting && _rules.Any(r => r.When != "BEGIN"))
                 foreach (var line in lines)
                 {
                     Take(line);
@@ -435,10 +498,12 @@ public sealed partial class SimCommands
                         if (rule.Test is not null && !Test(rule.Test)) continue;
                         if (rule.Action is null) Write(_record + "\n");
                         else Do(rule.Action);
-                        if (_next) break;
+                        if (_next || _exiting) break;
                     }
+                    if (_exiting) break;
                 }
-            _next = false;
+            // "exit" still runs END, and an "exit" in END ends there.
+            _next = _exiting = false;
             foreach (var rule in _rules.Where(r => r.When == "END")) Do(rule.Action!);
             return _output.ToString();
         }
@@ -467,7 +532,7 @@ public sealed partial class SimCommands
         private void Do(AwkNode node)
         {
             Count();
-            if (_next) return;
+            if (Leaving) return;
             switch (node.Kind)
             {
                 case "block":
@@ -481,6 +546,14 @@ public sealed partial class SimCommands
                     if (node.Parts.Length == 0) throw new AwkException("awk: line 1: no arguments in call to printf");
                     Write(Format(Value(node.Parts[0]).AsText, node.Parts.Skip(1).Select(p => Value(p)).ToList()));
                     break;
+                case "to":
+                    var name = Value(node.Parts[1]).AsText;
+                    var mark = _output.Length;
+                    Do(node.Parts[0]);
+                    if (!Files.TryGetValue(name, out var file)) Files[name] = file = (node.Text == ">>", new StringBuilder());
+                    file.Text.Append(_output, mark, _output.Length - mark);
+                    _output.Length = mark;
+                    break;
                 case "if":
                     if (Test(node.Parts[0])) Do(node.Parts[1]);
                     else if (node.Parts.Length > 2) Do(node.Parts[2]);
@@ -490,11 +563,31 @@ public sealed partial class SimCommands
                     {
                         _variables[node.Text] = AwkValue.Of(key);
                         Do(node.Parts[1]);
+                        _continue = false;
+                        if (_break || _next || _exiting) break;
                     }
+                    _break = false;
                     break;
                 case "loop":
                     // Count() in Value stops a loop that never ends.
-                    for (Value(node.Parts[0]); Test(node.Parts[1]) && !_next; Value(node.Parts[2])) Do(node.Parts[3]);
+                    for (Value(node.Parts[0]); Test(node.Parts[1]); Value(node.Parts[2]))
+                    {
+                        Do(node.Parts[3]);
+                        _continue = false;
+                        if (_break || _next || _exiting) break;
+                    }
+                    _break = false;
+                    break;
+                case "break": _break = true; break;
+                case "continue": _continue = true; break;
+                case "exit":
+                    if (node.Parts.Length > 0) ExitCode = (int)Math.Clamp(Value(node.Parts[0]).AsNumber, 0, 255);
+                    else ExitCode ??= 0;
+                    _exiting = true;
+                    break;
+                case "delete":
+                    if (node.Parts.Length == 0) Array(node.Text).Clear();
+                    else Array(node.Text).Remove(Value(node.Parts[0]).AsText);
                     break;
                 case "next": _next = true; break;
                 default: Value(node); break;
@@ -543,7 +636,8 @@ public sealed partial class SimCommands
 
         private void Store(AwkNode target, AwkValue value)
         {
-            if (target.Kind == "element") Array(target.Text)[Value(target.Parts[0]).AsText] = value;
+            if (target.Kind == "field") SetField(Field(target), value.AsText);
+            else if (target.Kind == "element") Array(target.Text)[Value(target.Parts[0]).AsText] = value;
             else _variables[target.Text] = value;
         }
 
@@ -556,6 +650,7 @@ public sealed partial class SimCommands
                 case "string": return AwkValue.Quoted(node.Text);
                 case "regex": return AwkValue.Of(Matches(_record, node.Text));
                 case "var": return _variables.TryGetValue(node.Text, out var held) ? held : AwkValue.Unset;
+                case "has": return AwkValue.Of(_arrays.TryGetValue(node.Text, out var table) && table.ContainsKey(Value(node.Parts[0]).AsText));
                 case "element": return Array(node.Text).TryGetValue(Value(node.Parts[0]).AsText, out var item) ? item : AwkValue.Unset;
                 case "field":
                     var at = Field(node);
@@ -575,6 +670,7 @@ public sealed partial class SimCommands
                     Store(node.Parts[0], given);
                     return given;
                 case "call": return Call(node);
+                case "choose": return Value(node.Parts[Test(node.Parts[0]) ? 1 : 2]);
                 default: return Binary(node);
             }
         }

@@ -14,7 +14,7 @@ public sealed partial class SimCommands(SimMachine machine)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -226,6 +226,10 @@ public sealed partial class SimCommands(SimMachine machine)
             case "stat": return StatAll(rest, user);
             case "file": return FileKind(operands, user);
             case "basename": return BaseName(rest);
+            case "mktemp": return MkTemp(rest, user);
+            case "realpath": return RealPath(rest);
+            case "paste": return Paste(rest, stdin, user);
+            case "comm": return Comm(rest, stdin, user);
             case "dirname": return DirName(operands);
             case "df": return Df(rest);
             case "blkid": return Blkid(rest, user);
@@ -334,8 +338,8 @@ public sealed partial class SimCommands(SimMachine machine)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "alias", "at", "bg", "comm", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
-        "lastlog", "mtr", "nohup", "openssl", "paste", "realpath", "scp", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
+        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
+        "lastlog", "mtr", "nohup", "openssl", "scp", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
         "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
     };
 

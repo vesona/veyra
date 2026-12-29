@@ -406,8 +406,45 @@ public sealed partial class SimCommands
         var all = args.Remove("-a") | args.Remove("--all");
         var quiet = args.Remove("-q") | args.Remove("--quiet");
         if (args.Remove("-aq") | args.Remove("-qa")) all = quiet = true;
-        if (args.Count > 0) return Fail($"docker: the simulated server only has docker ps with -a and -q, not {args[0]}", 125);
-        var shown = Containers().Where(c => all || c.Status == "running").ToList();
+        string? format = null;
+        List<(string Key, string Value)> filters = [];
+        for (var i = 0; i < args.Count; i++)
+        {
+            var (name, value) = args[i].Split('=', 2) is [var left, var right] && left.StartsWith("--", StringComparison.Ordinal) ? (left, right)
+                : (args[i], i + 1 < args.Count ? args[++i] : null);
+            if (name == "--format" && value is not null) format = value;
+            else if (name is "-f" or "--filter" or "-af" or "-qf" or "-aqf" && value?.Split('=', 2) is ["name" or "status", var wanted] pair)
+            {
+                (all, quiet) = (all || name.Contains('a') && name[1] != '-', quiet || name.Contains('q'));
+                filters.Add((value.Split('=')[0], wanted));
+            }
+            else return Fail($"docker: the simulated server only has docker ps with -a, -q, --format and -f name= or status=, not {name}", 125);
+        }
+        // As docker does, asking for a status looks at stopped containers too, and a name is a pattern found anywhere.
+        all |= filters.Exists(f => f.Key == "status");
+        var shown = Containers().Where(c => (all || c.Status == "running") && filters.GroupBy(f => f.Key).All(g => g.Any(f => f.Key == "status"
+            ? c.Status == f.Value
+            : Regex.IsMatch(c.Name, f.Value.Replace("^/", "^"), RegexOptions.None, TimeSpan.FromMilliseconds(100))))).ToList();
+        if (format is not null)
+        {
+            var lines = new StringBuilder();
+            foreach (var c in shown)
+            {
+                var line = TemplateField().Replace(format, match => match.Groups[1].Value switch
+                {
+                    ".ID" => c.Short,
+                    ".Image" => c.Image,
+                    ".Names" => c.Name,
+                    ".State" => c.Status,
+                    ".Status" => c.Status == "running" ? "Up " + Ago(c.Started) : c.Status == "created" ? "Created" : $"Exited ({c.Exit}) {Ago(c.Finished)} ago",
+                    ".Ports" => c.Status == "running" ? PortList(c) : "",
+                    _ => match.Value,
+                });
+                if (line.Contains("{{", StringComparison.Ordinal)) return Fail("docker: the simulated server fills in {{.ID}}, {{.Image}}, {{.Names}}, {{.State}}, {{.Status}} and {{.Ports}}", 125);
+                lines.Append(line.Replace("\\t", "\t")).Append('\n');
+            }
+            return new Result(lines.ToString());
+        }
         if (quiet) return new Result(string.Concat(shown.Select(c => c.Short + "\n")));
         List<string[]> rows = [["CONTAINER ID", "IMAGE", "COMMAND", "CREATED", "STATUS", "PORTS", "NAMES"]];
         foreach (var c in shown)

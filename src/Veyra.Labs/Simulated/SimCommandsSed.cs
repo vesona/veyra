@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Veyra.Labs.Simulated;
 
-/// <summary>sed with the commands people type: s, d, p and q, with line, $ and pattern addresses.</summary>
+/// <summary>sed with the commands people type: s, d, p, q, a, i and c, with line, $ and pattern addresses.</summary>
 public sealed partial class SimCommands
 {
     private sealed record SedAddress(int Line, bool Last, Regex? Pattern);
@@ -75,6 +75,8 @@ public sealed partial class SimCommands
         for (var n = 0; n < lines.Count; n++)
         {
             var line = lines[n];
+            // What "a" adds comes out after the line, even when the line itself is not printed.
+            var after = new StringBuilder();
             bool deleted = false, quit = false;
             for (var at = 0; at < steps.Count; at++)
             {
@@ -89,6 +91,13 @@ public sealed partial class SimCommands
                 {
                     case 'd': deleted = true; break;
                     case 'p': output.Append(line).Append('\n'); break;
+                    case 'i': output.Append(step.Replacement).Append('\n'); break;
+                    case 'a': after.Append(step.Replacement).Append('\n'); break;
+                    case 'c':
+                        // A range is replaced once, at its last line.
+                        deleted = true;
+                        if (step.To is null || step.Negated || !step.Inside) output.Append(step.Replacement).Append('\n');
+                        break;
                     case 'q': quit = true; break;
                     case 's':
                         var seen = 0;
@@ -106,6 +115,7 @@ public sealed partial class SimCommands
                 if (deleted || quit) break;
             }
             if (!deleted && !quiet) output.Append(line).Append('\n');
+            output.Append(after);
             if (quit) break;
         }
         return output.ToString();
@@ -223,6 +233,22 @@ public sealed partial class SimCommands
                 if (Compile(find, anyCase) is not { } regex) return (steps, At("Unmatched ( or \\("));
                 step.Find = regex;
                 step.Replacement = SedReplacement(with);
+            }
+            else if (step.Command is 'a' or 'i' or 'c')
+            {
+                // "a text", or "a\" with the text on the next line. The text runs to the end of the line.
+                Spaces();
+                if (i < script.Length && script[i] == '\\')
+                {
+                    i++;
+                    if (i < script.Length && script[i] == '\n') { i++; Spaces(); }
+                }
+                if (i >= script.Length) return (steps, At("expected \\ after a, c or i"));
+                var end = script.IndexOf('\n', i);
+                step.Replacement = script[i..(end < 0 ? script.Length : end)];
+                i = end < 0 ? script.Length : end;
+                steps.Add(step);
+                continue;
             }
             else if (step.Command is not ('d' or 'p' or 'q' or '}'))
                 return (steps, At($"unknown command: `{step.Command}'"));

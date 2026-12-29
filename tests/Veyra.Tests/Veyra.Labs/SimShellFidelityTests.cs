@@ -47,7 +47,7 @@ public sealed class SimShellFidelityTests
     public void A_line_prints_what_a_real_shell_prints(string line, string output) => Run(line).Output.Should().Be(output);
 
     [Theory]
-    [InlineData("paste list.txt list.txt", "paste: the simulated server does not have this command\n")]
+    [InlineData("shuf list.txt", "shuf: the simulated server does not have this command\n")]
     [InlineData("frobnicate", "frobnicate: command not found\n")]
     public void A_real_command_that_is_missing_is_not_called_unknown(string line, string error)
     {
