@@ -13,7 +13,7 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? (machine.BootStage == "emergency" ? "root" : SimMachine.Learner);
+    public string User => _loginUser ?? (machine.BootStage is "emergency" or SimMachine.Rescue ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
@@ -81,6 +81,10 @@ public sealed partial class SimCommands
         var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
         switch (command)
         {
+            case "systemctl" when machine.BootStage == SimMachine.Rescue && args is ["default"] or ["isolate", _]:
+                return LeaveRescue(args is [_, var named] ? named.Contains('.') ? named : named + ".target" : machine.DefaultTargetName);
+            case "exit" or "logout" when Nesting == 0 && _logins.Count == 0 && machine.BootStage == SimMachine.Rescue:
+                return LeaveRescue(machine.DefaultTargetName);
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
                 return new Result("logout\n" + LeftNote());

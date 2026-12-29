@@ -92,8 +92,8 @@ public sealed partial class SimMachine
     /// <summary>How many times the machine has been restarted since it was handed over.</summary>
     internal int Boots => int.TryParse(Files.GetValueOrDefault("/var/lib/veyralab/boots")?.Content.Trim(), out var n) ? n : 0;
 
-    /// <summary>Restarts the practice server.</summary>
-    internal void Reboot()
+    /// <summary>Restarts the practice server, into its default target or for this once into the one the boot menu was told.</summary>
+    internal void Reboot(string? target = null)
     {
         var boots = Boots + 1;
         RememberMounts();
@@ -102,18 +102,32 @@ public sealed partial class SimMachine
         SetBootStage("");
         Put("/var/lib/veyralab/boots", $"{boots}\n");
         var config = Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "";
-        if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))) Put(Permissive, "");
+        if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))
+            // The kernel's own setting wins over the file.
+            || KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         Log("kernel", "Linux version 6.12.0-124.el10.x86_64");
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
-        if (BootStage.Length == 0)
-        {
-            foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
-            BootNetwork();
-            BootAdmin();
-        }
+        if (BootStage.Length == 0 && (target ?? DefaultTargetName) is "rescue.target" or "emergency.target") SetBootStage(RescueLogin);
+        if (BootStage.Length == 0) StartServices();
         BootRecovery();
+    }
+
+    // What the normal targets bring up, and rescue mode leaves out.
+    private void StartServices()
+    {
+        foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
+        BootNetwork();
+        BootAdmin();
+    }
+
+    /// <summary>Goes on from rescue mode to a target, the default one unless another is named.</summary>
+    internal void LeaveRescue(string target)
+    {
+        var again = target is "rescue.target" or "emergency.target";
+        SetBootStage(again ? RescueLogin : "");
+        if (!again) StartServices();
     }
 
     // ---- services, sockets and the like --------------------------------------------------------

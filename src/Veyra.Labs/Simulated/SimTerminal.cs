@@ -84,7 +84,9 @@ public sealed partial class SimTerminal : ITerminalSession
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
-        _output("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.\r\n\r\n" + Prompt());
+        _output("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.\r\n\r\n"
+            // A server that is not up shows what its screen stopped at.
+            + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
     }
 
     private string ShortCwd()
@@ -103,7 +105,7 @@ public sealed partial class SimTerminal : ITerminalSession
         switch (_commands.Machine.BootStage.Split(' ')[0])
         {
             case "grub" or "grub-edit": return "> ";
-            case "rd-ask" or "rd-locked": return "";
+            case "rd-ask" or "rd-locked" or SimMachine.RescueLogin: return "";
             case "rd": return "sh-5.2# ";
             case "init": return "bash-5.2# ";
         }
