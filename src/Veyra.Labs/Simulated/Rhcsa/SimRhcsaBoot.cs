@@ -93,7 +93,7 @@ public sealed partial class SimMachine
         "rhcsa_systems_grub_timeout" => Regex.IsMatch(Files.GetValueOrDefault(GrubConfig)?.Content ?? "", $"^set timeout={args["seconds"]}$", RegexOptions.Multiline)
             && GrubValue("GRUB_TIMEOUT") == args["seconds"],
         "rhcsa_systems_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => HasArg(p, args["arg"])),
-        "rhcsa_systems_no_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => !HasArg(p, args["arg"])),
+        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])),
         "rhcsa_systems_root_password" => !Files.ContainsKey(RootLockedFile)
             && Regex.IsMatch(Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "", "^SELINUX=enforcing", RegexOptions.Multiline) && Files.GetValueOrDefault(RootPasswordFile)?.Content.Trim() == args["password"],
         _ => null,

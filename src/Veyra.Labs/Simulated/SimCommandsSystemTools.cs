@@ -143,7 +143,7 @@ public sealed partial class SimCommands
             + Row("Mem:", Memory) + Row("Swap:", Swap, 0, Swap));
     }
 
-    private Result Uname(List<string> args)
+    private Result Uname(List<string> args, string kernel = Kernel, string version = "#45-Ubuntu SMP PREEMPT_DYNAMIC Fri Aug 30 12:02:04 UTC 2024", string processor = "x86_64")
     {
         var letters = string.Concat(args.Select(a => a switch
         {
@@ -152,11 +152,10 @@ public sealed partial class SimCommands
         }));
         if (letters.Length == 0) letters = "s";
         if (letters.Any(c => !"asnrvmpio".Contains(c))) return Fail($"uname: invalid option -- '{letters.First(c => !"asnrvmpio".Contains(c))}'\nTry 'uname --help' for more information.");
-        const string version = "#45-Ubuntu SMP PREEMPT_DYNAMIC Fri Aug 30 12:02:04 UTC 2024";
         var all = letters.Contains('a');
         (char Flag, string Value)[] parts =
-            [('s', "Linux"), ('n', machine.Name), ('r', Kernel), ('v', version), ('m', "x86_64"), ('p', "x86_64"), ('i', "x86_64"), ('o', "GNU/Linux")];
-        return new Result(string.Join(' ', parts.Where(p => all || letters.Contains(p.Flag)).Select(p => p.Value)) + "\n");
+            [('s', "Linux"), ('n', machine.Name), ('r', kernel), ('v', version), ('m', "x86_64"), ('p', processor), ('i', processor), ('o', "GNU/Linux")];
+        return new Result(string.Join(' ', parts.Where(p => all && p.Value != "unknown" || letters.Contains(p.Flag)).Select(p => p.Value)) + "\n");
     }
 
     private Result Top(List<string> args)

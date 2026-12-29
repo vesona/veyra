@@ -141,10 +141,29 @@ public sealed partial class SimMachine
         }
     }
 
+    private const string FstabAutomounts = "/run/veyra/automounts";
+
+    private static bool WaitsToBeUsed(string options) => options.Split(',').Contains("x-systemd.automount");
+
+    /// <summary>The unit systemd makes for a folder in /etc/fstab, or the target that starts all of them.</summary>
+    internal bool IsFstabUnit(string unit) => unit == "remote-fs.target" || NfsFstab().Any(f => unit == $"{f.Target.Trim('/').Replace('/', '-')}.automount" && WaitsToBeUsed(f.Options));
+
+    /// <summary>Starts watching the folders whose line in /etc/fstab says x-systemd.automount: all of them, or the one of a unit.</summary>
+    internal void WatchFstabFolders(string? unit = null)
+    {
+        foreach (var (_, target, options) in NfsFstab().ToList())
+        {
+            if (!WaitsToBeUsed(options) || unit?.EndsWith(".automount", StringComparison.Ordinal) == true && unit != $"{target.Trim('/').Replace('/', '-')}.automount") continue;
+            if (!Files.ContainsKey(target)) Files[target] = new SimFile { IsDirectory = true, Owner = "root", Group = "root", Mode = Octal("755"), Modified = Now };
+            Put(FstabAutomounts, string.Concat(TextLines(FstabAutomounts).Append(target).Distinct().Select(t => t + "\n")));
+        }
+    }
+
     // What a start does with shares, once the network is up: the ones in /etc/fstab and in mount units.
     private void BootRemoteMounts()
     {
-        var named = NfsFstab().Where(f => !f.Options.Split(',').Contains("noauto"))
+        WatchFstabFolders();
+        var named = NfsFstab().Where(f => !f.Options.Split(',').Contains("noauto") && !WaitsToBeUsed(f.Options))
             .Concat(NfsUnits().Where(u => IsUnitEnabled(u.Unit)).Select(u => (u.Source, u.Target, u.Options)));
         foreach (var (source, target, options) in named.ToList())
         {
@@ -210,6 +229,9 @@ public sealed partial class SimMachine
     /// <summary>Mounts what autofs would when a path is used.</summary>
     internal void Automount(string path)
     {
+        foreach (var (source, target, options) in NfsFstab().Where(f => WaitsToBeUsed(f.Options)).ToList())
+            if ((path == target || path.StartsWith(target + "/", StringComparison.Ordinal)) && TextLines(FstabAutomounts).Contains(target) && NetworkMounts().All(m => m.Target != target)
+                && MountNfs(source, target, options) is { } no) Log("mount", no);
         if (!IsUnitActive("autofs.service")) return;
         foreach (var (folder, map) in AutofsPoints().ToList())
         {
@@ -231,7 +253,8 @@ public sealed partial class SimMachine
                     target = $"{folder}/{key}";
                 }
                 if (NetworkMounts().Any(m => m.Target == target)) return;
-                var options = words[1].StartsWith('-') ? words[1][1..] : "";
+                // The type is for automount itself; the rest goes to mount.
+                var options = words[1].StartsWith('-') ? string.Join(',', words[1][1..].Split(',').Where(o => o is not ("fstype=nfs" or "fstype=nfs4"))) : "";
                 var source = words[^1].Replace("&", key, StringComparison.Ordinal);
                 var made = !Files.ContainsKey(target);
                 if (made) Files[target] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
@@ -282,6 +305,7 @@ public sealed partial class SimMachine
         if (type is not ("rhcsa_network_mounted" or "rhcsa_network_automounted")) return null;
         var target = args["target"];
         bool From(string source) => SameShare(source, args["source"]);
+        if (type == "rhcsa_network_mounted") Automount(target + "/.");
         if (type == "rhcsa_network_mounted")
             return NetworkMounts().Any(m => m.Target == target && From(m.Source))
                 && (NfsFstab().Any(f => f.Target == target && From(f.Source)) || NfsUnits().Any(u => u.Target == target && From(u.Source) && IsUnitEnabled(u.Unit)));
@@ -304,7 +328,6 @@ public sealed partial class SimCommands
     // Any command that names a path inside an autofs folder makes it appear, as the kernel would.
     private void TriggerAutomounts(List<string> args)
     {
-        if (!machine.AutofsPoints().Any()) return;
         foreach (var arg in args.Where(a => !a.StartsWith('-')))
         {
             var path = Full(arg);

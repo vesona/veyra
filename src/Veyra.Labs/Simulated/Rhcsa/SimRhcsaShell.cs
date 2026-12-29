@@ -75,7 +75,7 @@ public sealed partial class SimCommands
         ?? command switch
         {
             "systemctl" => RhcsaSystemctl(args, user),
-            "uname" => new Result(args.Contains("-r") ? "6.12.0-124.el10.x86_64\n" : args.Contains("-a") ? $"Linux {machine.Name} 6.12.0-124.el10.x86_64 #1 SMP x86_64 GNU/Linux\n" : "Linux\n"),
+            "uname" => Uname(args, SimMachine.Kernel, "#1 SMP PREEMPT_DYNAMIC Sat Nov 15 13:41:11 UTC 2025", "unknown"),
             _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),
             _ => null,
         };
@@ -155,6 +155,7 @@ public sealed partial class SimCommands
         foreach (var name in names)
         {
             var path = machine.UnitFileOf(name);
+            if (path is null && verb is "start" or "restart" && machine.IsFstabUnit(name)) { machine.WatchFstabFolders(name); continue; }
             // Asked about a unit that does not exist, these two answer on standard output.
             if (path is null && (verb is "is-active" or "is-enabled"))
             {
