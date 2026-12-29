@@ -56,7 +56,7 @@ public sealed partial class SimCommands
     private Result Lvm(string command, List<string> args, string stdin)
     {
         var disks = machine.ReadDisks();
-        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" => "nLl", "vgcreate" or "vgchange" => "sa", "pvs" or "vgs" or "lvs" => "o", _ => "" });
+        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" or "lvresize" => "nLl", "vgcreate" or "vgchange" => "sa", "pvs" or "vgs" or "lvs" => "o", _ => "" });
         var result = command switch
         {
             "pvcreate" => PvCreate(disks, o),
@@ -76,6 +76,7 @@ public sealed partial class SimCommands
             "lvdisplay" => LvDisplay(disks, o),
             "lvextend" => LvResize(disks, o, grow: true),
             "lvreduce" => LvResize(disks, o, grow: false),
+            "lvresize" => LvResize(disks, o, grow: null),
             "lvremove" => LvRemove(disks, o, stdin),
             _ => Unknown(command),
         };
@@ -443,40 +444,46 @@ public sealed partial class SimCommands
         return new Result(text.ToString());
     }
 
-    private Result LvResize(DiskSet disks, LvmOptions o, bool grow)
+    private Result LvResize(DiskSet disks, LvmOptions o, bool? grow)
     {
-        var command = grow ? "lvextend" : "lvreduce";
+        var command = grow switch { true => "lvextend", false => "lvreduce", null => "lvresize" };
         if (o.Words.Count == 0) return Fail("  Please provide the logical volume name", 3);
         var named = o.Words[0];
         var device = disks.Short(named.StartsWith('/') || named.Count(c => c == '/') != 1 ? Full(named) : "/dev/" + named);
         if (disks.FindLv(device) is not var (vg, lv)) return Fail($"  Failed to find logical volume \"{named.Replace("/dev/", "")}\"", 5);
-        if (!o.Values.ContainsKey('L') && !o.Values.ContainsKey('l')) return Fail($"  Please specify either size or extents to {command}.", 3);
+        if (!o.Values.ContainsKey('L') && !o.Values.ContainsKey('l'))
+            return Fail(grow is null ? "  No command with matching syntax recognised.  Run 'lvresize --help' for more information." : $"  Please specify either size or extents to {command}.", 3);
         var said = new StringBuilder();
         var number = Extents(disks, vg, o, lv.Extents, said, out var relative, out var sign);
         if (number < 0) return Fail("  Invalid size.", 3);
         var target = relative ? lv.Extents + sign * number : number;
         var extent = vg.ExtentMiB * DiskSet.MiB;
-        if (grow && target <= lv.Extents)
+        // lvresize goes whichever way the new size points.
+        if (grow is null && target == lv.Extents) return Fail($"  New size ({target} extents) matches existing size ({lv.Extents} extents).\n  No size change.", 5);
+        var growing = grow ?? target > lv.Extents;
+        if (growing && target <= lv.Extents)
             return Fail($"  New size given ({target} extents) not larger than existing size ({lv.Extents} extents)", 5);
-        if (!grow && (target >= lv.Extents || target <= 0)) return Fail($"  New size given ({target} extents) not less than existing size ({lv.Extents} extents)", 5);
-        if (grow && target - lv.Extents > disks.VgFree(vg))
+        if (!growing && (target >= lv.Extents || target <= 0)) return Fail($"  New size given ({target} extents) not less than existing size ({lv.Extents} extents)", 5);
+        if (growing && target - lv.Extents > disks.VgFree(vg))
             return Fail($"  Insufficient free space: {target - lv.Extents} extents needed, but only {disks.VgFree(vg)} available", 5);
         var sig = disks.Signatures.GetValueOrDefault(device);
         var resize = o.Flags.Contains('r');
         var mounted = machine.Mounted().Any(m => m.Device == device);
         if (resize && sig is not null) said.Append($"  File system {sig.Type} found on {vg.Name}/{lv.Name}{(mounted ? $" mounted at {machine.Mounted().Last(m => m.Device == device).Folder}" : "")}.\n");
-        if (!grow)
+        if (!growing)
         {
             var wanted = target * extent / DiskSet.MiB;
             if (sig?.Type == "xfs" && sig.SizeMiB > wanted)
                 return Fail(said + $"  File system size ({LvmSize(sig.SizeMiB * DiskSet.MiB, true)}) is larger than the requested size ({LvmSize(target * extent, true)}).\n  File system reduce is required and not supported (xfs).", 5);
+            if (!resize && sig is not null && sig.SizeMiB > wanted && grow is null)
+                return Fail($"  File system {sig.Type} found on {vg.Name}/{lv.Name}.\n  File system size ({LvmSize(sig.SizeMiB * DiskSet.MiB, true)}) is larger than the requested size ({LvmSize(target * extent, true)}).\n  File system reduce is required (see resize2fs or --resizefs.)", 5);
             if (!resize && sig is not null && sig.SizeMiB > wanted)
                 return Fail($"  WARNING: {vg.Name}/{lv.Name} holds a {sig.Type} file system larger than the new size. Use lvreduce -r so that it is made smaller first.", 5);
             if (resize && sig is not null) sig.SizeMiB = Math.Min(sig.SizeMiB, wanted);
         }
         said.Append($"  Size of logical volume {vg.Name}/{lv.Name} changed from {LvmSize(lv.Extents * extent, true)} ({lv.Extents} extents) to {LvmSize(target * extent, true)} ({target} extents).\n");
         lv.Extents = target;
-        if (grow && resize && sig is not null)
+        if (growing && resize && sig is not null)
         {
             sig.SizeMiB = target * extent / DiskSet.MiB;
             said.Append($"  Extended file system {sig.Type} on {vg.Name}/{lv.Name}.\n");

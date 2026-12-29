@@ -137,8 +137,10 @@ public sealed partial class SimCommands(SimMachine start)
             {
                 // "! command" turns its answer round.
                 var not = tokens[start] is { Operator: false, Quoted: false, Text: "!" };
-                var result = Pipeline(tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0)), user, input);
-                input = "";
+                var command = tokens.GetRange(not ? start + 1 : start, i - start - (not ? 1 : 0));
+                var result = Pipeline(command, user, input);
+                // What was piped in waits for the command that reads it: "mkdir -p .ssh && cat >> file" gives it to cat.
+                if (!LeavesInput(command)) input = "";
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
@@ -151,6 +153,10 @@ public sealed partial class SimCommands(SimMachine start)
         }
         return new Result(output.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? inOrder.ToString() : null };
     }
+
+    private static bool LeavesInput(List<Token> command) =>
+        command.FirstOrDefault(t => t is { Operator: false } && t.Text != "sudo").Text is "mkdir" or "cd" or "chmod" or "chown" or "touch" or "test" or "[" or "true" or "rm" or "umask" or "restorecon"
+        && !command.Any(t => t is { Operator: true, Text: "|" });
 
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {

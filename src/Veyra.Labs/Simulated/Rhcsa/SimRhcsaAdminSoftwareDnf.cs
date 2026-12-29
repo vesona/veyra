@@ -129,6 +129,7 @@ public sealed partial class SimCommands
             case "remove" or "erase" or "rm": return root ? Remove(o, rest, stdin) : NeedRoot();
             case "update" or "upgrade" or "up": return root ? Upgrade(o, rest, stdin) : NeedRoot();
             case "reinstall" or "downgrade": return root ? Again(o, verb, rest, stdin) : NeedRoot();
+            case "swap": return root ? SwapPackages(o, rest, stdin) : NeedRoot();
             case "autoremove": return root ? Remove(o, rest, stdin, auto: true) : NeedRoot();
             case "groupinstall": return root ? GroupInstall(o, rest, stdin) : NeedRoot();
             case "groupremove": return root ? GroupRemove(o, rest, stdin) : NeedRoot();
@@ -158,7 +159,7 @@ public sealed partial class SimCommands
             case "repoquery": return RepoQuery(o, rest);
             case "config-manager": return ConfigManager(o, rest, user);
             case "module": return new Result("", 0, "WARNING: modularity is deprecated, and functionality will be removed in a future release of DNF5.\n");
-            case "swap" or "needs-restarting" or "updateinfo" or "distro-sync" or "deplist" or "shell" or "offline-upgrade" or "system-upgrade":
+            case "needs-restarting" or "updateinfo" or "distro-sync" or "deplist" or "shell" or "offline-upgrade" or "system-upgrade":
                 return Fail($"dnf: the simulated server does not have dnf {verb}");
             default:
                 return Fail($"No such command: {verb}. Please use /usr/bin/dnf --help\nIt could be a DNF plugin command, try: \"dnf install 'dnf-command({verb})'\"");

@@ -282,7 +282,8 @@ public sealed partial class SimCommands
         List<(string? Scope, FlatRef Ref)> chosen;
         if (o.All) chosen = all;
         else if (o.Unused)
-            chosen = [.. all.Where(x => x.Ref.Kind == "runtime" && !all.Any(a => a.Scope == x.Scope && a.Ref.Kind == "app" && "runtime/" + a.Ref.Runtime == x.Ref.Full))];
+            // A runtime whose remote is gone is left alone, as flatpak leaves it.
+            chosen = [.. all.Where(x => x.Ref.Kind == "runtime" && machine.Remotes(x.Scope).Any(r => r.Name == x.Ref.Origin) && !all.Any(a => a.Scope == x.Scope && a.Ref.Kind == "app" && "runtime/" + a.Ref.Runtime == x.Ref.Full))];
         else
         {
             if (o.Words.Count == 0) return Fail("error: Must specify at least one REF, --unused, --all or --delete-data");
