@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     private long Bytes(SimFile file) =>
         file.Link is { } link ? Encoding.UTF8.GetByteCount(link) : file.IsDirectory ? 4096
         : machine.Files.TryGetValue(BackupJob.Leftover, out var dump) && ReferenceEquals(dump, file) ? 2 * 1024 * 1024 - 4096
-        : Encoding.UTF8.GetByteCount(file.Content);
+        : file.Size > 0 ? file.Size : Encoding.UTF8.GetByteCount(file.Content);
 
     private static string Human(long bytes) =>
         bytes < 1024 ? bytes.ToString(CultureInfo.InvariantCulture)

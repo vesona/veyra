@@ -101,8 +101,16 @@ public sealed partial class SimCommands
     }
 
     // The sticky bit: in such a folder only the owner of a file, the owner of the folder or root takes it away.
-    private bool Stuck(string path, string user) => machine.IsRhcsa && user != "root" && machine.Files.TryGetValue(Parent(path), out var folder)
-        && (folder.Mode & Sticky) != 0 && folder.Owner != user && machine.Files[path].Owner != user;
+    // Nobody takes away a file marked i or a, anything in such a folder, or a swap file that is in use.
+    private bool Stuck(string path, string user)
+    {
+        if (!machine.IsRhcsa) return false;
+        machine.Files.TryGetValue(path, out var file);
+        machine.Files.TryGetValue(Parent(path), out var folder);
+        if (file?.Attributes.AsSpan().ContainsAny('i', 'a') == true || folder?.Attributes.AsSpan().ContainsAny('i', 'a') == true) return true;
+        if (machine.ActiveSwap().Contains(path)) return true;
+        return user != "root" && folder is not null && file is not null && (folder.Mode & Sticky) != 0 && folder.Owner != user && file.Owner != user;
+    }
 
     // ln -n: a link that points to a folder is itself replaced, not the folder filled.
     private Result ReplaceLink(List<string> args, string user)

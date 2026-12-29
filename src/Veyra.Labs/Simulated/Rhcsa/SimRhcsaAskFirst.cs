@@ -26,7 +26,7 @@ public sealed partial class SimCommands
             }
             var asks = machine.Files.TryGetValue(Full(target), out var file) && !file.IsDirectory;
             var question = !asks ? null : command != "rm" ? $"{command}: overwrite '{target}'? "
-                : $"rm: remove {(file!.Link is not null ? "symbolic link" : file.Content.Length == 0 ? "regular empty file" : "regular file")} '{name}'? ";
+                : $"rm: remove {(file!.Link is not null ? "symbolic link" : file.Content.Length == 0 && file.Size == 0 ? "regular empty file" : "regular file")} '{name}'? ";
             List<string> run = destination is null ? [command, .. options, name] : [command, .. options, name, destination];
             steps.Add((question, run));
         }

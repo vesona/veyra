@@ -69,7 +69,7 @@ public sealed partial class SimCommands
         return text + suffixes[at];
     }
 
-    private static string Table(IReadOnlyList<string[]> rows)
+    private static string Columns(IReadOnlyList<string[]> rows)
     {
         var widths = Enumerable.Range(0, rows[0].Length).Select(i => rows.Max(r => r[i].Length)).ToArray();
         return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => cell.PadRight(widths[i]))).TrimEnd() + "\n"));
@@ -271,7 +271,7 @@ public sealed partial class SimCommands
     private Result ExamFree(List<string> args)
     {
         var disks = machine.ReadDisks();
-        var swap = machine.ActiveSwap().Sum(d => d == "/dev/vda3" ? 2048L * DiskSet.MiB : disks.Size(disks.Short(d)));
+        var swap = machine.ActiveSwap().Sum(d => Math.Max(0, machine.SwapBytes(disks, d) - 4096));
         string Show(long bytes) => args.Contains("-h") || args.Contains("--human") ? (bytes == 0 ? "0B" : OneDecimal(Binary(bytes, "BKMGT")) + "i")
             : (bytes / (args.Contains("-m") ? DiskSet.MiB : 1024)).ToString(CultureInfo.InvariantCulture);
         return new Result("               total        used        free      shared  buff/cache   available\n"
@@ -287,12 +287,14 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var active = machine.ActiveSwap();
         if (active.Count == 0) return new Result("");
-        long Bytes(string d) => d == "/dev/vda3" ? 2048L * DiskSet.MiB : disks.Size(disks.Short(d));
+        long Bytes(string d) => machine.SwapBytes(disks, d);
+        string Kind(string d) => d.StartsWith("/dev/", StringComparison.Ordinal) ? "partition" : "file";
         if (args is ["-s"] or ["--summary"])
-            return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select((d, i) => $"{d,-40}partition\t{Bytes(d) / 1024 - 4}\t\t0\t\t-{i + 2}\n")));
+            return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select((d, i) => $"{d,-40}{Kind(d)}\t{Bytes(d) / 1024 - 4}\t\t0\t\t-{i + 2}\n")));
         List<string[]> rows = [["NAME", "TYPE", "SIZE", "USED", "PRIO"]];
-        rows.AddRange(active.Select((d, i) => new[] { d, "partition", Binary(Bytes(d)), "0B", $"-{i + 2}" }));
-        return new Result(Table(rows));
+        rows.AddRange(active.Select((d, i) => new[] { d, Kind(d), Binary(Bytes(d)), "0B", $"-{i + 2}" }));
+        // Sizes and priority stand against the right, as swapon prints them.
+        return new Result(Aligned(rows, [2, 3, 4]));
     }
 
     private Result ExamMountList()
@@ -305,6 +307,10 @@ public sealed partial class SimCommands
     private Result ExamMount(List<string> args)
     {
         var disks = machine.ReadDisks();
+        var table = TableNamed(args, ["-T", "--fstab"]);
+        var listed = machine.Files.GetValueOrDefault(table)?.Content ?? "";
+        var more = "\n       dmesg(1) may have more information after failed mount system call.";
+        string Said(string why) => why.EndsWith(".", StringComparison.Ordinal) && !why.Contains("can't find", StringComparison.Ordinal) ? why + more : why;
         string? type = null, options = null;
         var rest = new List<string>();
         var all = false;
@@ -319,17 +325,18 @@ public sealed partial class SimCommands
 
         if (all)
         {
-            var errors = new StringBuilder();
-            foreach (var each in machine.FstabEntries().Where(e => !SimMachine.SystemEntry(e) && e.Type != "swap" && !e.Has("noauto")))
-                if (machine.MountEntry(each) is { } why && !each.Has("nofail")) errors.Append(why + "\n");
-            return new Result("", errors.Length > 0 ? 32 : 0, errors.ToString());
+            var errors = new StringBuilder(string.Concat(UnreadableLines(listed).Select(n => $"mount: {table}: parse error at line {n} -- ignored\n")));
+            var failed = false;
+            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type != "swap" && !e.Has("noauto")))
+                if (machine.MountEntry(each) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
+            return new Result("", failed ? 32 : 0, errors.ToString());
         }
         if (rest is [var one])
         {
             var full = one.Contains('=') ? one : Full(one);
-            var entry = machine.FstabEntries().LastOrDefault(e => e.Folder == full || e.Spec == one || (disks.Resolve(e.Spec) is { Length: > 0 } d && d == disks.Resolve(full)));
+            var entry = SimMachine.ReadFstab(listed).LastOrDefault(e => e.Folder == full || e.Spec == one || (disks.Resolve(e.Spec) is { Length: > 0 } d && d == disks.Resolve(full)));
             if (entry is null) return Fail($"mount: {one}: can't find in /etc/fstab.");
-            return machine.MountEntry(entry) is { } why ? Fail(why, 32) : new Result("");
+            return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32) : new Result("");
         }
         if (rest is not [var source, var target]) return Fail("mount: bad usage\nTry 'mount --help' for more information.");
         var folder = Full(target);
@@ -337,7 +344,7 @@ public sealed partial class SimCommands
         if (machine.Files.GetValueOrDefault(folder) is not { IsDirectory: true }) return Fail($"mount: {target}: mount point does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
         if (disks.Resolve(spec) is not { Length: > 0 } device) return Fail($"mount: {target}: special device {source} does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
         if (machine.Mounted().Any(m => m.Device == device)) return Fail($"mount: {target}: {DiskSet.PathOf(device)} already mounted or mount point busy.", 32);
-        return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(error, 32) : new Result("");
+        return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(Said(error), 32) : new Result("");
     }
 
     private Result ExamUmount(List<string> args)
@@ -359,7 +366,8 @@ public sealed partial class SimCommands
     private Result ExamFindmnt(List<string> args)
     {
         var disks = machine.ReadDisks();
-        if (args.Contains("--verify")) return VerifyFstab(disks);
+        var table = TableNamed(args, ["-F", "--tab-file"]);
+        if (args.Contains("--verify") || args.Contains("-x")) return VerifyTable(disks, table);
         bool fstab = false, headings = true;
         string[] columns = ["TARGET", "SOURCE", "FSTYPE", "OPTIONS"];
         var named = new List<string>();
@@ -376,33 +384,13 @@ public sealed partial class SimCommands
             else named.Add(a.StartsWith('/') ? Full(a) : a);
         }
         var entries = fstab
-            ? machine.FstabEntries().Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
+            ? SimMachine.ReadFstab(machine.Files.GetValueOrDefault(table)?.Content ?? "").Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
             : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, "rw,relatime,seclabel"))];
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
         if (entries.Count == 0) return new Result("", 1);
         List<string[]> rows = headings ? [columns] : [];
         rows.AddRange(entries.Select(e => columns.Select(c => c switch { "TARGET" => e.Target, "SOURCE" => e.Source, "FSTYPE" => e.Type, "OPTIONS" => e.Options, "UUID" => disks.Signatures.GetValueOrDefault(disks.Resolve(e.Source))?.Uuid ?? "", _ => "" }).ToArray()));
-        return new Result(Table(rows));
-    }
-
-    private Result VerifyFstab(DiskSet disks)
-    {
-        var text = new StringBuilder();
-        var errors = 0;
-        foreach (var e in machine.FstabEntries().Where(e => !SimMachine.SystemEntry(e)))
-        {
-            var faults = new List<string>();
-            var device = disks.Resolve(e.Spec);
-            if (e.Type != "swap" && machine.Files.GetValueOrDefault(e.Folder) is not { IsDirectory: true }) faults.Add("unreachable on boot required target: No such file or directory");
-            if (device.Length == 0 && !e.Type.StartsWith("nfs", StringComparison.Ordinal)) faults.Add($"unreachable on boot required source: {e.Spec}");
-            else if (device.Length > 0 && disks.Signatures.GetValueOrDefault(device) is var sig && e.Type != "auto" && sig?.Type != e.Type)
-                faults.Add($"{e.Type} does not match the {sig?.Type ?? "empty"} on {e.Spec}");
-            if (faults.Count == 0) continue;
-            errors += faults.Count;
-            text.Append(e.Folder + "\n");
-            foreach (var fault in faults) text.Append($"   [E] {fault}\n");
-        }
-        return errors == 0 ? new Result("Success, no errors or warnings detected\n") : new Result(text.Append($"\n0 parse errors, {errors} errors, 0 warnings\n").ToString(), 1);
+        return new Result(Columns(rows));
     }
 
     // ---- swap, filesystems on devices ----------------------------------------------------------
@@ -413,14 +401,19 @@ public sealed partial class SimCommands
         if (args.Contains("-a") || args.Contains("--all"))
         {
             var errors = machine.FstabEntries().Where(e => e.Type == "swap" && !SimMachine.SystemEntry(e) && !e.Has("noauto"))
-                .Select(e => machine.SwapOn(disks.Resolve(e.Spec), e.Spec)).Where(w => w is not null).ToList();
+                .Where(e => !machine.ActiveSwap().Contains(e.Spec)).Select(e => machine.SwapOn(disks.Resolve(e.Spec), e.Spec)).Where(w => w is not null).ToList();
+            // The system's own swap, when fstab still names it.
+            if (machine.FstabEntries().Any(e => e.Type == "swap" && SimMachine.SystemEntry(e))) machine.SwapOnSystem();
             return new Result("", errors.Count > 0 ? 255 : 0, string.Concat(errors.Select(e => e + "\n")));
         }
         var named = args.FirstOrDefault(a => !a.StartsWith('-'));
         if (named is null) return SwapShow([]);
         var device = disks.Resolve(named.Contains('=') ? named : Full(named));
-        if (machine.ActiveSwap().Contains(DiskSet.PathOf(device))) return Fail($"swapon: {named}: swapon failed: Device or resource busy", 255);
-        return machine.SwapOn(device, named) is { } why ? Fail(why, 255) : new Result("");
+        var file = device.Length == 0 && machine.Files.ContainsKey(Full(named));
+        if (machine.ActiveSwap().Contains(file ? Full(named) : DiskSet.PathOf(device))) return Fail($"swapon: {named}: swapon failed: Device or resource busy", 255);
+        if (machine.SwapOn(device, file ? Full(named) : named) is { } why) return Fail(why, 255);
+        var open = file && (machine.Files[Full(named)].Mode & 0b111_111) != 0;
+        return new Result("", 0, open ? $"swapon: {named}: insecure permissions 0{Convert.ToString(machine.Files[Full(named)].Mode, 8)}, 0600 suggested.\n" : "");
     }
 
     private Result ExamSwapoff(List<string> args)
@@ -428,7 +421,8 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         if (args.Contains("-a") || args.Contains("--all")) { machine.SaveSwap([]); return new Result(""); }
         var named = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "";
-        var path = DiskSet.PathOf(disks.Resolve(named.Contains('=') ? named : Full(named)));
+        var path = machine.Files.ContainsKey(Full(named)) && disks.Short(Full(named)).Length == 0 ? Full(named)
+            : DiskSet.PathOf(disks.Resolve(named.Contains('=') ? named : Full(named)));
         var active = machine.ActiveSwap();
         if (!active.Remove(path)) return Fail($"swapoff: {named}: swapoff failed: Invalid argument", 255);
         machine.SaveSwap(active);
@@ -499,12 +493,27 @@ public sealed partial class SimCommands
             else if (!args[i].StartsWith('-')) named = args[i];
         if (named is null) return Fail("mkswap: error: Nowhere to set up swap on?");
         if (disks.Short(Full(named)).Length == 0 && machine.Files.ContainsKey(Full(named)))
-            return Fail("mkswap: the practice server makes swap on partitions and volumes, not in files.");
+            return SwapFile(named, label);
         if (Writable(disks, "mkswap", named, out var refused) is not { } device) return refused;
         Format(disks, device, "swap", label);
         var bytes = disks.Size(device) - 4096;
         var sig = machine.ReadDisks().Signatures[device];
         return new Result($"Setting up swapspace version 1, size = {Binary(bytes, "BKMGT")}iB ({bytes} bytes)\n{(label.Length > 0 ? $"LABEL={label}, " : "no label, ")}UUID={sig.Uuid}\n");
+    }
+
+    private Result SwapFile(string named, string label)
+    {
+        var path = Full(named);
+        var file = machine.Files[path];
+        if (file.IsDirectory) return Fail($"mkswap: {named}: Is a directory");
+        if (machine.ActiveSwap().Contains(path)) return Fail($"mkswap: error: {named} is mounted; will not make swapspace");
+        if (file.Size < 40 * 1024) return Fail("mkswap: error: swap area needs to be at least 40 KiB");
+        var uuid = machine.ReadDisks().NewUuid("swap" + path);
+        var bytes = file.Size - 4096;
+        var open = (file.Mode & 0b111_111) != 0 ? $"mkswap: {named}: insecure permissions 0{Convert.ToString(file.Mode, 8)}, fix with: chmod 0600 {named}\n" : "";
+        file.Content = $"{SimMachine.SwapMark}{uuid}\t{label}\n";
+        return new Result($"Setting up swapspace version 1, size = {Binary(bytes, "BKMGT").TrimEnd('B', 'K', 'M', 'G', 'T')} {Binary(bytes, "BKMGT")[^1]}iB ({bytes} bytes)\n"
+            + $"{(label.Length > 0 ? $"LABEL={label}, " : "no label, ")}UUID={uuid}\n", 0, open);
     }
 
     private Result Wipefs(List<string> args)

@@ -67,6 +67,7 @@ public sealed partial class SimCommands
         ?? RhcsaNetwork(command, args, stdin, user)
         ?? RhcsaAdmin(command, args, stdin, user)
         ?? RhcsaEveryday(command, args, stdin, user)
+        ?? RhcsaGaps(command, args, user)
         ?? command switch
         {
             "systemctl" => RhcsaSystemctl(args, user),

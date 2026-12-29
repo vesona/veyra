@@ -17,7 +17,7 @@ public sealed partial class SimMachine
     /// <summary>Puts the httpd package on the machine. The unit is neither enabled nor started.</summary>
     internal void InstallHttpd()
     {
-        if (Files.ContainsKey(WebConf)) return;
+        if (Files.ContainsKey(WebConf) && Files.ContainsKey(HttpdRoot)) return;
         Put(WebConf, "ServerRoot \"/etc/httpd\"\n\nListen 80\n\nUser apache\nGroup apache\nServerAdmin root@localhost\n\nDocumentRoot \"/var/www/html\"\n\n"
             + "<Directory \"/var/www/html\">\n    Options Indexes FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>\n\n"
             + "ErrorLog \"logs/error_log\"\nIncludeOptional conf.d/*.conf\n");
@@ -104,10 +104,11 @@ public sealed partial class SimCommands
     {
         var head = false;
         var verbose = false;
-        string? output = null, url = null;
+        string? output = null, url = null, after = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-o" or "--output" && i + 1 < args.Count) output = args[++i];
-            else if (args[i] is "-m" or "--max-time" or "--connect-timeout" or "-w" && i + 1 < args.Count) i++;
+            else if (args[i] is "-w" or "--write-out" && i + 1 < args.Count) after = args[++i];
+            else if (args[i] is "-m" or "--max-time" or "--connect-timeout" && i + 1 < args.Count) i++;
             else if (args[i].StartsWith('-'))
             {
                 var letters = args[i].Length > 1 && args[i][1] != '-' ? args[i] : "";
@@ -134,8 +135,11 @@ public sealed partial class SimCommands
             + $"< HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\n< Server: Apache/2.4.63 (Rocky Linux)\n"
             + $"< Content-Length: {body.Length}\n< Content-Type: text/html; charset=UTF-8\n< \n";
         if (head) return new Result($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\nServer: Apache/2.4.63 (Rocky Linux)\nContent-Length: {body.Length}\nContent-Type: text/html; charset=UTF-8\n\n", 0, talk);
-        if (output is null) return new Result(body, 0, talk);
-        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result("", 0, talk);
+        // -w adds its own line after the page, with the status in it.
+        var said = after?.Replace("%{http_code}", status.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("\\n", "\n", StringComparison.Ordinal) ?? "";
+        if (output is null) return new Result(body + said, 0, talk);
+        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result(said, 0, talk);
     }
 
     private Result Sockets(List<string> args, string user)

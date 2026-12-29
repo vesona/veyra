@@ -54,10 +54,10 @@ public sealed partial class SimCommands
 
     [GeneratedRegex("%[aAUGugnsFhy]")] private static partial Regex StatField();
 
-    private static int SizeOf(SimFile file) => file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content);
+    private static long SizeOf(SimFile file) => file.IsDirectory ? 4096 : file.Size > 0 ? file.Size : Encoding.UTF8.GetByteCount(file.Content);
 
     private static string KindOf(SimFile file) => file.Link is not null ? "symbolic link" : file.IsDirectory ? "directory"
-        : file.Content.Length == 0 ? "regular empty file" : "regular file";
+        : file.Content.Length == 0 && file.Size == 0 ? "regular empty file" : "regular file";
 
     // A hard link is the same file under a second name; a folder is linked by itself, its parent and each folder in it.
     private int LinksTo(SimFile file)

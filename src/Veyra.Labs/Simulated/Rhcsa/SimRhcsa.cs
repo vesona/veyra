@@ -36,9 +36,10 @@ public sealed partial class SimMachine
     {
         RhcsaCatalog.ToScript(step);
         if (!IsRhcsa) SetUpRhcsa();
-        if (step.Op == RhcsaCatalog.Server) return;
-        if (!(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step)))
+        if (step.Op != RhcsaCatalog.Server && !(ApplyStorageTask(step) || ApplyNetworkTask(step) || ApplyBootTask(step) || ApplyAdminTask(step)))
             throw new InvalidDataException($"'{step.Op}' is not an approved operation.");
+        // What a task wrote to /etc/fstab is what the server started with.
+        SystemdReadFstab();
     }
 
     private void SetUpRhcsa()

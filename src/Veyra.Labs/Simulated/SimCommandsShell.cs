@@ -65,8 +65,8 @@ public sealed partial class SimCommands
                 continue;
             }
             // The redirection belongs to the calling shell, so sudo does not elevate it, and it is opened before the command runs.
-            if (CannotWrite(path, user) is { } refused) return Fail($"bash: {name}: {refused}");
             var append = op.EndsWith(">>", StringComparison.Ordinal);
+            if (CannotWrite(path, user, append) is { } refused) return Fail($"bash: {name}: {refused}");
             opened.Add((path, append));
             var target = new Stream(Sink.File, path, append);
             if (op.StartsWith('&')) output = error = target;
@@ -123,12 +123,13 @@ public sealed partial class SimCommands
         return new Result(shown.ToString(), code, complaints.ToString());
     }
 
-    private string? CannotWrite(string path, string user)
+    private string? CannotWrite(string path, string user, bool append = false)
     {
         if (path == "/dev/null") return null;
         path = Follow(path);
         if (machine.Files.TryGetValue(path, out var file))
-            return file.IsDirectory ? "Is a directory" : !Reachable(path, user) || !machine.Allows(file, user, 2) ? "Permission denied" : null;
+            return file.IsDirectory ? "Is a directory" : !Reachable(path, user) || !machine.Allows(file, user, 2) ? "Permission denied"
+                : file.Attributes.Contains('i') || (!append && file.Attributes.Contains('a')) ? "Operation not permitted" : null;
         if (!machine.Files.TryGetValue(Parent(path), out var dir)) return "No such file or directory";
         if (!dir.IsDirectory) return "Not a directory";
         return !Reachable(path, user) || !machine.Allows(dir, user, 2) ? "Permission denied" : null;

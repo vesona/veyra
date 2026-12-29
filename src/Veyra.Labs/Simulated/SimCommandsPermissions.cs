@@ -57,7 +57,7 @@ public sealed partial class SimCommands
         foreach (var (name, file) in Targets(args.Skip(1), recursive))
         {
             if (file is null) { errors.Append($"chmod: cannot access '{name}': No such file or directory\n"); continue; }
-            if (user != "root" && file.Owner != user) { errors.Append($"chmod: changing permissions of '{name}': Operation not permitted\n"); continue; }
+            if ((user != "root" && file.Owner != user) || file.Attributes.Contains('i') || file.Attributes.Contains('a')) { errors.Append($"chmod: changing permissions of '{name}': Operation not permitted\n"); continue; }
             if (OctalMode().IsMatch(spec))
             {
                 // As GNU chmod does, a directory keeps its set-user-ID and set-group-ID bits unless a fifth digit clears them.
@@ -116,7 +116,7 @@ public sealed partial class SimCommands
             // Only root gives a file away. Its owner may hand it to another of their own groups.
             var allowed = user == "root" || (file.Owner == user && (owner == "" || owner == user)
                 && (group == "" || group == file.Group || machine.GroupsOf(user).Contains(group)));
-            if (!allowed)
+            if (!allowed || file.Attributes.Contains('i') || file.Attributes.Contains('a'))
             {
                 errors.Append($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted\n");
                 continue;

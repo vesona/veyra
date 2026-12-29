@@ -26,9 +26,17 @@ public sealed partial class SimCommands
         "sysctl" => Sysctl(args, user),
         "shutdown" => Scheduled(args, user),
         "systemctl" when args.Contains("show") => UnitProperties(args),
+        "systemctl" when args.Contains("daemon-reload") && user == "root" => ReadFstabAgain(),
         "systemctl" when args.Contains("list-units") && (args.Contains("--type=target") || args.Contains("target")) => TargetList(),
         _ => null,
     };
+
+    // daemon-reload itself is answered further down; on the way there systemd reads /etc/fstab again.
+    private Result? ReadFstabAgain()
+    {
+        machine.SystemdReadFstab();
+        return null;
+    }
 
     // The folder stack as bash prints it: the folder you are in first, with ~ for home.
     private string Stack()
@@ -141,6 +149,9 @@ public sealed partial class SimCommands
             ("UnitFileState", !there || target ? "" : machine.IsUnitMasked(name) ? "masked" : machine.IsUnitEnabled(name) ? "enabled" : "disabled"),
             ("AllowIsolate", name is "rescue.target" or "emergency.target" or "multi-user.target" or "graphical.target" ? "yes" : "no"),
         };
+        var pid = !active || target ? 0 : RockyProcesses().FirstOrDefault(p => p.Unit == name || p.Name + ".service" == name)?.Pid
+            ?? (name == "httpd.service" ? 1300 : 900 + name.Aggregate(0, (hash, c) => (hash * 31 + c) % 900));
+        known = [.. known, ("MainPID", pid.ToString(CultureInfo.InvariantCulture))];
         var value = args.Contains("--value");
         var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
         return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));

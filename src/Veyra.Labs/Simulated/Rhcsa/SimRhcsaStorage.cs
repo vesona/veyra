@@ -111,7 +111,10 @@ public sealed partial class SimMachine
     }
 
     internal List<FstabEntry> FstabEntries() =>
-        [.. (Files.GetValueOrDefault("/etc/fstab")?.Content ?? "").Split('\n').Select(l => l.Split('#')[0])
+        ReadFstab(Files.GetValueOrDefault("/etc/fstab")?.Content ?? "");
+
+    internal static List<FstabEntry> ReadFstab(string table) =>
+        [.. table.Split('\n').Select(l => l.Split('#')[0])
             .Select(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
             .Where(f => f.Length >= 3)
             .Select(f => new FstabEntry(f[0], f[1], f[2], f.Length > 3 ? f[3] : "defaults"))];
@@ -131,8 +134,10 @@ public sealed partial class SimMachine
     private static readonly string[] ValuedOptions =
         ["pri", "uid", "gid", "umask", "fmask", "dmask", "shortname", "codepage", "iocharset", "data", "errors", "logbufs", "logbsize", "context", "comment"];
 
-    private static bool KnownOptions(FstabEntry entry) => entry.Options.Split(',').All(o => MountOptions.Contains(o)
-        || o.StartsWith("x-", StringComparison.Ordinal) || o.IndexOf('=') is var at and > 0 && ValuedOptions.Contains(o[..at]));
+    private static bool KnownOptions(FstabEntry entry) => UnknownOption(entry) is null;
+
+    private static string? UnknownOption(FstabEntry entry) => entry.Options.Split(',').FirstOrDefault(o => !(MountOptions.Contains(o)
+        || o.StartsWith("x-", StringComparison.Ordinal) || o.IndexOf('=') is var at and > 0 && ValuedOptions.Contains(o[..at])));
 
     /// <summary>Why a filesystem entry cannot be mounted, or null when it can or has been.</summary>
     internal string? MountEntry(FstabEntry entry)
@@ -140,7 +145,12 @@ public sealed partial class SimMachine
         var disks = ReadDisks();
         var device = disks.Resolve(entry.Spec);
         if (device.Length == 0) return $"mount: {entry.Folder}: can't find {entry.Spec}.";
-        if (!disks.Signatures.TryGetValue(device, out var sig) || sig.Type is "swap" or "LVM2_member" || !KnownOptions(entry) || (entry.Type != "auto" && entry.Type != sig.Type))
+        if (entry.Type is not ("auto" or "xfs" or "ext2" or "ext3" or "ext4" or "vfat" or "swap" or "iso9660"))
+            return $"mount: {entry.Folder}: unknown filesystem type '{entry.Type}'.";
+        disks.Signatures.TryGetValue(device, out var sig);
+        if (sig is { Type: "xfs" or "ext4" or "ext3" } && (entry.Type == "auto" || entry.Type == sig.Type) && !KnownOptions(entry))
+            return $"mount: {entry.Folder}: fsconfig system call failed: {sig.Type}: Unknown parameter '{UnknownOption(entry)}'.";
+        if (sig is null || sig.Type is "swap" or "LVM2_member" || !KnownOptions(entry) || (entry.Type != "auto" && entry.Type != sig.Type))
             return $"mount: {entry.Folder}: wrong fs type, bad option, bad superblock on {DiskSet.PathOf(device)}, missing codepage or helper program, or other error.";
         if (Files.GetValueOrDefault(entry.Folder) is not { IsDirectory: true }) return $"mount: {entry.Folder}: mount point does not exist.";
         if (Mounted().Any(m => m.Device == device && m.Folder == entry.Folder)) return null;
@@ -162,6 +172,7 @@ public sealed partial class SimMachine
         }
         SaveMounts([]);
         NameDevices(ReadDisks());
+        SystemdReadFstab();
         // The system's own swap comes back only while fstab still names it.
         SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
@@ -195,6 +206,14 @@ public sealed partial class SimMachine
 
     internal string? SwapOn(string device, string named)
     {
+        if (device.Length == 0 && !named.StartsWith("/dev/", StringComparison.Ordinal) && Files.TryGetValue(named, out var file))
+        {
+            if (!IsSwapFile(named)) return $"swapon: {named}: read swap header failed";
+            var on = ActiveSwap();
+            if (!on.Contains(named)) SaveSwap([.. on, named]);
+            // It works, with a warning for a file others can read.
+            return null;
+        }
         if (device.Length == 0) return $"swapon: cannot open {named}: No such file or directory";
         var disks = ReadDisks();
         if (disks.Signatures.GetValueOrDefault(device)?.Type != "swap") return $"swapon: {DiskSet.PathOf(device)}: read swap header failed";
@@ -286,7 +305,7 @@ public sealed partial class SimMachine
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
-                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || disks.Short(d).StartsWith(holder, StringComparison.Ordinal))).Sum(d => disks.Size(disks.Short(d))));
+                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || disks.Short(d).StartsWith(holder, StringComparison.Ordinal))).Sum(d => SwapBytes(disks, d)));
             case "rhcsa_storage_swap_kept": return ActiveSwap().Contains(SystemSwap);
             case "rhcsa_storage_no_mount":
                 return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);

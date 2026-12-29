@@ -19,6 +19,10 @@ public sealed class SimFile
     internal int Inode;
     /// <summary>The SELinux type, when it is not the one the file's place gives it.</summary>
     public string? Label;
+    /// <summary>The length of a file whose bytes are not kept, such as one made by dd.</summary>
+    internal long Size;
+    /// <summary>The attributes chattr sets, as lsattr names them.</summary>
+    internal string Attributes = "";
 }
 
 public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null, string? Label = null)
@@ -26,6 +30,13 @@ public sealed record SimFileState(string Content, string Owner, string Group, in
     /// <summary>Kept on the practice server, so that hard links are still one file after a save.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? Inode { get; init; }
+    /// <summary>The length of a file whose bytes are not kept.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? Size { get; init; }
+
+    /// <summary>The attributes chattr set.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Attributes { get; init; }
 }
 
 /// <summary>Everything about a simulated machine, so an unfinished problem survives a restart of the app.</summary>
@@ -124,7 +135,8 @@ public sealed partial class SimMachine
 
     private SimState Snapshot() => new(
         NumberHardLinks().ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified, f.Value.Label)
-        { Inode = IsRhcsa && f.Value.Inode > 0 ? f.Value.Inode : null }),
+        { Inode = IsRhcsa && f.Value.Inode > 0 ? f.Value.Inode : null, Size = f.Value.Size > 0 ? f.Value.Size : null,
+            Attributes = f.Value.Attributes.Length > 0 ? f.Value.Attributes : null }),
         [.. Journal], Enabled, Active, Failed, ListeningPort, _dbHost,
         Groups.ToDictionary(g => g.Key, g => g.Value.ToArray()), TimerEnabled, TimerActive, BackupFailed,
         new(Units), [.. NamedGroups],
@@ -157,7 +169,7 @@ public sealed partial class SimMachine
         foreach (var (path, f) in state.Files)
         {
             if (f.Inode is { } number && linked.TryGetValue(number, out var same)) { Files[path] = same; continue; }
-            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0, Label = f.Label };
+            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0, Label = f.Label, Size = f.Size ?? 0, Attributes = f.Attributes ?? "" };
             if (f.Inode is { } first) linked[first] = Files[path];
         }
         Journal.Clear();
