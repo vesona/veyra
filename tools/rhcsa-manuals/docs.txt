@@ -16,5 +16,4 @@ openssh
 rsyslog
 sudo
 systemd
-tuned
 util-linux
