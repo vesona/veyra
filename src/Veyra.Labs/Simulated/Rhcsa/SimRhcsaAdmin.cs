@@ -19,7 +19,6 @@ public sealed partial class SimMachine
         BootAccounts();
         BootSoftware();
         BootSystem();
-        BootSelinux();
         BootTools();
     }
 

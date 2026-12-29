@@ -147,6 +147,8 @@ public sealed partial class SimCommands
         }
         // Across filesystems mv copies, so a full one refuses the move.
         if (Mount(from) != Mount(to) && machine.NoRoom(to, true)) return $"mv: error writing '{destination}': No space left on device";
+        // A moved file keeps the label it had.
+        if (machine.IsRhcsa) machine.KeepLabels(from);
         // A folder takes what is in it along.
         foreach (var path in machine.Files.Keys.Where(k => k == from || k.StartsWith(from + "/", StringComparison.Ordinal)).ToList())
         {
@@ -155,6 +157,17 @@ public sealed partial class SimCommands
             machine.Files[to + path[from.Length..]] = moved;
         }
         return null;
+    }
+
+    private void KeepCopiedLabels(List<string> operands)
+    {
+        var to = Follow(Full(operands[^1]));
+        var into = machine.Files.TryGetValue(to, out var target) && target.IsDirectory;
+        foreach (var name in operands.Take(operands.Count - 1))
+        {
+            var from = Full(name);
+            machine.CopyLabels(from, into && machine.Files.ContainsKey(to + "/" + LastPart(from)) ? to + "/" + LastPart(from) : to);
+        }
     }
 
     /// <summary>The folder a path's filesystem is mounted on.</summary>

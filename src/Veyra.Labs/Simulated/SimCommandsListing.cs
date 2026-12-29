@@ -125,9 +125,15 @@ public sealed partial class SimCommands
         // -F marks what each name is: a folder, a link or a program.
         // ls -i, which only the practice server has so far, puts the inode number first.
         string Number((string Name, string Path) e) => has('i') && machine.IsRhcsa ? $"{machine.InodeOf(machine.Files[e.Path])} " : "";
-        string Marked((string Name, string Path) e) => Number(e) + (!has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
-            : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : ""));
-        if (!has('l')) return entries.Count == 0 ? "" : has('1') || !_toTerminal ? Join(entries.Select(Marked)) : Columns(entries.Select(Marked).ToList(), 80);
+        string Marked((string Name, string Path) e) => !has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
+            : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : "");
+        // -Z puts the SELinux context before each name.
+        var labels = has('Z') && machine.IsRhcsa;
+        if (!has('l'))
+        {
+            var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path)} " : "") + Marked(e)).ToList();
+            return shownNames.Count == 0 ? "" : has('1') || !_toTerminal ? Join(shownNames) : Columns(shownNames, 80);
+        }
         var text = new StringBuilder();
         var rows = entries.Select(e => (e.Name, e.Path, File: machine.Files[e.Path])).ToList();
         if (total)
@@ -139,7 +145,7 @@ public sealed partial class SimCommands
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

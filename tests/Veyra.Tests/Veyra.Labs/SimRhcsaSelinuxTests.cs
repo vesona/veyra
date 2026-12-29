@@ -1,0 +1,63 @@
+using AwesomeAssertions;
+using Veyra.Labs.Environments;
+using Veyra.Labs.Simulated;
+using Xunit;
+
+namespace Veyra.Tests.Labs;
+
+[Trait("Category", "Labs")]
+public sealed class SimRhcsaSelinuxTests
+{
+    private static (SimulatedLab Lab, SimCommands Shell) Root()
+    {
+        var lab = new SimulatedLab();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        var shell = new SimCommands(lab.Machine);
+        shell.Run("sudo -i");
+        return (lab, shell);
+    }
+
+    private static string Type(SimCommands shell, string path) => shell.Run($"ls -dZ {path}").Output.Split(':')[2];
+
+    [Fact]
+    public void A_moved_file_keeps_its_label_and_a_copy_gets_the_folders()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("mkdir -p /var/www/html; echo a > /root/moved; echo b > /root/copied; echo c > /root/kept");
+        shell.Run("mv /root/moved /var/www/html/; cp /root/copied /var/www/html/; cp -a /root/kept /var/www/html/");
+        Type(shell, "/var/www/html/moved").Should().Be("admin_home_t");
+        Type(shell, "/var/www/html/copied").Should().Be("httpd_sys_content_t");
+        Type(shell, "/var/www/html/kept").Should().Be("admin_home_t");
+        shell.Run("restorecon -Rv /var/www/html").Output.Should().Contain("Relabeled /var/www/html/moved");
+        Type(shell, "/var/www/html/moved").Should().Be("httpd_sys_content_t");
+    }
+
+    [Fact]
+    public void A_rule_changes_nothing_until_it_is_applied_and_chcon_does_not_last()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("mkdir -p /srv/site; echo a > /srv/site/index.html");
+        shell.Run("semanage fcontext -a -t httpd_sys_content_t '/srv/site(/.*)?'").Code.Should().Be(0);
+        Type(shell, "/srv/site/index.html").Should().Be("var_t");
+        shell.Run("restorecon -R /srv/site");
+        Type(shell, "/srv/site/index.html").Should().Be("httpd_sys_content_t");
+        shell.Run("chcon -t tmp_t /srv/site/index.html");
+        shell.Run("touch /.autorelabel; reboot");
+        shell.Run("sudo -i");
+        Type(shell, "/srv/site/index.html").Should().Be("httpd_sys_content_t");
+    }
+
+    [Fact]
+    public void Modes_booleans_and_ports_last_only_when_saved()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("setenforce 0; setsebool httpd_can_sendmail on; setsebool -P httpd_use_nfs on");
+        shell.Run("semanage port -a -t http_port_t -p tcp 82").Code.Should().Be(0);
+        shell.Run("semanage port -a -t http_port_t -p tcp 80").Error.Should().Contain("already defined");
+        shell.Run("reboot");
+        shell.Run("sudo -i");
+        shell.Run("getenforce").Output.Should().Be("Enforcing\n");
+        shell.Run("getsebool httpd_can_sendmail httpd_use_nfs").Output.Should().Be("httpd_can_sendmail --> off\nhttpd_use_nfs --> on\n");
+        shell.Run("semanage port -l | grep ^http_port_t").Output.Should().Contain("82, 80");
+    }
+}

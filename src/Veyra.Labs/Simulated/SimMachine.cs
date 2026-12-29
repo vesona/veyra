@@ -17,9 +17,11 @@ public sealed class SimFile
     public DateTime Modified = DateTime.Now;
     /// <summary>Its number as ls -i shows it, given out when first asked for. Names that share it are hard links.</summary>
     internal int Inode;
+    /// <summary>The SELinux type, when it is not the one the file's place gives it.</summary>
+    public string? Label;
 }
 
-public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null)
+public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null, string? Label = null)
 {
     /// <summary>Kept on the practice server, so that hard links are still one file after a save.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -121,7 +123,7 @@ public sealed partial class SimMachine
     }
 
     private SimState Snapshot() => new(
-        NumberHardLinks().ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified)
+        NumberHardLinks().ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified, f.Value.Label)
         { Inode = IsRhcsa && f.Value.Inode > 0 ? f.Value.Inode : null }),
         [.. Journal], Enabled, Active, Failed, ListeningPort, _dbHost,
         Groups.ToDictionary(g => g.Key, g => g.Value.ToArray()), TimerEnabled, TimerActive, BackupFailed,
@@ -155,7 +157,7 @@ public sealed partial class SimMachine
         foreach (var (path, f) in state.Files)
         {
             if (f.Inode is { } number && linked.TryGetValue(number, out var same)) { Files[path] = same; continue; }
-            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0 };
+            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0, Label = f.Label };
             if (f.Inode is { } first) linked[first] = Files[path];
         }
         Journal.Clear();
@@ -188,7 +190,8 @@ public sealed partial class SimMachine
         for (var i = 1; i <= parent.Length; i++)
             if ((i == parent.Length || parent[i] == '/') && !Files.ContainsKey(parent[..i]))
                 Files[parent[..i]] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
-        Files[path] = new SimFile { Content = content, Owner = owner, Group = group, Mode = Octal(mode), Modified = Now };
+        // Writing over a file leaves its label.
+        Files[path] = new SimFile { Content = content, Owner = owner, Group = group, Mode = Octal(mode), Modified = Now, Label = Files.GetValueOrDefault(path)?.Label };
     }
 
     /// <summary>A file of the learner's own. Folders made on the way to it are theirs too.</summary>

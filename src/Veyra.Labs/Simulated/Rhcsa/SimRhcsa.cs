@@ -101,6 +101,7 @@ public sealed partial class SimMachine
         Log("kernel", "Linux version 6.12.0-124.el10.x86_64");
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
+        BootSelinux();
         if (BootStage.Length == 0)
         {
             foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);

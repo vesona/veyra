@@ -222,7 +222,10 @@ public sealed partial class SimCommands(SimMachine start)
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
                 var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), MayReplace(flags, stdin));
-                return Told(command, flags, operands, () => Copy(operands, user, how));
+                var copied = Told(command, flags, operands, () => Copy(operands, user, how));
+                // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
+                if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
+                return copied;
             case "mv": return Told(command, flags, operands, () => Move(operands, user, MayReplace(flags, stdin)));
             case "ln": return MakeLink(rest, user);
             case "readlink": return ReadLink(rest);
