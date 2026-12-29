@@ -12,7 +12,7 @@ public sealed partial class SimCommands
             ("touch", "make a file, or update its time"), ("ln", "make a link"), ("find", "look for files"), ("stat", "details of a file"), ("file", "what kind of file"),
             ("readlink", "where a link points"), ("basename", "name without the folders"), ("dirname", "the folders of a path"), ("tee", "save and show input"),
             ("truncate", "shrink a file"), ("du", "space used by files"), ("df", "free space on disks")]),
-        ("Text", [("grep", "find lines that match"), ("sed", "change text"), ("awk", "work with columns"), ("cut", "pick parts of lines"), ("sort", "put lines in order"),
+        ("Text", [("grep", "find lines that match"), ("sed", "change text"), ("awk", "work with columns"), ("jq", "read and pick from JSON"), ("cut", "pick parts of lines"), ("sort", "put lines in order"),
             ("uniq", "drop or count repeats"), ("wc", "count lines and words"), ("tr", "replace characters"), ("column", "line up columns"), ("nl", "number lines"),
             ("rev", "reverse each line"), ("tac", "last line first"), ("cmp", "compare two files"), ("diff", "show how two files differ"), ("tar", "pack and unpack files"), ("sha256sum", "fingerprint of a file")]),
         ("Users", [("whoami", "your user name"), ("id", "a user's numbers and groups"), ("groups", "a user's groups"), ("who", "who is signed in"), ("w", "who is doing what"),
