@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>The smaller text tools: head, tail, cat, wc, cut, tr, nl, column and seq.</summary>
 public sealed partial class SimCommands
 {
-    private static readonly string[] TextNames = ["awk", "column", "cut", "find", "jq", "nl", "rev", "sort", "tac", "tr", "uniq", "wc", "seq"];
+    private static readonly string[] TextNames = ["awk", "column", "cut", "find", "jq", "nl", "rev", "sort", "sqlite3", "tac", "tr", "uniq", "wc", "seq"];
 
     private Result? TextTools(string command, List<string> args, string stdin, string user) => command switch
     {
@@ -19,6 +19,7 @@ public sealed partial class SimCommands
         "find" => Find(args, user),
         "awk" => Awk(args, stdin, user),
         "jq" => Jq(args, stdin, user),
+        "sqlite3" => Sqlite(args, stdin, user),
         "nl" => Nl(args, stdin, user),
         "tac" => Filter(args, stdin, user, n => $"tac: failed to open '{n}' for reading", l => l.AsEnumerable().Reverse()),
         "rev" => Filter(args, stdin, user, n => $"rev: cannot open {n}", l => l.Select(s => new string(s.Reverse().ToArray()))),

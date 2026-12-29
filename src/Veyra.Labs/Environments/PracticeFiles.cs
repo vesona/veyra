@@ -58,7 +58,7 @@ public static partial class CheckCatalog
 {
     private static CheckProbe? PracticeFileProbe(ConditionSpec check)
     {
-        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line" or "home_file_lacks_line" or "home_json_true")) return null;
+        if (check.Type is not ("home_path_exists" or "home_path_gone" or "home_file_has_line" or "home_file_lacks_line" or "home_json_true" or "home_sql_true")) return null;
         var path = check.Args.GetValueOrDefault("path", "");
         if (!OperationCatalog.IsHomePath(path)) throw new InvalidDataException($"{check.Type} needs a path inside the home folder.");
         var full = $"{PracticeHome.VmHome}/{path}";
@@ -69,6 +69,12 @@ public static partial class CheckCatalog
             // The question is a jq filter written with the problem. It is asked of what the file means, so any layout passes.
             var ask = JqFilter.Compile(check.Args.GetValueOrDefault("filter", ""));
             return new($"cat {full}", o => Holds(o, ask));
+        }
+        if (check.Type == "home_sql_true")
+        {
+            // As above, with a query that answers 1 when the database is as it should be.
+            var query = check.Args.GetValueOrDefault("query", "");
+            return new($"cat {full}", o => SimSqlite.Engine?.Run(o, [], [query], "") is { Code: 0 } run && run.Output.Trim() == "1");
         }
         var line = check.Args.GetValueOrDefault("line", "").Trim();
         if (line.Length == 0) throw new InvalidDataException($"{check.Type} needs a line.");
