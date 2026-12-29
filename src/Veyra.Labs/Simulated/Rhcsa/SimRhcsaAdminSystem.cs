@@ -1,3 +1,4 @@
+using System.Globalization;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -5,18 +6,137 @@ namespace Veyra.Labs.Simulated;
 // processes, tuned, logs, at, cron, timers and time
 public sealed partial class SimMachine
 {
-    private void SetUpSystem() { }
-    private void BootSystem() { }
-    private string? StartingSystem(string unit) => null;
-    private void StoppedSystem(string unit) { }
-    private bool ApplySystemTask(StepSpec step) => false;
-    private bool? SystemHolds(string type, IReadOnlyDictionary<string, string> args) => null;
+    private const string RanTo = "/var/lib/veyralab/ran-to";
+    private const string BootTimeFile = "/run/veyra/boot-time";
+
+    /// <summary>Set while a job, timer or service is running its own commands, so that they do not start the scheduler again.</summary>
+    internal bool Scheduling { get; set; }
+
+    /// <summary>The unit whose command is running now: what it logs belongs to it.</summary>
+    internal string RunningUnit { get; set; } = "";
+
+    /// <summary>The time on the practice server, read in the zone /etc/localtime points to.</summary>
+    internal DateTime RhcsaNow
+    {
+        get
+        {
+            var utc = Clock.GetUtcNow();
+            return utc.UtcDateTime + ZoneOffset(ZoneName, utc);
+        }
+    }
+
+    internal string ZoneName => Files.GetValueOrDefault("/etc/localtime")?.Link is { } link && link.IndexOf("zoneinfo/", StringComparison.Ordinal) is var at and >= 0
+        ? link[(at + 9)..] : "Etc/UTC";
+
+    internal static TimeSpan ZoneOffset(string zone, DateTimeOffset at) =>
+        zone is "UTC" or "Etc/UTC" || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? TimeSpan.Zero : found.GetUtcOffset(at);
+
+    internal string Text(string path) => Files.GetValueOrDefault(path)?.Content ?? "";
+
+    private void SetUpSystem()
+    {
+        // Rocky 10 keeps the journal in /run until somebody makes it persistent.
+        Files.Remove("/var/log/journal");
+        DefineUnit("systemd-journald.service", "Journal Service", enabled: true);
+        DefineUnit("rsyslog.service", "System Logging Service", enabled: true);
+        DefineUnit("atd.service", "Deferred execution scheduler", enabled: true);
+        DefineUnit("chronyd.service", "NTP client/server", enabled: true);
+        DefineUnit("tuned.service", "Dynamic System Tuning Daemon", enabled: true);
+        SetUpTimeAndTuning();
+        SetUpLogs();
+        SetUpSchedules();
+    }
+
+    // Called by Reboot() once the enabled units have started.
+    private void BootSystem()
+    {
+        var now = Now;
+        Put(BootTimeFile, now.ToString("s", CultureInfo.InvariantCulture));
+        BootJournal();
+        BootProcesses();
+        BootSchedules();
+        Put(RanTo, now.ToString("s", CultureInfo.InvariantCulture));
+    }
+
+    internal DateTime ReadTime(string path, DateTime fallback) =>
+        DateTime.TryParse(Text(path).Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : fallback;
+
+    private string? StartingSystem(string unit) => unit switch
+    {
+        "chronyd.service" => StartingChrony(),
+        _ when unit.EndsWith(".timer", StringComparison.Ordinal) => StartingTimer(unit),
+        _ => StartingService(unit),
+    };
+
+    private void StartedSystem(string unit)
+    {
+        switch (unit)
+        {
+            case "systemd-journald.service": DecideJournal(); break;
+            case "tuned.service": Put("/run/veyra/tuned", Text(TunedActive)); break;
+            case "chronyd.service": StartChrony(); break;
+        }
+        if (unit.EndsWith(".timer", StringComparison.Ordinal)) StartedTimer(unit);
+        else if (unit.EndsWith(".service", StringComparison.Ordinal)) StartedService(unit);
+    }
+
+    private void StoppedSystem(string unit)
+    {
+        foreach (var process in Procs().Where(p => p.Unit == unit)) Files.Remove(ProcFolder + process.Pid);
+        Files.Remove(TimerState + unit);
+    }
 }
 
 public sealed partial class SimCommands
 {
     // A property, so that the order in which static fields are set up does not matter.
-    internal static string[] RhcsaSystemNames => [];
+    internal static string[] RhcsaSystemNames =>
+    [
+        "at", "atq", "atrm", "bg", "chronyc", "chrt", "crontab", "disown", "fg", "jobs", "journalctl", "killall", "logger", "nice",
+        "nohup", "renice", "systemd-analyze", "timedatectl", "tuned-adm",
+    ];
 
-    private Result? RhcsaSystem(string command, List<string> args, string stdin, string user) => null;
+    private Result? RhcsaSystem(string command, List<string> args, string stdin, string user) => command switch
+    {
+        "ps" => RhcsaPs(args, user),
+        "top" => RhcsaTop(args, user),
+        "pgrep" or "pkill" => RhcsaPgrep(command, args, user),
+        "pidof" => RhcsaPidof(args),
+        "kill" => RhcsaKill(args, user),
+        "killall" => RhcsaKillall(args, user),
+        "nice" => Nice(args, stdin, user),
+        "renice" => Renice(args, user),
+        "chrt" => Chrt(args),
+        "nohup" => args.Count == 0 ? Fail("nohup: missing operand", 125) : Execute(args, stdin, user),
+        "jobs" => Jobs(args),
+        "bg" => Background(args),
+        "fg" => Fail("fg: the simulated server cannot bring a job to the foreground. Commands here finish at once; use bg, kill %1 or jobs.", 1),
+        "disown" => Disown(args),
+        "uptime" => RhcsaUptime(args),
+        "free" => RhcsaFree(args),
+        "journalctl" => RhcsaJournalctl(args, user),
+        "logger" => Logger(args, stdin, user),
+        "crontab" => RhcsaCrontab(args, stdin, user),
+        "at" => At(args, stdin, user),
+        "atq" => Atq(user),
+        "atrm" => Atrm(args, user),
+        "tuned-adm" => Tuned(args, user),
+        "timedatectl" => Timedatectl(args, user),
+        "chronyc" => Chronyc(args, user),
+        "systemd-analyze" => Analyze(args),
+        "systemctl" => SystemdExtras(args, user),
+        "date" when args.Count == 0 => new Result(machine.Now.ToString("ddd MMM ", CultureInfo.InvariantCulture) + $"{machine.Now.Day,2} "
+            + machine.Now.ToString("HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel() + machine.Now.ToString(" yyyy", CultureInfo.InvariantCulture) + "\n"),
+        _ => null,
+    };
+
+    private string ZoneLabel()
+    {
+        if (machine.ZoneName is "Etc/UTC" or "UTC") return "UTC";
+        var offset = SimMachine.ZoneOffset(machine.ZoneName, machine.Clock.GetUtcNow());
+        return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(offset.Minutes == 0 ? "hh" : "hhmm", CultureInfo.InvariantCulture);
+    }
+
+    // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
+    internal SimCommands Unattended(string user) => new(machine) { Interactive = false, Cwd = HomeOf(user) };
 }

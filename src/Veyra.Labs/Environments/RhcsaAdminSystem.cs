@@ -2,7 +2,122 @@ namespace Veyra.Labs.Environments;
 
 public static partial class RhcsaCatalog
 {
+    // The programs the tasks put on a server, the same on a simulated and a real one.
+    internal static string ProgramScript(string name, string kind) => "#!/bin/bash\n" + kind switch
+    {
+        "cpu" => $"# {name}: batch calculations\nwhile true; do :; done\n",
+        "memory" => $"# {name}: report cache\n(head -c 600M /dev/zero; sleep infinity) | tail\n",
+        "stubborn" => $"# {name}: old collector\ntrap \"\" TERM INT HUP\nwhile true; do sleep 5; done\n",
+        "signal" => $"# {name}: bookkeeping daemon.\n# Send it SIGUSR1 and it writes a status report to /var/lib/{name}/report.txt\n"
+            + $"trap 'echo \"status-report from {name} $(date +%F)\" > /var/lib/{name}/report.txt' USR1\nwhile true; do sleep 2; done\n",
+        _ => $"# {name}: background worker\nwhile true; do sleep 30; done\n",
+    };
+
+    internal static string ProgramUnit(string name, string user) =>
+        $"[Unit]\nDescription={name} service\n\n[Service]\nExecStart=/usr/local/bin/{name}\n" + (user == "root" ? "" : $"User={user}\n") + "\n[Install]\nWantedBy=multi-user.target\n";
+
+    internal static string ErrorScript(string name, string code) => "#!/bin/bash\n"
+        + $"logger -p user.info -t {name} \"starting nightly synchronisation\"\n"
+        + $"logger -p user.info -t {name} \"connected to the order database\"\n"
+        + $"logger -p user.err -t {name} \"synchronisation failed with error {code}: price list is locked\"\n"
+        + $"logger -p user.info -t {name} \"finished\"\n";
+
+    internal static string OneShotUnit(string name) =>
+        $"[Unit]\nDescription={name} job\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/{name}\n\n[Install]\nWantedBy=multi-user.target\n";
+
+    internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\ndate >> /var/log/{name}.log\n";
+
+    private static string WriteFile(string path, string content, string mode = "644") =>
+        $"mkdir -p \"$(dirname {path})\"\ncat > {path} <<\"VEYRA_END\"\n{content}VEYRA_END\nchmod {mode} {path}\n";
+
     // Operations and checks named rhcsa_system_*, as scripts for a real Rocky machine.
-    private static string? SystemScript(string op, IReadOnlyDictionary<string, string> args) => null;
-    private static string? SystemCheck(string type, IReadOnlyDictionary<string, string> args) => null;
+    private static string? SystemScript(string op, IReadOnlyDictionary<string, string> args)
+    {
+        string Arg(string name, string other = "") => args.GetValueOrDefault(name) ?? other;
+        var name = Arg("name");
+        var user = Arg("user", "root");
+        static string Need(string package) => $"rpm -q {package} >/dev/null 2>&1 || dnf -y install {package}\n";
+        return op switch
+        {
+            "rhcsa_system_user" => $"id {name} >/dev/null 2>&1 || useradd {name}\n",
+            "rhcsa_system_program" => WriteFile("/usr/local/bin/" + name, ProgramScript(name, Arg("kind")), "755")
+                + (Arg("kind") == "signal" ? $"install -d -o {user} /var/lib/{name}\n" : "")
+                + (Arg("start", "service") == "service"
+                    ? WriteFile($"/etc/systemd/system/{name}.service", ProgramUnit(name, user)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n"
+                    : Need("cronie") + $"systemctl enable --now crond\n{{ crontab -u {user} -l 2>/dev/null; echo \"@reboot /usr/local/bin/{name}\"; }} | crontab -u {user} -\n"
+                        + $"runuser -u {user} -- nohup /usr/local/bin/{name} >/dev/null 2>&1 &\n"),
+            "rhcsa_system_errors" => WriteFile("/usr/local/bin/" + name, ErrorScript(name, Arg("code")), "755")
+                + WriteFile($"/etc/systemd/system/{name}.service", OneShotUnit(name)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n",
+            // Rocky's default: nothing under /var/log/journal and no setting that says otherwise.
+            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf /etc/systemd/journald.conf.d /var/log/journal\nsystemctl restart systemd-journald\n",
+            "rhcsa_system_script" => WriteFile("/usr/local/bin/" + name, JobScript(name), "755"),
+            "rhcsa_system_crontab" => Need("cronie") + $"echo \"15 4 * * 0 /usr/bin/find /tmp -name \\\"*.tmp\\\" -delete\" | crontab -u {user} -\n",
+            "rhcsa_system_stopped" => Need(Arg("unit") switch { "atd.service" => "at", "chronyd.service" => "chrony", _ => "tuned" }) + $"systemctl disable --now {Arg("unit")}\n",
+            "rhcsa_system_tuned" => Need("tuned") + $"systemctl enable --now tuned\ntuned-adm profile {Arg("profile")}\n",
+            _ => null,
+        };
+    }
+
+    private static string? SystemCheck(string type, IReadOnlyDictionary<string, string> args)
+    {
+        string Arg(string name) => args.GetValueOrDefault(name) ?? "";
+        var (name, unit, path, user) = (Arg("name"), Arg("unit"), Arg("path"), Arg("user"));
+        // The process of a program, whether a shell runs its script or it is named itself. The bracket keeps grep from finding itself.
+        var running = name.Length > 1 ? $"ps -eo ni=,args= | grep -E \"/usr/local/bin/[{name[0]}]{name[1..]}( |$)\"" : "";
+        var tables = $"{{ sed \"s/^/{user} /\" /var/spool/cron/{user} 2>/dev/null; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
+        return type switch
+        {
+            "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",
+            "rhcsa_system_unit_on" => $"systemctl is-active --quiet {unit} && systemctl is-enabled --quiet {unit}",
+            "rhcsa_system_no_process" => $"! {running} >/dev/null",
+            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}",
+            "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF -- \"{Arg("text")}\" {path}",
+            "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
+            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name}",
+            "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
+            "rhcsa_system_journal_persistent" => "ls /var/log/journal/*/system.journal >/dev/null 2>&1",
+            // cron itself is not asked: the five fields are compared, with names of days read as numbers.
+            "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -F {path} | "
+                + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
+            "rhcsa_system_cron_line" => $"{tables} | grep -qF {path}",
+            "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
+                + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; done; exit 1 )",
+            "rhcsa_system_timer" => TimerCheck(path, Arg("minutes")),
+            "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
+            "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",
+            // The rule of allow and deny files, as crontab(1) and at(1) give it.
+            "rhcsa_system_may" => MayCheck(user, Arg("tool") == "at" ? "at" : "cron", Arg("allowed") == "yes"),
+            _ => null,
+        };
+    }
+
+    // The one line must run at this minute and hour, any date, and on exactly these week days (0 is Sunday), however they are written.
+    private static string CronTimes(string minute, string hour, string days)
+    {
+        var ends = days.Split('-');
+        var mask = string.Concat(Enumerable.Range(0, 7).Select(d => d >= int.Parse(ends[0], System.Globalization.CultureInfo.InvariantCulture)
+            && d <= int.Parse(ends[^1], System.Globalization.CultureInfo.InvariantCulture) ? '1' : '0'));
+        var names = string.Concat(new[] { "sun", "mon", "tue", "wed", "thu", "fri", "sat" }.Select((n, i) => $"gsub(/{n}/,{i},d); "));
+        return "awk \"{d=tolower(\\$6); " + names + "split(\\\"\\\", on); n=split(d, part, \\\",\\\"); "
+            + "for (i=1; i<=n; i++) {p=part[i]; step=1; if (split(p, s, \\\"/\\\") == 2) {p=s[1]; step=s[2]+0} "
+            + "if (p == \\\"*\\\") {a=0; b=6} else if (split(p, r, \\\"-\\\") == 2) {a=r[1]+0; b=r[2]+0} else {a=p+0; b=a} "
+            + "for (k=a; k<=b; k+=step) on[k%7]=1} got=\\\"\\\"; for (k=0; k<7; k++) got = got (on[k] ? 1 : 0); "
+            + $"if (\\$2 ~ /^[0-9]+$/ && \\$2+0 == {minute} && \\$3 ~ /^[0-9]+$/ && \\$3+0 == {hour} && \\$4 == \\\"*\\\" && \\$5 == \\\"*\\\" && got == \\\"{mask}\\\") ok++}} "
+            + "END {exit ok != 1 || NR != 1}\"";
+    }
+
+    private static string MayCheck(string user, string tool, bool allowed)
+    {
+        var may = $"if test -e /etc/{tool}.allow; then grep -qx {user} /etc/{tool}.allow; elif test -e /etc/{tool}.deny; then ! grep -qx {user} /etc/{tool}.deny; else false; fi";
+        return allowed ? may : $"! {{ {may}; }}";
+    }
+
+    private static string TimerCheck(string path, string minutes) =>
+        "( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk \"{print \\$1}\"); do "
+        + "systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); "
+        + $"systemctl show $s -p ExecStart --value | grep -qF {path} || continue; "
+        + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={minutes}min ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
+        + "for c in $(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | tr \" \" \"~\"); do "
+        + "test \"$(systemd-analyze calendar --iterations=4 \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "
+        + "while read -r w; do date -d \"$w\" +%s; done | awk \"NR>1 {print \\$1-p} {p=\\$1}\" | sort -u)\" = $((" + minutes + "*60)) && exit 0; done; done; exit 1 )";
 }

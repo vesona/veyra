@@ -101,6 +101,7 @@ public sealed partial class SimCommands
     {
         lock (machine.Gate)
         {
+            if (machine.IsRhcsa) { machine.RunDue(); return; }
             var now = machine.Now;
             var until = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0);
             var from = machine.CronRanTo;

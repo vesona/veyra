@@ -77,7 +77,7 @@ public sealed partial class SimMachine
     public TimeProvider Clock { get; }
 
     /// <summary>The time on the machine, as its own zone reads it.</summary>
-    public DateTime Now => Clock.GetLocalNow().DateTime;
+    public DateTime Now => IsRhcsa ? RhcsaNow : Clock.GetLocalNow().DateTime;
 
     public SimMachine(TimeProvider? clock = null)
     {
