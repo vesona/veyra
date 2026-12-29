@@ -186,7 +186,9 @@ public sealed partial class SimMachine
                 return TextLines(home + "/errors.log").SequenceEqual(OrdersLog.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Where(l => l.Split(' ')[2] is "ERROR" or "CRITICAL"));
             case RhcsaCatalog.SettingLines:
-                return TextLines(home + "/settings.txt") is ["queue=main", "workers=4", "currency=EUR", "tag=#priority"];
+                // Blank lines count here: the ticket asks for them to be left out.
+                return Plain(home + "/settings.txt") is { IsDirectory: false } kept && kept.Content.TrimEnd('\n').Split('\n').Select(l => l.TrimEnd())
+                    .SequenceEqual(["queue=main", "workers=4", "currency=EUR", "tag=#priority"]);
             case RhcsaCatalog.UserCount:
                 return TextLines(home + "/jdoe-count.txt") is [var count] && count.Trim() == "4";
             case RhcsaCatalog.OwnedCopies:

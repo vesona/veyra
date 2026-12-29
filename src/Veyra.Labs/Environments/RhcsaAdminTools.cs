@@ -179,7 +179,7 @@ public static partial class RhcsaCatalog
                 test "$(sed "/^$/d" /home/student/errors.log)" = "$(grep -E "^[^ ]+ [^ ]+ (ERROR|CRITICAL) " /var/log/orders/app.log)"
                 """,
             SettingLines => """
-                test "$(sed "/^$/d" /home/student/settings.txt)" = "$(printf "%s\n" queue=main workers=4 currency=EUR "tag=#priority")"
+                test "$(cat /home/student/settings.txt)" = "$(printf "%s\n" queue=main workers=4 currency=EUR "tag=#priority")"
                 """,
             UserCount => """
                 test "$(tr -d " \n" < /home/student/jdoe-count.txt)" = 4
