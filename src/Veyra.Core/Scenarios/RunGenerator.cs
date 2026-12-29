@@ -37,6 +37,12 @@ public sealed record RunSpecification(ulong Seed, string ScenarioId, SimInstant 
     /// </summary>
     public bool NaturalDays { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether the employee who works from home stays away from their desk on the days they do so.
+    /// Off by default, and off gives the same records as before.
+    /// </summary>
+    public bool RemoteWorkerStaysHome { get; init; }
+
     /// <summary>The blueprint identifier of Phase 1.</summary>
     public const string BlueprintId = "small-business";
 
@@ -171,7 +177,7 @@ public static class RunGenerator
                 at = simStart;
             }
 
-            engine.ScheduleCallback(at, planning => BackgroundBehaviors.PlanDay(planning, world, behaviors, current, root, simStart, specification.NaturalDays));
+            engine.ScheduleCallback(at, planning => BackgroundBehaviors.PlanDay(planning, world, behaviors, current, root, simStart, specification.NaturalDays, specification.RemoteWorkerStaysHome));
         }
 
         engine.Run(windowEnd, cancellation);

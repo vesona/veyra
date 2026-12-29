@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using AwesomeAssertions;
@@ -200,6 +202,43 @@ public sealed class InvestigationPackTests
 
         Times(request).Should().Equal(Times(request with { NaturalDays = false }));
         Times(request with { NaturalDays = true }).Should().NotEqual(Times(request));
+    }
+
+    [Fact]
+    [Trait("Category", "Application")]
+    public void Home_worker_is_not_also_at_their_desk_when_asked()
+    {
+        var pack = InvestigationPack.Load(Path.Combine(FindRepoRoot(), "examples", "scenarios"));
+        int without = 0;
+        for (ulong seed = 1; seed <= 5; seed++)
+        {
+            var request = new InvestigationRequest("account-left-behind", seed, Days: 5, Employees: 12) { NaturalDays = true };
+            without += AtHomeAndAtDesk(pack.Generate(request, TestContext.Current.CancellationToken));
+            Investigation asked = pack.Generate(request with { RemoteWorkerStaysHome = true }, TestContext.Current.CancellationToken);
+
+            AtHomeAndAtDesk(asked).Should().Be(0, $"seed {seed}");
+        }
+
+        without.Should().BePositive("otherwise this test shows nothing");
+    }
+
+    // Days on which one account signed in both at a desk and, harmlessly, over remote desktop from outside.
+    private static int AtHomeAndAtDesk(Investigation investigation)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(investigation.TimeZone);
+        HashSet<string> malicious = [.. investigation.MaliciousRecordIds];
+        HashSet<(string, DateTime)> Days(Func<string, string, bool> wanted) =>
+        [
+            .. from r in investigation.Records
+               where r.EventId == 4624 && !malicious.Contains(r.Id)
+               let fields = r.Fields.ToDictionary(f => f.Name, f => f.Value)
+               where wanted(fields.GetValueOrDefault("LogonType", ""), fields.GetValueOrDefault("IpAddress", ""))
+               select (fields["TargetUserName"], TimeZoneInfo.ConvertTime(DateTimeOffset.Parse(r.Time, CultureInfo.InvariantCulture), zone).Date)
+        ];
+
+        HashSet<(string, DateTime)> outside = Days((type, address) => type == "10" && !address.StartsWith("10.", StringComparison.Ordinal) && !address.StartsWith("192.168.", StringComparison.Ordinal));
+        outside.IntersectWith(Days((type, _) => type == "2"));
+        return outside.Count;
     }
 
     [Theory]

@@ -34,6 +34,12 @@ public sealed record InvestigationRequest(
     public bool NaturalDays { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the employee who works from home is away from their desk on the days they do so.
+    /// Off by default.
+    /// </summary>
+    public bool RemoteWorkerStaysHome { get; init; }
+
+    /// <summary>
     /// Gets the sensor posture identifier without the <c>veyra.core/</c> prefix, which decides what gets recorded.
     /// Null uses the blueprint's default.
     /// </summary>
@@ -187,6 +193,7 @@ public static class InvestigationLibrary
             PostureId: postureId)
         {
             NaturalDays = request.NaturalDays,
+            RemoteWorkerStaysHome = request.RemoteWorkerStaysHome,
         };
 
         var collector = new RecordCollector();
