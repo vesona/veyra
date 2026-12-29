@@ -89,6 +89,19 @@ public sealed class SimRhcsaDepthTests
     }
 
     [Fact]
+    public void Sudo_does_not_look_in_usr_local_bin()
+    {
+        SimCommands shell = Shell();
+        shell.Run("sudo cp /etc/hostname /usr/local/bin/hello");
+        shell.Run("echo 'echo hi' | sudo tee /usr/local/bin/hello");
+        shell.Run("sudo chmod 755 /usr/local/bin/hello");
+        shell.Run("hello").Output.Should().Be("hi\n");
+        shell.Run("sudo hello").Code.Should().Be(1);
+        shell.Run("sudo sh -c hello").Code.Should().Be(127);
+        shell.Run("sudo /usr/local/bin/hello").Output.Should().Be("hi\n");
+    }
+
+    [Fact]
     public void Undoing_a_group_install_takes_the_group_off_too()
     {
         SimCommands shell = Shell();

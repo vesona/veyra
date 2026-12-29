@@ -97,6 +97,7 @@ public sealed partial class SimCommands
         {
             var child = Child();
             child._loginUser = account.Name;
+            if (login) child._securePath = false; // a login sets the path afresh
             child.Cwd = login ? homeThere ? home : "/" : Cwd;
             child.KeepMask(account.Name, mask);
             var result = child.RunScript(run, account.Name);
@@ -123,6 +124,9 @@ public sealed partial class SimCommands
         "lvextend", "lvremove", "lvs", "lvresize", "mkswap", "swapon", "swapoff", "semanage", "setsebool", "getsebool", "restorecon", "setenforce", "getenforce", "tuned-adm",
         "sshd", "ip", "ss", "xfs_growfs", "resize2fs", "blkid", "modprobe", "sysctl", "grubby", "nft", "auditctl", "ausearch", "sealert", "chronyd",
     };
+
+    // While sudo runs a command, only the folders of secure_path are searched, and /usr/local/bin is not one of them.
+    private bool _securePath;
 
     private Result RhSudo(List<string> args, string stdin, string user)
     {
@@ -222,7 +226,14 @@ public sealed partial class SimCommands
             }
             var before = _underSudo;
             _underSudo = true;
-            try { return Execute(rest, given, target); }
+            try
+            {
+                var ran = Execute(rest, given, target);
+                // sudo itself says that it cannot find a program, also one that may not be run, and ends with 1.
+                var missing = ran.Code is 126 or 127 && ran.Error.TrimEnd('\n') is var why
+                    && (why.EndsWith($"{command}: command not found", StringComparison.Ordinal) || why == $"bash: {command}: Permission denied");
+                return missing ? Fail($"sudo: {command}: command not found") : ran;
+            }
             finally { _underSudo = before; }
         }
 

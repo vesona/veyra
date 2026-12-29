@@ -140,11 +140,11 @@ public sealed partial class SimCommands
         if (stranger >= 0) return Fail($"  Physical Volume \"{o.Words[stranger + 1]}\" not found in Volume Group \"{vg.Name}\".", 5);
 
         var used = disks.PvExtents(from, vg.ExtentMiB) - FreeOn(disks, vg, from);
-        if (used == 0) return Fail($"  No data to move for {vg.Name}.", 5);
         var room = vg.Pvs.Where(pv => pv != from && (to.Count == 0 || to.Contains(pv))).Sum(pv => FreeOn(disks, vg, pv));
+        if (room == 0) return Fail("  No extents available for allocation.", 5);
+        if (used == 0) return Fail($"  No data to move for {vg.Name}.", 5);
         if (room < used)
-            return Fail(room == 0 ? "  No extents available for allocation."
-                : $"  Insufficient free space: {used} extents needed, but only {room} available", 5);
+            return Fail($"  Insufficient free space: {used} extents needed, but only {room} available\n  Unable to allocate mirror extents for {vg.Name}/pvmove0.\n  Failed to convert pvmove LV to mirrored.", 5);
         vg.Pvs.Remove(from);
         vg.Pvs.Add(from);
         machine.WriteDisks(disks);

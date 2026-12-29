@@ -21,7 +21,7 @@ public sealed partial class SimCommands
     // A shell started from this one begins in the folder this one stands in,
     private SimCommands Child(string? user = null)
     {
-        var child = new SimCommands(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent, Cwd = Cwd };
+        var child = new SimCommands(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent, Cwd = Cwd, _securePath = _securePath };
         if (!machine.IsRhcsa) return child;
         // and with the umask set here.
         var runs = user ?? User;
