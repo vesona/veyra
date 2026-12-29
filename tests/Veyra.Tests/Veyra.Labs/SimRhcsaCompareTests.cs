@@ -109,4 +109,144 @@ public sealed class SimRhcsaCompareTests
         root.Run("cat /tmp/short", "root").Output.Should().Contain("tool: command not found");
         root.Run("cat /tmp/long", "root").Output.Should().Be("ran\n");
     }
+
+    [Fact]
+    public void A_script_needs_the_right_to_be_run_and_an_interpreter_that_exists()
+    {
+        string shown = AsRoot("cd /tmp; printf '#!/bin/bash\\necho ran\\n' > s.sh; ./s.sh; echo \"code $?\"", "chmod +x s.sh; ./s.sh",
+            "printf '#!/bin/bsh\\necho hi\\n' > b.sh; chmod +x b.sh; ./b.sh; echo \"code $?\"");
+        shown.Should().Contain("bash: ./s.sh: Permission denied\r\ncode 126").And.Contain("\r\nran\r\n")
+            .And.Contain("bash: ./b.sh: cannot execute: required file not found\r\ncode 127").And.NotContain("\r\nhi\r\n");
+    }
+
+    [Fact]
+    public void A_mistake_in_a_script_names_the_script_and_the_line()
+    {
+        string shown = AsRoot("cd /tmp; printf '#!/bin/bash\\nif [ $1 -gt 5 ]; then echo big; fi\\n' > n.sh; bash n.sh abc",
+            "printf '#!/bin/bash\\nif true\\n  echo x\\nfi\\n' > e.sh; bash e.sh");
+        shown.Should().Contain("n.sh: line 2: [: abc: integer expression expected")
+            .And.Contain("e.sh: line 4: syntax error near unexpected token `fi'\r\ne.sh: line 4: `fi'");
+    }
+
+    [Fact]
+    public void A_list_inside_a_longer_command_has_one_name_a_line() =>
+        AsRoot("mkdir /srv/q; cd /srv/q; touch a b c", "echo \"$(ls)\"").Should().Contain("a\r\nb\r\nc");
+
+    [Fact]
+    public void A_service_that_cannot_start_says_why()
+    {
+        string shown = AsRoot("cd /etc/systemd/system", "printf '[Service]\\nExecStart=/usr/local/bin/none\\n[Install]\\nWantedBy=multi-user.target\\n' > shop.service",
+            "systemctl daemon-reload; systemctl start shop; echo \"code $?\"", "systemctl is-failed shop", "systemctl --failed --no-pager", "systemctl status shop --no-pager; echo \"code $?\"",
+            "systemctl reset-failed; systemctl is-active shop");
+        shown.Should().Contain("status=203/EXEC").And.Contain("\r\nfailed\r\n").And.Contain("shop.service").And.Contain("code 3").And.Contain("\r\ninactive\r\n");
+    }
+
+    [Fact]
+    public void A_changed_unit_warns_until_the_units_are_read_again()
+    {
+        const string Warning = "changed on disk. Run 'systemctl daemon-reload' to reload units.";
+        string[] make = ["printf '[Service]\\nExecStart=/usr/bin/sleep 900\\n' > /etc/systemd/system/shop.service; systemctl daemon-reload; systemctl start shop", "sed -i 's/900/800/' /etc/systemd/system/shop.service"];
+        AsRoot([.. make, "systemctl restart shop"]).Should().Contain(Warning);
+        AsRoot([.. make, "systemctl daemon-reload; systemctl restart shop"]).Should().NotContain(Warning);
+    }
+
+    [Fact]
+    public void An_unknown_verb_gets_a_suggestion_and_a_unit_that_is_not_there_is_named()
+    {
+        string shown = AsRoot("systemctl strat sshd", "systemctl start nosuch; echo \"code $?\"", "systemctl enable nosuch");
+        shown.Should().Contain("Unknown command verb 'strat', did you mean 'start'?").And.Contain("Failed to start nosuch.service: Unit nosuch.service not found.\r\ncode 5")
+            .And.Contain("Unit nosuch.service does not exist");
+    }
+
+    [Fact]
+    public void Sudo_and_the_account_commands_refuse_as_the_real_ones_do()
+    {
+        string shown = AsRoot("usermod nosuch; echo \"code $?\"", "useradd -s /bin/nosh ana; echo \"code $?\"", "useradd 9lives; echo \"code $?\"", "useradd 12345; echo \"code $?\"");
+        shown.Should().Contain("usermod: user 'nosuch' does not exist\r\ncode 6").And.Contain("useradd: Warning: missing or non-executable shell '/bin/nosh'\r\ncode 0")
+            .And.Contain("useradd: invalid user name '12345'");
+        AsRoot("id 9lives; useradd 9lives; id 9lives").Should().Contain("uid=1001(9lives)");
+    }
+
+    [Fact]
+    public void A_mistake_in_a_sudo_file_is_pointed_at() =>
+        AsRoot("echo 'student ALL=(ALL ALL' > /etc/sudoers.d/student", "visudo -cf /etc/sudoers.d/student").Should().Contain("syntax error").And.Contain("^");
+
+    [Fact]
+    public void Folders_and_files_have_the_labels_the_policy_gives_them()
+    {
+        string shown = AsRoot("matchpathcon /etc/hosts /var/www/html/a /srv/www/html /home/student/.ssh /var/log/messages");
+        shown.Should().Contain("net_conf_t").And.Contain("httpd_sys_content_t").And.Contain("ssh_home_t").And.Contain("var_log_t");
+    }
+
+    [Fact]
+    public void Truncate_makes_a_file_of_any_size()
+    {
+        string shown = AsRoot("cd /tmp; truncate -s 5M big; stat -c %s big; truncate -s +1K big; stat -c %s big", "truncate -s abc big", "echo hello > small; truncate -s 2 small; cat small; echo");
+        shown.Should().Contain("5242880\r\n5243904").And.Contain("truncate: Invalid number: ‘abc’").And.Contain("he\r\n");
+    }
+
+    [Fact]
+    public void Agreeing_to_remove_a_protected_file_asks_once()
+    {
+        string shown = AsRoot("su - student", "rm /etc/hosts", "y", "echo next");
+        shown.Split("rm: remove write-protected regular file '/etc/hosts'?").Should().HaveCount(2);
+        shown.Should().Contain("rm: cannot remove '/etc/hosts': Permission denied").And.Contain("\r\nnext\r\n");
+    }
+
+    [Theory]
+    [InlineData("echo 'Lisen 82' >> /etc/httpd/conf/httpd.conf", "Invalid command 'Lisen', perhaps misspelled")]
+    [InlineData("sed -i 's,^DocumentRoot.*,DocumentRoot \"/srv/none\",' /etc/httpd/conf/httpd.conf", "DocumentRoot '/srv/none' is not a directory, or is not readable")]
+    [InlineData("sed -i '0,/<.Directory>/{/<.Directory>/d}' /etc/httpd/conf/httpd.conf", "<Directory> was not closed.")]
+    [InlineData("echo 'Listen eighty' > /etc/httpd/conf.d/port.conf", "Port must be specified")]
+    public void A_web_server_with_a_wrong_file_does_not_start(string mistake, string said)
+    {
+        string shown = AsRoot("dnf -y install httpd", "systemctl start httpd; httpd -t", mistake, "systemctl reload httpd; systemctl is-active httpd", "httpd -t; echo \"code $?\"",
+            "systemctl restart httpd; echo \"ended $?\"", "systemctl is-active httpd", "journalctl -u httpd --no-pager | tail -n 8");
+        shown.Should().Contain("Syntax OK").And.Contain("Job for httpd.service failed.\r\n").And.Contain("\r\nactive\r\n").And.Contain("code 1")
+            .And.Contain("Job for httpd.service failed because the control process exited with error code.").And.Contain("ended 1").And.Contain("\r\nfailed\r\n");
+        shown.Split(said).Length.Should().BeGreaterThan(2, "httpd -t and the journal both name the mistake");
+    }
+
+    [Fact]
+    public void Tuned_adm_starts_its_service_when_a_profile_is_chosen()
+    {
+        string shown = AsRoot("systemctl disable --now tuned", "tuned-adm profile powersave; tuned-adm active", "systemctl is-enabled tuned", "tuned-adm profile | head -n 1");
+        shown.Should().Contain("TuneD (re)started.").And.Contain("Current active profile: powersave").And.Contain("\r\ndisabled\r\n").And.Contain("Available profiles:");
+    }
+
+    [Fact]
+    public void Nmcli_shows_the_fields_that_were_asked_for_in_that_order()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        shell.Run("nmcli con add type ethernet con-name lab2 ifname enp2s0 ipv4.method manual ipv4.addresses 192.168.50.20/24").Code.Should().Be(0);
+        shell.Run("nmcli con mod lab2 connection.autoconnect no ipv6.method manual ipv6.addresses fd00::10/64");
+        shell.Run("nmcli -f NAME,AUTOCONNECT con show | grep lab2").Output.Should().MatchRegex(@"\Alab2 +no +\n\z");
+        shell.Run("nmcli -g NAME,AUTOCONNECT,TYPE con show | grep lab2").Output.Should().Be("lab2:no:802-3-ethernet\n");
+        shell.Run("nmcli -g ipv4.addresses,ipv4.method con show lab2").Output.Should().Be("192.168.50.20/24\nmanual\n");
+        shell.Run("nmcli -g ipv6.addresses con show lab2").Output.Should().Be("fd00\\:\\:10/64\n");
+        SimCommands.Result wrong = shell.Run("nmcli -f NAME,NOSUCH con show");
+        wrong.Code.Should().Be(2);
+        wrong.Error.Should().StartWith("Error: invalid field 'NOSUCH'; allowed fields: NAME,UUID,");
+    }
+
+    [Fact]
+    public void A_target_that_does_not_exist_is_refused()
+    {
+        string shown = AsRoot("systemctl set-default nosuch", "systemctl isolate nosuch; echo \"code $?\"", "systemctl get-default");
+        shown.Should().Contain("Failed to set default target: Unit nosuch.target does not exist").And.Contain("Operation refused, unit may not be isolated.").And.Contain("code 4")
+            .And.Contain("\r\nmulti-user.target");
+    }
+
+    [Theory]
+    [InlineData("61 * * * * x", "1: bad minute")]
+    [InlineData("nonsense", "0: bad minute")]
+    [InlineData("* * * * date", "0: bad day-of-week")]
+    [InlineData("0 2 * * 9 x", "1: bad day-of-week")]
+    [InlineData("0 2 * * *", "1: bad command")]
+    [InlineData("# note\\nabc * * * * x", "2: bad minute")]
+    public void Crontab_names_the_line_the_real_one_names(string table, string said) =>
+        AsRoot($"printf '{table}\\n' > /tmp/j; crontab /tmp/j").Should().Contain($"\"/tmp/j\":{said}\r\nInvalid crontab file, can't install.");
 }

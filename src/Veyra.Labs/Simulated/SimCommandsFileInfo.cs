@@ -97,16 +97,4 @@ public sealed partial class SimCommands
         }
         return new Result(output.ToString());
     }
-
-    private Result Sha(List<string> operands, string user)
-    {
-        var output = new StringBuilder();
-        foreach (var name in operands)
-        {
-            var (content, error) = Read(Full(name), user);
-            if (error is not null) return Fail($"sha256sum: {name}: {error}");
-            output.Append($"{SimMachine.Sha256(content!)}  {name}\n");
-        }
-        return new Result(output.ToString());
-    }
 }

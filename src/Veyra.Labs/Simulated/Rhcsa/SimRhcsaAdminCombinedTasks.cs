@@ -113,6 +113,6 @@ public sealed partial class SimMachine
     {
         if (UnitFileOf(unit) is null) return;
         StopUnit(unit);
-        if (StartUnit(unit) is null) SettleOneshots();
+        StartUnit(unit);
     }
 }

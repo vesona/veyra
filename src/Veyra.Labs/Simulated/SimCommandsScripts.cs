@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Veyra.Labs.Simulated;
 
@@ -34,7 +35,7 @@ public sealed partial class SimCommands
     // What the shell or script that starts this one had exported.
     private void TakeEnvironment(IEnumerable<(string Name, string Value)> environment)
     {
-        var given = environment.Where(v => v.Name is not ("PWD" or "OLDPWD" or "SHLVL" or "_")).ToList();
+        var given = environment.Where(v => v.Name is not ("PWD" or "OLDPWD" or "SHLVL" or "_" or "BASH_ARGV0")).ToList();
         SetVariables(given.Select(v => KeyValuePair.Create(v.Name, v.Value)), given.Select(v => v.Name));
     }
 
@@ -70,12 +71,39 @@ public sealed partial class SimCommands
         // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
         // The practice server's scripts find the whole login environment, with what was exported.
         var environment = machine.IsRhcsa ? ShellEnvironment(user, all: false) : $"export HOME={Quote(HomeOf(user))} USER={Quote(user)}; ";
-        var opening = $"BASH_ARGV0={Quote(file)}; {environment}set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
-        var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (file, body!) };
+        var opening = $"BASH_ARGV0={Quote(file)}; {ShellNumbers()}{environment}set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
+        var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (file, body!), Opening = opening };
         var run = host.Run(opening + body);
-        return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
+        return new Result(run.Output, run.Code, Named(run.Error)) { Mixed = run.Error.Length > 0 ? Named(host.InOrder) : null };
+
+        // bash puts the script's name, and the line, before what it says about a mistake.
+        string Named(string said)
+        {
+            if (!machine.IsRhcsa) return said;
+            var named = MistakeInLine().Replace(said, $"{file}: line $1: ");
+            return MistakeInWriting().Replace(named, mistake =>
+            {
+                var written = mistake.Groups[2].Value;
+                var at = body!.Split('\n').Index().Where(l => l.Item == written).Select(l => l.Index + 1).ToList();
+                var start = at.Count == 1 ? $"{file}: line {at[0]}: " : $"{file}: ";
+                return $"{start}{mistake.Groups[1].Value}\n{start}`{written}'";
+            });
+        }
 
         static string Quote(string text) => "'" + text.Replace("'", "'\\''") + "'";
+    }
+
+    /// <summary>"bash -c TEXT NAME ARGUMENTS".</summary>
+    /// <param name="flags">The letters written together with the c, as in -xc.</param>
+    private Result ShellCommand(string shell, string flags, string text, List<string> given, string stdin, string user)
+    {
+        if (Nesting > MostNested) return Fail("The simulated server stops scripts that call one another this deep.", 2);
+        var set = string.Concat(flags.Where("eux".Contains).Select(f => $"set -{f}; "));
+        var name = shell[(shell.LastIndexOf('/') + 1)..];
+        var opening = $"BASH_ARGV0={ShellQuote(given.Count > 0 ? given[0] : name)}; {ShellNumbers()}{ShellEnvironment(user, all: false)}set -- {string.Join(' ', given.Skip(1).Select(ShellQuote))}; {set}";
+        var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (name + ": -c", text), Opening = opening };
+        var run = host.Run(opening + text);
+        return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
     }
 
     /// <summary>
@@ -96,10 +124,14 @@ public sealed partial class SimCommands
     {
         var path = Follow(Full(command));
         if (!machine.Files.TryGetValue(path, out var file) || file.IsDirectory) return null;
+        // Even root may run only a file that has a right to be run.
+        if (!machine.Allows(file, user, 1) || (file.Mode & 0b001_001_001) == 0) return Fail($"bash: {command}: Permission denied", 126);
         // With no "#!" line bash runs the file itself. A first line naming something else is not ours to run.
         var first = file.Content.Split('\n')[0];
         if (first.StartsWith("#!", StringComparison.Ordinal) && !first.EndsWith("sh", StringComparison.Ordinal)) return null;
-        return machine.Allows(file, user, 1) ? RunScriptFile("bash", command, arguments, stdin, user) : Fail($"bash: {command}: Permission denied", 126);
+        if (machine.IsRhcsa && first.StartsWith("#!", StringComparison.Ordinal) && first[2..].Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var interpreter, ..] && !HasProgram(interpreter))
+            return Fail($"bash: {command}: cannot execute: required file not found", 127);
+        return RunScriptFile("bash", command, arguments, stdin, user);
     }
 
     /// <summary>One command a running script asks for, in the folder the script stands in.</summary>
@@ -109,6 +141,9 @@ public sealed partial class SimCommands
         if (environment is not null) TakeEnvironment(environment);
         return Guarded(words, stdin, user);
     }
+
+    [GeneratedRegex(@"(?m)^line (\d+): ")] private static partial Regex MistakeInLine();
+    [GeneratedRegex(@"(?m)^(syntax error near unexpected token `.*')\n`(.*)'$")] private static partial Regex MistakeInWriting();
 
     private static bool IsCompound(string line) => Statements(line).Any(s => Keywords.Contains(FirstWord(s)));
 

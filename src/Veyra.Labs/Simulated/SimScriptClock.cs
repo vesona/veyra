@@ -14,6 +14,9 @@ public sealed class SimScriptClock(Func<TimeSpan> time, Func<TimeSpan> processor
     /// <summary>However little the processor was had. Only a computer that hardly runs the program gets here.</summary>
     public static readonly TimeSpan Longest = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long a script may do nothing at all, neither run a command nor use the processor, while threads are free.</summary>
+    public static readonly TimeSpan Still = TimeSpan.FromSeconds(8);
+
     private readonly Lock _gate = new();
     private TimeSpan _from = time(), _had = processor();
     private int _commands;
@@ -49,6 +52,12 @@ public sealed class SimScriptClock(Func<TimeSpan> time, Func<TimeSpan> processor
             _commands--;
             (_from, _had) = (time(), processor());
         }
+    }
+
+    /// <summary>Whether the script seems stuck, as a function that calls itself for ever is once its memory is used up.</summary>
+    public bool Stuck()
+    {
+        lock (_gate) return _commands == 0 && !_waiting && time() - _from >= Still;
     }
 
     public bool Expired()

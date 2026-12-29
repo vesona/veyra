@@ -222,6 +222,10 @@ public sealed partial class SimMachine
     }
 
     /// <summary>The settings in force on an interface, or null when nothing is connected there.</summary>
+    private bool InProfileOf(IReadOnlyDictionary<string, string> args, string setting, string value) =>
+        !args.TryGetValue("device", out var device)
+        || ActiveOn(device) is { } active && new[] { "ipv4", "ipv6" }.Any(family => Listed(active.GetValueOrDefault($"{family}.{setting}")).Contains(args[value]));
+
     internal Dictionary<string, string>? ActiveOn(string device) => Files.TryGetValue(ActiveLinks + device, out var file)
         ? file.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('=', 2)).ToDictionary(w => w[0], w => w[1], StringComparer.Ordinal)
         : null;
@@ -364,10 +368,8 @@ public sealed partial class SimMachine
         "rhcsa_network_static" => ActiveOn(args["device"]) is { } a && a.GetValueOrDefault(args.GetValueOrDefault("family", "ipv4") + ".method") == "manual",
         "rhcsa_network_gateway" => ActiveOn(args["device"]) is { } g
             && (g.GetValueOrDefault("ipv4.gateway") == args["gateway"] || g.GetValueOrDefault("ipv6.gateway") == args["gateway"]),
-        "rhcsa_network_dns" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
-        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"]))
-            && (!args.TryGetValue("device", out var card) || ActiveOn(card) is { } settings
-                && new[] { "ipv4", "ipv6" }.Any(f => Listed(settings.GetValueOrDefault(f + ".dns-search")).Contains(args["domain"]))),
+        "rhcsa_network_dns" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]) && InProfileOf(args, "dns", "server"),
+        "rhcsa_network_search" => ConfigWords("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])) && InProfileOf(args, "dns-search", "domain"),
         "rhcsa_network_only_address" => AddressesOn(args["device"]).Where(a => !a.Contains(':')).ToList() is [var only] && SameAddress(only, args["address"]),
         "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
         "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],

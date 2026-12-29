@@ -15,6 +15,7 @@ public sealed partial class SimCommands
 
     private static List<Token> Tokenize(string line)
     {
+        line = Unmarked(line);
         var tokens = new List<Token>();
         var word = new StringBuilder();
         var started = false;

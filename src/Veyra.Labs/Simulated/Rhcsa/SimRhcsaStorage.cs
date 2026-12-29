@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -26,20 +27,40 @@ public sealed partial class SimMachine
     // The entries under /dev that ls and tab completion see.
     private void NameDevices(DiskSet disks)
     {
-        var groups = disks.Groups.Select(g => g.Name).ToList();
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/dev/vd", StringComparison.Ordinal) || p.StartsWith("/dev/mapper/", StringComparison.Ordinal)
-            || Files[p].Owner == "disk-link").ToList()) Files.Remove(path);
+            || p.StartsWith("/dev/dm-", StringComparison.Ordinal) || Files[p].Owner == "disk-link"
+            || p.StartsWith("/dev/", StringComparison.Ordinal) && Files[p].Link?.StartsWith("../dm-", StringComparison.Ordinal) == true).ToList()) Files.Remove(path);
         Put("/dev/mapper/control", "", "root", "root", "600");
         foreach (var name in disks.Devices().Concat(["vda", "vda1", "vda2", "vda3", "vda4"]))
         {
             var path = DiskSet.PathOf(name);
-            Put(path, "", "root", "disk", "660");
-            if (name.Contains('/'))
+            var volume = disks.Volumes().IndexOf(name);
+            Put(volume < 0 ? path : $"/dev/dm-{volume}", "", "root", "disk", "660");
+            if (volume < 0) continue;
+            // A volume's real name is its number. /dev/GROUP/VOLUME and /dev/mapper/GROUP-VOLUME are links to it.
+            foreach (var link in new[] { path, $"/dev/{name}" })
             {
-                Put($"/dev/{name}", "", "disk-link", "disk", "777");
-                Files[$"/dev/{name}"].Link = path;
+                Put(link, "", "root", "root", "777");
+                Files[link].Link = $"../dm-{volume}";
             }
         }
+        Put("/proc/partitions", ProcPartitions(disks), "root", "root", "444");
+    }
+
+    private static string ProcPartitions(DiskSet disks)
+    {
+        var text = new StringBuilder("major minor  #blocks  name\n\n");
+        void Row(int major, int minor, long bytes, string name) => text.Append($"{major,4} {minor,8} {bytes / 1024,10} {name}\n");
+        Row(252, 0, 20480 * DiskSet.MiB, "vda");
+        foreach (var (number, mib) in new[] { (1, 2), (2, 200), (3, 2048), (4, 18230) }) Row(252, number, mib * DiskSet.MiB, $"vda{number}");
+        for (var d = 0; d < disks.All.Count; d++)
+        {
+            Row(252, (d + 1) * 16, DiskSet.DiskSectors * DiskSet.Sector, disks.All[d].Name);
+            foreach (var part in disks.All[d].Parts.OrderBy(p => p.Number)) Row(252, (d + 1) * 16 + part.Number, part.Bytes, $"{disks.All[d].Name}{part.Number}");
+        }
+        var volumes = disks.Volumes();
+        for (var v = 0; v < volumes.Count; v++) Row(253, v, disks.Size(volumes[v]), $"dm-{v}");
+        return text.ToString();
     }
 
     private void SetUpStorage()
@@ -387,7 +408,7 @@ public sealed partial class SimMachine
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_partition_count": return disks.FindDisk(args["disk"])?.Parts.Count == Number("count");
             case "rhcsa_storage_vg":
-                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent")) && OnDisk();
+                return disks.Groups.Any(g => g.Name == args["group"] && (!args.ContainsKey("extent") || g.ExtentMiB == Number("extent"))) && OnDisk();
             case "rhcsa_storage_lv":
                 return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB) && OnDisk();
             case "rhcsa_storage_lv_extents":

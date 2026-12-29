@@ -302,6 +302,35 @@ public sealed class SimRhcsaStorageStressTests
     }
 
     [Fact]
+    public void A_volume_is_the_same_device_by_each_of_its_names()
+    {
+        SimulatedLab lab = Server(GroupOnBoth, "lvcreate -L 200M -n one data", "lvcreate -L 200M -n two data", "mkswap /dev/data/two", "swapon /dev/data/two");
+        Said(lab, "swapon --show").Should().Contain("/dev/dm-1");
+        Said(lab, "readlink -f /dev/data/two /dev/mapper/data-two").Should().Contain("/dev/dm-1\n/dev/dm-1");
+        Said(lab, "cat /proc/partitions").Should().Contain("253 1 204800 dm-1");
+        Said(lab, "swapoff /dev/dm-1; swapon --show").Should().NotContain("dm-1 partition");
+        Said(lab, "lvremove -y data/one; ls /dev/mapper; readlink -f /dev/data/two").Should().NotContain("data-one").And.Contain("/dev/dm-0");
+    }
+
+    [Theory]
+    [InlineData("gpt", "10483711s")]
+    [InlineData("msdos", "10485759s")]
+    public void A_partition_to_the_end_of_the_disk_ends_where_its_table_allows(string table, string end)
+    {
+        SimulatedLab lab = Server($"parted -s /dev/vdb mklabel {table}", "parted -s /dev/vdb mkpart primary 1MiB 100%");
+        Said(lab, "parted -s /dev/vdb unit s print").Should().Contain(end);
+    }
+
+    [Fact]
+    public void Parted_lists_every_disk_and_only_a_script_fails_on_an_empty_one()
+    {
+        SimulatedLab lab = Server();
+        Said(lab, "parted -l").Should().Contain("Disk /dev/vda: 21.5GB").And.Contain("Error: /dev/vdc: unrecognised disk label");
+        Said(lab, "parted /dev/vdb print > /dev/null; echo code $?").Should().Contain("code 0");
+        Said(lab, "parted -s /dev/vdb print > /dev/null; echo code $?").Should().Contain("code 1");
+    }
+
+    [Fact]
     public void A_server_saved_before_volumes_had_places_still_loads()
     {
         SimulatedLab lab = Server(GroupOnBoth, "lvcreate -L 1G -n one data");

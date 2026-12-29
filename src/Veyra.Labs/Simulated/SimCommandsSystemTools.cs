@@ -31,7 +31,7 @@ public sealed partial class SimCommands
         "who" => new Result($"{SimMachine.Learner}  pts/0        {Stamp(LoggedIn, "yyyy-MM-dd HH:mm")} (10.0.2.2)\n"),
         "w" => new Result($"{UptimeLine()}\nUSER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n"
             + $"{SimMachine.Learner}  pts/0    10.0.2.2         {Stamp(LoggedIn, "HH:mm")}    0.00s  0.04s  0.00s w\n"),
-        "date" => Date(args),
+        "date" => Date(args, user),
         "env" or "printenv" => Environ(command, args, user),
         "which" => Which(args, user),
         "man" => Man(args),
@@ -545,78 +545,62 @@ public sealed partial class SimCommands
 
     // ---- the session and the commands themselves ---------------------------------------------
 
-    private Result Date(List<string> args)
+    /// <summary>A moment written by a format such as %F %T, for date, awk's strftime and the like.</summary>
+    private string TimeText(string format, DateTimeOffset instant, bool utc)
     {
-        var utc = args.Remove("-u") | args.Remove("--utc");
-        var instant = machine.Clock.GetUtcNow();
-        var offset = machine.Clock.LocalTimeZone.GetUtcOffset(instant);
-        var now = utc ? instant.UtcDateTime : machine.Now;
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (args[i] is not ("-d" or "--date") && !args[i].StartsWith("--date=", StringComparison.Ordinal)) continue;
-            var joined = args[i].Contains('=');
-            if (!joined && i + 1 >= args.Count) return Fail("date: option requires an argument -- 'd'\nTry 'date --help' for more information.");
-            var said = joined ? args[i][7..] : args[i + 1];
-            if (NamedDate(said, now) is not { } named) return Fail($"date: invalid date '{said}'");
-            instant += named - now;
-            now = named;
-            args.RemoveRange(i, joined ? 1 : 2);
-            break;
-        }
-        var zone = utc || machine.Clock.LocalTimeZone.BaseUtcOffset == TimeSpan.Zero ? "UTC"
-            : (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hh", CultureInfo.InvariantCulture);
+        var offset = utc ? TimeSpan.Zero : machine.Clock.LocalTimeZone.GetUtcOffset(instant);
+        var at = instant.UtcDateTime + offset;
+        var hours = (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hh", CultureInfo.InvariantCulture);
+        var zone = utc || machine.Clock.LocalTimeZone.BaseUtcOffset == TimeSpan.Zero ? "UTC" : hours;
+        var half = at.Hour % 12 == 0 ? 12 : at.Hour % 12;
         string Part(char c) => c switch
         {
-            'Y' => Stamp(now, "yyyy"), 'm' => Stamp(now, "MM"), 'd' => Stamp(now, "dd"), 'H' => Stamp(now, "HH"),
-            'M' => Stamp(now, "mm"), 'S' => Stamp(now, "ss"), 'F' => Stamp(now, "yyyy-MM-dd"), 'T' => Stamp(now, "HH:mm:ss"),
-            'a' => Stamp(now, "ddd"), 'b' => Stamp(now, "MMM"), 'e' => $"{now.Day,2}", 'Z' => zone, '%' => "%",
-            'A' => Stamp(now, "dddd"), 'B' => Stamp(now, "MMMM"),
-            's' => instant.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
+            'Y' => Stamp(at, "yyyy"), 'm' => Stamp(at, "MM"), 'd' => Stamp(at, "dd"), 'H' => Stamp(at, "HH"),
+            'M' => Stamp(at, "mm"), 'S' => Stamp(at, "ss"), 'F' => Stamp(at, "yyyy-MM-dd"), 'T' or 'X' => Stamp(at, "HH:mm:ss"),
+            'a' => Stamp(at, "ddd"), 'b' or 'h' => Stamp(at, "MMM"), 'e' => $"{at.Day,2}", 'Z' => zone, '%' => "%",
+            'A' => Stamp(at, "dddd"), 'B' => Stamp(at, "MMMM"), 'c' => Stamp(at, "ddd MMM ") + $"{at.Day,2}" + Stamp(at, " HH:mm:ss yyyy"),
+            'y' => Stamp(at, "yy"), 'C' => $"{at.Year / 100:00}", 'j' => $"{at.DayOfYear:000}", 'I' => $"{half:00}", 'l' => $"{half,2}", 'k' => $"{at.Hour,2}",
+            'p' => at.Hour < 12 ? "AM" : "PM", 'P' => at.Hour < 12 ? "am" : "pm", 'r' => $"{half:00}" + Stamp(at, ":mm:ss ") + (at.Hour < 12 ? "AM" : "PM"),
+            'D' or 'x' => Stamp(at, "MM/dd/yy"), 'R' => Stamp(at, "HH:mm"), 'n' => "\n", 't' => "\t", 'z' => hours + offset.ToString("mm", CultureInfo.InvariantCulture),
+            'u' => at.DayOfWeek == DayOfWeek.Sunday ? "7" : $"{(int)at.DayOfWeek}", 'w' => $"{(int)at.DayOfWeek}",
+            'V' => $"{ISOWeek.GetWeekOfYear(at):00}", 'G' => $"{ISOWeek.GetYear(at)}", 'U' => $"{(at.DayOfYear + 6 - (int)at.DayOfWeek) / 7:00}",
+            'W' => $"{(at.DayOfYear + 6 - ((int)at.DayOfWeek + 6) % 7) / 7:00}",
+            's' => instant.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), 'N' => $"{at.Ticks % TimeSpan.TicksPerSecond * 100:000000000}",
             _ => "%" + c,
         };
-        string Format(string pattern)
+        var text = new StringBuilder();
+        for (var i = 0; i < format.Length; i++)
         {
-            var text = new StringBuilder();
-            for (var i = 0; i < pattern.Length; i++)
-                text.Append(pattern[i] == '%' && i + 1 < pattern.Length ? Part(pattern[++i]) : pattern[i].ToString());
-            return text.Append('\n').ToString();
-        }
-        return args switch
-        {
-            [] => new Result(Format("%a %b %e %T %Z %Y")),
-            [var f] when f.StartsWith('+') => new Result(Format(f[1..])),
-            ["-I"] => new Result(Format("%F")),
-            [var f, ..] when f.StartsWith('-') => Fail($"date: invalid option -- '{f.TrimStart('-')}'\nTry 'date --help' for more information."),
-            _ => Fail($"date: invalid date '{args[0]}'"),
-        };
-    }
-
-    /// <summary>The moment <c>date -d</c> names: yesterday, "3 days ago", "+30 days", 2030-05-01 or 2030-05-01 14:00.</summary>
-    private static DateTime? NamedDate(string text, DateTime now)
-    {
-        text = text.Trim().ToLowerInvariant();
-        if (text is "now" or "today") return now;
-        if (text == "yesterday") return now.AddDays(-1);
-        if (text == "tomorrow") return now.AddDays(1);
-        if (DateTime.TryParseExact(text, ["yyyy-MM-dd", "yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date;
-        var span = System.Text.RegularExpressions.Regex.Match(text, @"\A([+-]?)\s*(\d{1,5})\s*(minute|hour|day|week|month|year)s?(\s+ago)?\z");
-        if (!span.Success) return null;
-        var n = int.Parse(span.Groups[2].Value, CultureInfo.InvariantCulture) * (span.Groups[1].Value == "-" ^ span.Groups[4].Success ? -1 : 1);
-        try
-        {
-            return span.Groups[3].Value switch
+            if (format[i] != '%' || i + 1 >= format.Length) { text.Append(format[i]); continue; }
+            // "%-d" leaves out the zero or blank in front, "%_d" makes it a blank, "%^a" is in capitals, "%:z" has a colon.
+            var flag = format[i + 1] is '-' or '_' or '^' or ':' && i + 2 < format.Length ? format[++i] : ' ';
+            var part = Part(format[++i]);
+            var bare = part.TrimStart('0', ' ');
+            if (bare.Length == 0) bare = "0";
+            text.Append(flag switch
             {
-                "minute" => now.AddMinutes(n), "hour" => now.AddHours(n), "day" => now.AddDays(n), "week" => now.AddDays(7 * n),
-                "month" => now.AddMonths(n), _ => now.AddYears(n),
-            };
+                '-' when char.IsAsciiDigit(part[^1]) => bare,
+                '_' when char.IsAsciiDigit(part[^1]) => bare.PadLeft(part.Length),
+                '^' => part.ToUpperInvariant(),
+                ':' => format[i] == 'z' ? part.Insert(3, ":") : "%:" + format[i],
+                _ => part,
+            });
         }
-        catch (ArgumentOutOfRangeException) { return null; }
+        return text.ToString();
     }
 
     private Result Environ(string command, List<string> args, string user)
     {
         var variables = Environment(user);
         if (args.Count == 0) return new Result(Join(variables.Select(v => $"{v.Name}={v.Value}")));
+        if (command == "env" && machine.IsRhcsa)
+        {
+            // "env NAME=value COMMAND": the command with these added to what it finds.
+            var given = args.TakeWhile(a => a.IndexOf('=') > 0 && AwkRunner.IsName(a[..a.IndexOf('=')])).Select(a => (a[..a.IndexOf('=')], a[(a.IndexOf('=') + 1)..])).ToList();
+            var line = args.Skip(given.Count).ToList();
+            if (line.Count > 0 && line[0].StartsWith('-')) return Fail($"env: the simulated server does not have {line[0]}");
+            return WithVariables(given, () => line.Count == 0 ? Environ(command, [], user) : Execute(line, "", user));
+        }
         if (command == "env") return Fail("env: the simulated server only lists the environment");
         var values = args.Select(a => variables.FirstOrDefault(v => v.Name == a).Value).ToList();
         return new Result(Join(values.OfType<string>()), values.Any(v => v is null) ? 1 : 0);

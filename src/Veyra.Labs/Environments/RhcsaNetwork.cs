@@ -55,10 +55,9 @@ public static partial class RhcsaCatalog
         "rhcsa_network_static" =>
             $"c=$(nmcli -g GENERAL.CONNECTION dev show {args["device"]}) && test \"$(nmcli -g {args.GetValueOrDefault("family", "ipv4")}.method con show \"$c\")\" = manual",
         "rhcsa_network_gateway" => $"{{ ip route; ip -6 route; }} | grep -qiw \"via {args["gateway"]} dev {args["device"]}\"",
-        "rhcsa_network_dns" => $"grep -qx \"nameserver {args["server"]}\" /etc/resolv.conf",
-        // Another card may search the same domain already, so a task can name the card whose settings must hold it.
-        "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}"
-            + (args.TryGetValue("device", out var card) ? $" && c=$(nmcli -g GENERAL.CONNECTION dev show {card}) && nmcli -g ipv4.dns-search,ipv6.dns-search con show \"$c\" | tr \", \" \"\\n\" | grep -qx {args["domain"]}" : ""),
+        // With a device, the setting must also be in the profile that card uses.
+        "rhcsa_network_dns" => $"grep -qx \"nameserver {args["server"]}\" /etc/resolv.conf" + InProfileOf(args, "dns", "server"),
+        "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}" + InProfileOf(args, "dns-search", "domain"),
         "rhcsa_network_only_address" => $"test \"$(ip -o -4 addr show dev {args["device"]} | awk \"{{ print \\$4 }}\")\" = {args["address"]}",
         "rhcsa_network_hostname" => $"test \"$(cat /etc/hostname)\" = {args["name"]}",
         "rhcsa_network_resolves" => $"[ \"$(getent ahosts {args["name"]} | awk \"NR==1 {{print \\$1}}\")\" = {args["address"]} ]",
@@ -88,6 +87,11 @@ public static partial class RhcsaCatalog
 
     // True when a connection from the address to the port would be let in. firewalld is asked for its zones, and the
     // zone that takes the address is judged the way the firewall would: rules that refuse first, then what it lets in.
+    private static string InProfileOf(IReadOnlyDictionary<string, string> args, string setting, string value) =>
+        args.TryGetValue("device", out var device)
+            ? $" && nmcli -g ipv4.{setting},ipv6.{setting} con show \"$(nmcli -g GENERAL.CONNECTION device show {device})\" | grep -qw {args[value]}"
+            : "";
+
     private static string PortOpen(IReadOnlyDictionary<string, string> args)
     {
         var (port, from) = (args["port"], args.GetValueOrDefault("from", "172.25.250.11"));

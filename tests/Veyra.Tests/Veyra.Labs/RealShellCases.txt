@@ -1,0 +1,4534 @@
+# Shell programs with what a real Rocky Linux 10.3 (Bash 5.2) answered, written by tests.py of the shell stress test.
+# "$ " program, "> " its next lines, "  " output, "~ " output without a line end, "! " an error, "? " the exit code.
+# "@ name" starts a file every program finds, with its lines after "  " or "~ ".
+
+@ users.txt
+  root:x:0:0:root:/root:/bin/bash
+  bin:x:1:1:bin:/bin:/sbin/nologin
+  daemon:x:2:2:daemon:/sbin:/sbin/nologin
+  mail:x:8:12:mail:/var/spool/mail:/sbin/nologin
+  anna:x:1001:1001:Anna Berg:/home/anna:/bin/bash
+  ben:x:1002:1002::/home/ben:/bin/bash
+  carla:x:1003:1010:Carla:/home/carla:/bin/zsh
+  svc-web:x:990:990:Web service:/var/www:/sbin/nologin
+
+@ sales.csv
+  region,name,amount,date
+  north,Anna,120,2026-01-05
+  south,Ben,80,2026-01-06
+  north,Carla,200,2026-01-07
+  east,Dev,45,2026-02-01
+  south,Eva,150,2026-02-03
+  west,Finn,,2026-02-10
+
+@ app.log
+  2026-01-05 10:00:01 INFO start
+  2026-01-05 10:00:05 ERROR disk full on /dev/sda1
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:00:00 INFO  user=anna ip=10.0.0.5
+  2026-01-06 08:05:13 ERROR timeout after 30s
+  2026-01-06 09:00:00 INFO  user=ben ip=10.0.0.17
+
+@ words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+@ nums
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+
+@ conf
+  # main settings
+  Port 22
+  #PermitRootLogin yes
+  PasswordAuthentication no
+  
+  Listen 80
+  ServerName  web.example.com
+
+@ dir/a.txt
+  alpha
+  beta
+
+@ dir/b.txt
+  beta
+  gamma
+
+@ dir/sub/c.conf
+  key=value
+  other = 2
+
+@ dir/.hidden
+  secret
+
+@ my file.txt
+  with space
+
+@ empty
+
+@ noeol
+~ last line without end
+
+## language
+
+$ echo "a $HOME b" '$HOME' \$HOME
+  a /home/student b $HOME $HOME
+
+$ x=5; echo "$x" '$x' "${x}y" $x$x
+  5 $x 5y 55
+
+$ x="a   b"; echo $x; echo "$x"
+  a b
+  a   b
+
+$ x='*.txt'; echo $x; echo "$x"
+  my file.txt users.txt
+  *.txt
+
+$ echo *.txt; echo "*.txt"; echo dir/*; echo dir/.*; echo nosuch*
+  my file.txt users.txt
+  *.txt
+  dir/a.txt dir/b.txt dir/sub
+  dir/.hidden
+  nosuch*
+
+$ echo [mw]*; echo [!a-m]*; echo ?ords; echo dir/?.txt
+  my file.txt words
+  noeol nums sales.csv users.txt words
+  words
+  dir/a.txt dir/b.txt
+
+$ echo {a,b,c}{1,2}; echo {1..5}; echo {01..10}; echo {a..e}; echo {10..1..3}; echo {a}; echo {}; echo a{b,c}d
+  a1 a2 b1 b2 c1 c2
+  1 2 3 4 5
+  01 02 03 04 05 06 07 08 09 10
+  a b c d e
+  10 7 4 1
+  {a}
+  {}
+  abd acd
+
+$ echo "{a,b}" {a,b\,c} x{,y}
+  {a,b} a b,c x xy
+
+$ echo $((1+2*3)) $((7/2)) $((7%3)) $((2**8)) $((-7/2)) $((1<<4)) $((5>3&&2>1)) $((x=4)) $x
+  7 3 1 256 -3 16 1 4 4
+
+$ x=3; ((x++)); echo $x; ((x+=5)); echo $x; ((x>100)); echo $?; ((x)); echo $?
+  4
+  9
+  1
+  0
+
+$ echo $((010)) $((0x1f)) $((2#101)) $((5 > 3 ? 10 : 20)) $((~5)) $((6&3)) $((6|3)) $((6^3))
+  8 31 5 10 -6 2 7 5
+
+$ let a=5+3; echo $a; let "a = a * 2"; echo $a; let a++; echo $a
+  8
+  16
+  17
+
+$ x=hello; echo ${#x} ${x:1} ${x:1:3} ${x: -3} ${x^} ${x^^} ${x/l/L} ${x//l/L} ${x%lo} ${x#he} ${x/#h/J} ${x/%o/0}
+  5 ello ell llo Hello HELLO heLlo heLLo hel llo Jello hell0
+
+$ f=/etc/ssh/sshd_config.bak; echo ${f##*/} ${f%/*} ${f%.bak} ${f%%.*} ${f#*/}
+  sshd_config.bak /etc/ssh /etc/ssh/sshd_config /etc/ssh/sshd_config etc/ssh/sshd_config.bak
+
+$ echo ${u:-def} ${u:=set} $u ${u:+alt} ${n:+alt}end ${n-dash}
+  def set set alt end dash
+
+$ unset v; echo ${v:?must be set}; echo after
+! v: must be set
+? 1
+
+$ a=(one two "three four"); echo ${a[0]} ${a[2]} ${#a[@]}; for i in "${a[@]}"; do echo "<$i>"; done; echo ${!a[@]}; a+=(five); echo "${a[*]}"; echo ${a[-1]}; echo ${a[@]:1:2}
+  one three four 3
+  <one>
+  <two>
+  <three four>
+  0 1 2
+  one two three four five
+  five
+  two three four
+
+$ declare -A m; m[x]=1; m[yy]=2; echo ${m[x]} ${m[yy]} ${#m[@]}; for k in "${!m[@]}"; do echo $k; done | sort; unset m[x]; echo ${#m[@]}
+  1 2 2
+  x
+  yy
+  1
+
+$ for i in 1 2 3; do echo -n "$i "; done; echo
+  1 2 3 
+
+$ for ((i=0;i<4;i++)); do echo $i; done
+  0
+  1
+  2
+  3
+
+$ i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done; echo end $i
+  0
+  1
+  2
+  end 3
+
+$ i=5; until [ $i -le 2 ]; do echo $i; ((i--)); done
+  5
+  4
+  3
+
+$ for f in *.txt; do echo "$f"; done
+  my file.txt
+  users.txt
+
+$ for f in $(ls dir); do echo "[$f]"; done
+  [a.txt]
+  [b.txt]
+  [sub]
+
+$ while read line; do echo "> $line"; done < words
+  > apple
+  > banana
+  > apple
+  > cherry
+  > Banana
+  > 
+  > kiwi 7
+  > fig 12
+  > fig 3
+
+$ while IFS=: read -r user x uid gid rest; do echo "$user $uid"; done < users.txt
+  root 0
+  bin 1
+  daemon 2
+  mail 8
+  anna 1001
+  ben 1002
+  carla 1003
+  svc-web 990
+
+$ cat words | while read a b; do echo "$b-$a"; done
+  -apple
+  -banana
+  -apple
+  -cherry
+  -Banana
+  -
+  7-kiwi
+  12-fig
+  3-fig
+
+$ while IFS=, read -r r n a d; do [ "$a" -gt 100 ] 2>/dev/null && echo "$n $a"; done < sales.csv
+  Anna 120
+  Carla 200
+  Eva 150
+? 2
+
+$ if [ -f words ]; then echo yes; else echo no; fi; if [ -d words ]; then echo yes; elif [ -s words ]; then echo has; else echo no; fi
+  yes
+  has
+
+$ [ -e nosuch ]; echo $?; [ -d dir ]; echo $?; [ -s empty ]; echo $?; [ -r words ] && echo r; [ -x words ] || echo nox; [ -z "" ] && echo z; [ -n "" ] || echo n
+  1
+  0
+  1
+  r
+  nox
+  z
+  n
+
+$ [ abc = abc ] && echo eq; [ abc != abd ] && echo ne; [ 3 -eq 03 ] && echo num; [ 10 -gt 9 ] && echo gt; [ 10 \> 9 ] || echo str; [ a \< b ] && echo lt
+  eq
+  ne
+  num
+  gt
+  str
+  lt
+
+$ [ 1 -eq 1 -a 2 -eq 2 ] && echo and; [ 1 -eq 2 -o 2 -eq 2 ] && echo or; [ ! -f nosuch ] && echo not; ! [ -f nosuch ]; echo $?
+  and
+  or
+  not
+  0
+
+$ [ -f ]; echo $?; [ ]; echo $?; [ a ]; echo $?; test; echo $?; [ -f words; echo $?
+  0
+  1
+  0
+  1
+  2
+! [: missing `]'
+
+$ [ abc -eq 1 ]; echo $?; [ $nothing = x ]; echo $?; [ a b ]; echo $?
+  2
+  2
+  2
+! [: abc: integer expression expected
+! [: =: unary operator expected
+! [: a: unary operator expected
+
+$ [[ 5 -gt 3 || x == y ]] && echo a; [[ ! -e nosuch ]] && echo b; [[ words -nt nosuch ]] && echo c
+  a
+  b
+  c
+
+$ case abc in a*) echo A;; b*) echo B;; esac; case x in y|x) echo xy;; *) echo other;; esac; case "" in "") echo empty;; esac; case 5 in [0-9]) echo digit;; esac
+  A
+  xy
+  empty
+  digit
+
+$ case a in a) echo 1;& b) echo 2;; c) echo 3;; esac; case a in a) echo 1;;& [a-c]) echo 2;; *) echo 3;; esac
+  1
+  2
+  1
+  2
+
+$ f() { echo "in $1 $# $@"; return 3; }; f a b; echo $?
+  in a 2 a b
+  3
+
+$ function g { local x=1; echo $x; }; x=9; g; echo $x
+  1
+  9
+
+$ f() { x=2; }; x=1; f; echo $x; (x=5; echo $x); echo $x
+  2
+  5
+  2
+
+$ fact() { if [ $1 -le 1 ]; then echo 1; else echo $(( $1 * $(fact $(($1-1))) )); fi; }; fact 5
+  120
+
+$ true && echo yes || echo no; false && echo yes || echo no; false || true && echo z
+  yes
+  no
+  z
+
+$ ls nosuch; echo $?; ls nosuch 2>/dev/null; echo $?; ls nosuch words 2>&1; echo $?
+  2
+  2
+  ls: cannot access 'nosuch': No such file or directory
+  words
+  2
+! ls: cannot access 'nosuch': No such file or directory
+
+$ false | true; echo $?; true | false; echo $?; set -o pipefail; false | true; echo $?
+  0
+  1
+  1
+
+$ false | true | false; echo ${PIPESTATUS[@]}
+  1 0 1
+
+$ echo one > f1; echo two >> f1; cat f1; cat < f1; wc -l < f1; > f2; ls -s f2 | wc -l
+  one
+  two
+  one
+  two
+  2
+  1
+
+$ ls words nosuch > out 2> err; cat out; echo ==; cat err
+  words
+  ==
+  ls: cannot access 'nosuch': No such file or directory
+
+$ ls words nosuch > both 2>&1; cat both; ls words nosuch &> both2; cat both2; ls words nosuch 2>&1 > only; echo --; cat only
+  ls: cannot access 'nosuch': No such file or directory
+  words
+  ls: cannot access 'nosuch': No such file or directory
+  words
+  ls: cannot access 'nosuch': No such file or directory
+  --
+  words
+
+$ { echo a; echo b; } > g; cat g; ( echo c; echo d ) >> g; cat g
+  a
+  b
+  a
+  b
+  c
+  d
+
+$ cat <<EOF
+> home $HOME and $((1+1)) and $(echo sub) \$x
+> 	tab
+> EOF
+  home /home/student and 2 and sub $x
+  	tab
+
+$ cat <<'EOF'
+> home $HOME and $((1+1)) \$x
+> EOF
+  home $HOME and $((1+1)) \$x
+
+$ cat <<-EOF
+> 	tabbed
+> 		twice
+> 	EOF
+> echo after
+  tabbed
+  twice
+  after
+
+$ cat > newfile <<EOF
+> line 1
+> line 2
+> EOF
+> cat newfile; wc -l newfile
+  line 1
+  line 2
+  2 newfile
+
+$ cat <<EOF | sort -r
+> b
+> c
+> a
+> EOF
+  c
+  b
+  a
+
+$ if true; then
+> cat <<EOF
+> inside if
+> EOF
+> fi
+  inside if
+
+$ cat <<< "here string"; tr a-z A-Z <<< abc; read a b <<< "1 2 3"; echo "$b"
+  here string
+  ABC
+  2 3
+
+$ echo `echo back`; echo $(echo $(echo nested)); echo "$(echo "q u o")"; x=$(cat words | wc -l); echo $x
+  back
+  nested
+  q u o
+  9
+
+$ echo "a
+> b"; echo 'c
+> d'; echo a \
+> b
+  a
+  b
+  c
+  d
+  a b
+
+$ echo -e "a\tb\nc"; echo -n x; echo; echo -E 'a\tb'; echo "a\tb"; echo $'a\tb\x41'
+  a	b
+  c
+  x
+  a\tb
+  a\tb
+  a	bA
+
+$ printf "%s %d\n" a 1 b 2; printf "%5d|%-5s|%05.1f\n" 42 ab 3.14159; printf "%x %o %X\n" 255 8 255; printf "no newline"; echo; printf "%s\n" "a b" c
+  a 1
+  b 2
+     42|ab   |003.1
+  ff 10 FF
+  no newline
+  a b
+  c
+
+$ printf "%d\n" abc; echo $?; printf "%%\n"; printf "%c\n" hello; printf '%q\n' "a b"; printf "%b" "x\ty\n"
+  0
+  1
+  %
+  h
+  a\ b
+  x	y
+! printf: abc: invalid number
+
+$ printf -v v "%03d" 7; echo $v
+  007
+
+$ set -- a b c; echo $# $1 $3 "$*"; shift; echo $# $1; set --; echo $#
+  3 a c a b c
+  2 b
+  0
+
+$ set -e; echo a; false; echo b
+  a
+? 1
+
+$ set -u; echo $nosuchvar; echo after
+! nosuchvar: unbound variable
+? 1
+
+$ set -x; echo hi; x=1; echo $x
+  hi
+  1
+! + echo hi
+! + x=1
+! + echo 1
+
+% script
+$ set -n; echo no
+
+$ exit 3; echo never
+? 3
+
+$ (exit 4); echo $?; bash -c 'exit 7'; echo $?; bash -c 'echo $0 $1 $#' a b c
+  4
+  7
+  a b 2
+
+$ x=1 bash -c 'echo $x'; echo [$x]; export y=2; bash -c 'echo $y'; z=3; bash -c 'echo [$z]'
+  1
+  []
+  2
+  []
+
+% script
+$ trap 'echo bye' EXIT; echo hi
+  hi
+  bye
+
+$ read x < words; echo $x; read -r a b < conf; echo "$a|$b"; IFS=, read a b c <<< "1,2,3"; echo $b
+  apple
+  #|main settings
+  2
+
+$ IFS=:; x="a:b:c"; for i in $x; do echo $i; done
+  a
+  b
+  c
+
+$ x="a:b:c"; IFS=: read -ra parts <<< "$x"; echo ${parts[1]} ${#parts[@]}
+  b 3
+
+$ mapfile -t lines < words; echo ${#lines[@]} ${lines[1]}
+  9 banana
+
+$ break; echo $?; for i in 1 2 3 4; do [ $i = 2 ] && continue; [ $i = 4 ] && break; echo $i; done
+  0
+  1
+  3
+! break: only meaningful in a `for', `while', or `until' loop
+
+$ for i in 1 2; do for j in a b; do [ $j = b ] && continue 2; echo $i$j; done; done
+  1a
+  2a
+
+$ echo a; echo b # comment
+> # whole line
+> echo c#notcomment
+  a
+  b
+  c#notcomment
+
+$ if [ 1 = 1 ]
+> then
+>   echo yes
+> fi
+> for i in a b
+> do
+>   echo $i
+> done
+  yes
+  a
+  b
+
+% script
+$ echo "unclosed
+! unexpected EOF while looking for matching `"'
+? 2
+
+% script
+$ if true; then echo x
+! syntax error: unexpected end of file
+? 2
+
+% script
+$ echo )
+! syntax error near unexpected token `)'
+! `echo )'
+? 2
+
+% script
+$ ; echo a
+! syntax error near unexpected token `;'
+! `; echo a'
+? 2
+
+% typed
+$ ; echo a
+! syntax error near unexpected token `;'
+? 2
+
+% script
+$ echo a ;; echo b
+! syntax error near unexpected token `;;'
+! `echo a ;; echo b'
+? 2
+
+% typed
+$ echo a ;; echo b
+! syntax error near unexpected token `;;'
+? 2
+
+% script
+$ for i in 1 2; echo $i; done
+! syntax error near unexpected token `echo'
+! `for i in 1 2; echo $i; done'
+? 2
+
+% script
+$ fi
+! syntax error near unexpected token `fi'
+! `fi'
+? 2
+
+% script
+$ | cat
+! syntax error near unexpected token `|'
+! `| cat'
+? 2
+
+% script
+$ echo a | | cat
+! syntax error near unexpected token `|'
+! `echo a | | cat'
+? 2
+
+% script
+$ echo a > ; echo b
+! syntax error near unexpected token `;'
+! `echo a > ; echo b'
+? 2
+
+% typed
+$ echo a > ; echo b
+! syntax error near unexpected token `;'
+? 2
+
+$ echo a &&
+> echo b
+  a
+  b
+
+$ echo a |
+> cat
+  a
+
+$ echo $(ls nosuch); echo $?; x=$(false); echo $?; x=$(exit 5) ; echo $?
+  
+  0
+  1
+  5
+! ls: cannot access 'nosuch': No such file or directory
+
+$ echo "$(cat nosuch)" done
+   done
+! cat: nosuch: No such file or directory
+
+% script
+$ type cd; type ls; type -t echo; type nosuch; command -v ls; command -v nosuch; echo $?
+  cd is a shell builtin
+  ls is /usr/bin/ls
+  builtin
+  /usr/bin/ls
+  1
+! type: nosuch: not found
+
+$ eval 'x=5; echo $x'; c='echo hi'; $c; eval "$c there"
+  5
+  hi
+  hi there
+
+$ x=abc; case $x in ???) echo three;; esac; [ ${#x} -eq 3 ] && echo 3
+  three
+  3
+
+% script
+$ sleep 0 & wait; echo done
+  done
+
+% script
+$ echo a & wait; echo b
+  a
+  b
+
+$ echo $((5/0)); echo after $?
+! 5/0: division by 0 (error token is "0")
+? 1
+
+$ echo $((5+)); echo after $?
+! 5+: syntax error: operand expected (error token is "+")
+? 1
+
+$ x=08; echo $((x+1)); echo after
+! 08: value too great for base (error token is "08")
+? 1
+
+$ echo $((10#08+1)); x=5; echo $((x*x)) $(($x+1))
+  9
+  25 6
+
+$ readonly r=1; r=2; echo $r $?
+! r: readonly variable
+? 1
+
+$ diff <(echo a) <(echo b); echo $?
+  1c1
+  < a
+  ---
+  > b
+  1
+
+$ cat <(echo a; echo b) | tac
+  b
+  a
+
+$ exec 3> f3; echo hi >&3; exec 3>&-; cat f3
+  hi
+
+$ echo err >&2; echo out; echo e 1>&2
+  out
+! err
+! e
+
+$ cat words nosuch | wc -l; cat nosuch | wc -l; echo $?
+  9
+  0
+  0
+! cat: nosuch: No such file or directory
+! cat: nosuch: No such file or directory
+
+$ cat dir; echo $?; cat; echo > dir; echo $?; echo x > nodir/f; echo $?
+  1
+  1
+  1
+! cat: dir: Is a directory
+! dir: Is a directory
+! nodir/f: No such file or directory
+
+$ pwd; cd dir; pwd; cd ..; pwd; cd -; cd; pwd; cd /nosuch; echo $?; cd words; echo $?
+  /home/student/w
+  /home/student/w/dir
+  /home/student/w
+  /home/student/w/dir
+  /home/student
+  1
+  1
+! cd: /nosuch: No such file or directory
+! cd: words: No such file or directory
+
+$ cd dir && ls && cd sub && pwd && cat c.conf
+  a.txt
+  b.txt
+  sub
+  /home/student/w/dir/sub
+  key=value
+  other = 2
+
+$ true > "my new file"; ls my*; rm my\ new\ file; ls my*
+  my file.txt
+  my new file
+  my file.txt
+
+$ echo ~ ~student ~/x "~" ~nosuch a~b x=~
+  /home/student /home/student /home/student/x ~ ~nosuch a~b x=/home/student
+
+$ echo "${HOME}/x" ${HOME%/*}; echo "$USER"; echo ${HOME:0:5}
+  /home/student/x /home
+  student
+  /home
+
+$ x="hello world"; set -- $x; echo $2; set -- "$x"; echo $#
+  world
+  1
+
+$ x=5; x+=5; echo $x; declare -i n=5; n+=5; echo $n; declare -r q=1; declare -p n
+  55
+  10
+  declare -i n="10"
+
+$ a="1 2 3"; s=0; for n in $a; do s=$((s+n)); done; echo $s
+  6
+
+$ s=0; while read n; do ((s+=n)); done < nums; echo $s
+  52
+
+$ s=0; cat nums | while read n; do s=$((s+n)); done; echo $s
+  0
+
+$ grep -q apple words && echo found || echo missing; if grep -q zzz words; then echo a; else echo b; fi; if ! grep -q zzz words; then echo c; fi
+  found
+  b
+  c
+
+$ usage() { echo "usage: x" >&2; exit 2; }; [ $# -lt 1 ] && usage; echo no
+! usage: x
+? 2
+
+$ while getopts "ab:" o; do case $o in a) echo A;; b) echo B $OPTARG;; *) echo bad;; esac; done
+
+$ f() { while getopts "ab:" o "$@"; do case $o in a) echo A;; b) echo B $OPTARG;; *) echo bad;; esac; done; shift $((OPTIND-1)); echo rest $@; }; f -a -b val more; 
+  A
+  B val
+  rest more
+
+$ echo 'it'\''s' "it's" "say \"hi\""
+  it's it's say "hi"
+
+$ echo "tick: \`x\` \\ \z"; echo \a\b; echo "a\\b" 'a\\b'
+  tick: `x` \ \z
+  ab
+  a\b a\\b
+
+$ x='a"b'; echo $x "$x"; y="c'd"; echo $y
+  a"b a"b
+  c'd
+
+$ echo "$(echo 'single $x' )" $(echo "double $HOME")
+  single $x double /home/student
+
+$ ls -R dir
+  dir:
+  a.txt
+  b.txt
+  sub
+  
+  dir/sub:
+  c.conf
+
+$ : ${x:=5}; echo $x; :; echo $?
+  5
+  0
+
+$ [ -f words ] && { echo a; echo b; } || echo c
+  a
+  b
+
+$ if grep -q root users.txt && [ -s words ]; then echo ok; fi
+  ok
+
+$ for u in $(cut -d: -f1 users.txt); do [ ${#u} -gt 4 ] && echo $u; done
+  daemon
+  carla
+  svc-web
+
+$ echo 1 2 3 | { read a b; echo "$b"; }
+  2 3
+
+$ n=0; for f in dir/*; do n=$((n+1)); done; echo $n files
+  3 files
+
+$ shopt -s nullglob; echo nosuch*; shopt -u nullglob; shopt -s dotglob; echo dir/*
+  
+  dir/.hidden dir/a.txt dir/b.txt dir/sub
+
+$ set -f; echo *; set +f; echo w*
+  *
+  words
+
+$ wc -l words | awk '{print $1}'; echo "lines: $(wc -l < words)"
+  9
+  lines: 9
+
+$ echo a b c | xargs -n1 echo; echo a b | xargs; ls dir/*.txt | xargs wc -l; ls dir/*.txt | xargs -I{} echo "f {}"
+  a
+  b
+  c
+  a b
+   2 dir/a.txt
+   2 dir/b.txt
+   4 total
+  f dir/a.txt
+  f dir/b.txt
+
+$ test -f words -a -r words; echo $?; test 1 -lt 2; echo $?; test "a" == "a"; echo $?
+  0
+  0
+  0
+
+$ unset x; echo "[$x]" "[${x}]"; x=; echo "[${x-unset}]" "[${x:-empty}]"
+  [] []
+  [] [empty]
+
+$ echo a > f; echo b > f; cat f; echo a | tee f g; cat g; echo c | tee -a f > /dev/null; cat f
+  b
+  a
+  a
+  a
+  c
+
+$ "echo hi"; echo $?; 'ls'; echo $?; ""; echo $?
+  127
+  app.log
+  conf
+  dir
+  empty
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+  0
+  127
+! echo hi: command not found
+! : command not found
+
+$ VAR = 5; echo $?; $VAR; 5=x; echo $?
+  127
+  127
+! VAR: command not found
+! 5=x: command not found
+
+$ printf '%s\n' *.txt; printf '%s\n' "$@"; printf '[%s]' a b; echo
+  my file.txt
+  users.txt
+  
+  [a][b]
+
+$ echo a;echo b;  echo   c ;
+  a
+  b
+  c
+
+$ ((i=5)); echo $i; echo $((i++)) $i $((++i)) $((i--)) $i; echo $((i+=2, i*2))
+  5
+  5 6 7 7 6
+  16
+
+$ a=(3 1 2); IFS=$'\n'; sorted=($(sort <<< "${a[*]}")); echo "${sorted[*]}"
+  1
+  2
+  3
+
+$ declare -a l; l[5]=x; echo ${#l[@]} ${!l[@]}; l=(${l[@]} y); echo ${!l[@]}
+  1 5
+  0 1
+
+$ f() { local a=$1; shift; echo $a $*; }; f "x y" z w; declare -f f
+  x y z w
+  f () 
+  { 
+      local a=$1;
+      shift;
+      echo $a $*
+  }
+
+$ f() { return 300; }; f; echo $?; f() { false; }; f; echo $?; unset -f f; f; echo $?
+  44
+  1
+  127
+! f: command not found
+
+$ bash -n s.sh; bash nosuch.sh; echo $?
+  127
+! s.sh: No such file or directory
+! nosuch.sh: No such file or directory
+
+$ printf '#!/bin/bash\necho "args: $@"\nexit 4\n' > t.sh; chmod +x t.sh; ./t.sh a b; echo $?; bash t.sh; bash -x t.sh q
+  args: a b
+  4
+  args: 
+  args: q
+! + echo 'args: q'
+! + exit 4
+? 4
+
+% script
+$ printf 'echo $0; echo $1\n' > t.sh; ./t.sh; echo $?; sh t.sh z; . ./t.sh; source t.sh y
+  126
+  t.sh
+  z
+  /home/student/s.sh
+  
+  /home/student/s.sh
+  y
+! ./t.sh: Permission denied
+
+$ exec echo replaced; echo never
+  replaced
+
+$ kill -l | head -1; jobs; wait; echo $?
+   1) SIGHUP	 2) SIGINT	 3) SIGQUIT	 4) SIGILL	 5) SIGTRAP
+  0
+
+$ timeout 1 sleep 5; echo $?; timeout 5 true; echo $?
+  124
+  0
+
+$ basename /a/b.txt .txt; dirname /a/b.txt; basename a/; dirname a
+  b
+  /a
+  a
+  .
+
+% typed
+$ false; echo $?; true; echo $?; nosuchcmd; echo $?; ./words; echo $?; /nosuch/x; echo $?
+  1
+  0
+  127
+  126
+  127
+! nosuchcmd: command not found
+! ./words: Permission denied
+! /nosuch/x: No such file or directory
+
+## order
+
+$ printf 'echo one\necho two >&2\necho three\n' > s.sh; chmod +x s.sh; ./s.sh > log 2>&1; cat log
+  one
+  two
+  three
+
+% script
+$ printf 'echo one\nls nosuch\necho three\n' > s.sh; bash s.sh 2>&1 | head -n 2; bash s.sh 2>&1 | grep -c .
+  one
+  ls: cannot access 'nosuch': No such file or directory
+  3
+
+$ printf 'echo one\nls nosuch\necho three\n' > s.sh; bash s.sh 2> err > out; cat out err; bash s.sh &> both; cat both; bash s.sh >> both 2>&1; wc -l both
+  one
+  three
+  ls: cannot access 'nosuch': No such file or directory
+  one
+  ls: cannot access 'nosuch': No such file or directory
+  three
+  6 both
+
+$ { echo a; ls nosuch; echo b; } > all 2>&1; cat all; { echo c; echo d; } | tail -n 1
+  a
+  ls: cannot access 'nosuch': No such file or directory
+  b
+  d
+
+$ { echo a; exit 3; }; echo never
+  a
+? 3
+
+$ ( echo a; exit 3 ); echo $?; { cd dir; }; pwd
+  a
+  3
+  /home/student/w/dir
+
+$ f() { [ $1 -le 1 ] && { echo 1; return; }; echo $(( $1 * $(f $(($1 - 1))) )); }; f 5
+  120
+
+$ for i in 1 2 3; do
+> if [ $i -eq 2 ]; then
+> continue
+> fi
+> echo $i
+> done
+  1
+  3
+
+$ while IFS=: read -r name x uid rest; do
+> echo "$name $uid"
+> done < users.txt
+  root 0
+  bin 1
+  daemon 2
+  mail 8
+  anna 1001
+  ben 1002
+  carla 1003
+  svc-web 990
+
+$ cat > new.sh <<'EOF'
+> #!/bin/bash
+> for u in "$@"; do
+>   echo "user $u"
+> done
+> exit 4
+> EOF
+> chmod +x new.sh; ./new.sh a "b c"; echo $?
+  user a
+  user b c
+  4
+
+$ grep -E '^(root|anna)' users.txt | cut -d: -f1,7 > found 2>&1; cat found
+  root:/bin/bash
+  anna:/bin/bash
+
+## text
+
+$ printf 'a b c\nlong x\n\nq w e r\n' | column -t
+  a     b  c  
+  long  x     
+  q     w  e  r
+
+$ printf 'a:b\nccc\n' | column -t -s:
+  a    b
+  ccc  
+
+$ printf 'a:b\nccc:d\n' | column -t -s: -o '|'
+  a  |b
+  ccc|d
+
+$ printf 'a,,b\nccc,d,e\n' | column -t -s,
+  a       b
+  ccc  d  e
+
+$ printf 'a b\n' > f
+
+$ wc f nosuch dir
+        0       0       0 dir
+        0       0       0 total
+! wc: f: No such file or directory
+! wc: nosuch: No such file or directory
+! wc: dir: Is a directory
+? 1
+
+$ wc -l < f
+! f: No such file or directory
+? 1
+
+$ wc < f
+! f: No such file or directory
+? 1
+
+$ printf 'a b\n' | wc f -
+        1       2       4 -
+        1       2       4 total
+! wc: f: No such file or directory
+? 1
+
+$ wc -L words
+  6 words
+
+$ wc -m users.txt nums
+  335 users.txt
+   17 nums
+  352 total
+
+$ wc --words conf
+  13 conf
+
+$ sort -c nums
+! sort: nums:3: disorder: 2
+? 1
+
+$ sort -C nums
+? 1
+
+$ sort -c < nums
+! sort: -:3: disorder: 2
+? 1
+
+$ cp nums n
+
+$ sort -n n -o n
+! sort: cannot read: n: No such file or directory
+? 2
+
+$ cat n
+! cat: n: No such file or directory
+? 1
+
+$ printf 'feb\nJan\nx\nDec\n' | sort -M
+  x
+  Jan
+  feb
+  Dec
+
+$ printf 'v1.10\nv1.9\nv1.2-rc\nv1.2\nfile2.txt\nfile10.txt\n' | sort -V
+  file2.txt
+  file10.txt
+  v1.2
+  v1.2-rc
+  v1.9
+  v1.10
+
+$ printf '1e3\n20\nx\n-1\n' | sort -g
+  x
+  -1
+  20
+  1e3
+
+$ printf 'b 1\na 1\n' | sort -k2,2 -s
+  b 1
+  a 1
+
+$ sort --reverse --field-separator=: -k 1 users.txt
+  svc-web:x:990:990:Web service:/var/www:/sbin/nologin
+  root:x:0:0:root:/root:/bin/bash
+  mail:x:8:12:mail:/var/spool/mail:/sbin/nologin
+  daemon:x:2:2:daemon:/sbin:/sbin/nologin
+  carla:x:1003:1010:Carla:/home/carla:/bin/zsh
+  bin:x:1:1:bin:/bin:/sbin/nologin
+  ben:x:1002:1002::/home/ben:/bin/bash
+  anna:x:1001:1001:Anna Berg:/home/anna:/bin/bash
+
+$ sort --foo
+! sort: unrecognized option '--foo'
+! Try 'sort --help' for more information.
+? 2
+
+$ sort --rev nums
+  9
+  33
+  2
+  2
+  10
+  1
+  -5
+
+$ printf 'a\n' > s1
+
+$ printf '0\nb\n' > s2
+
+$ sort -k
+! sort: option requires an argument -- 'k'
+! Try 'sort --help' for more information.
+? 2
+
+$ printf 'a 1\na 2\nb 2\nb 3\nB 3\n' > u
+
+$ uniq -w1 u
+! uniq: u: No such file or directory
+? 1
+
+$ echo
+  
+
+$ uniq -f1 u
+! uniq: u: No such file or directory
+? 1
+
+$ uniq -D -w1 u
+! uniq: u: No such file or directory
+? 1
+
+$ uniq -s2 -c u
+! uniq: u: No such file or directory
+? 1
+
+$ uniq -i -d -w1 u
+! uniq: u: No such file or directory
+? 1
+
+$ uniq -w1 u out
+! uniq: u: No such file or directory
+? 1
+
+$ cat out
+! cat: out: No such file or directory
+? 1
+
+$ uniq a b c
+! uniq: extra operand ‘c’
+! Try 'uniq --help' for more information.
+? 1
+
+$ uniq nosuch
+! uniq: nosuch: No such file or directory
+? 1
+
+$ uniq -u -w1 u
+! uniq: u: No such file or directory
+? 1
+
+$ uniq -c --all u
+! uniq: printing all duplicated lines and repeat counts is meaningless
+! Try 'uniq --help' for more information.
+? 1
+
+$ printf 'a:b:c:d\n' | cut -d: -f1,3- --output-delimiter=' - '
+  a - c - d
+
+$ echo abcdef | cut -c1-2,4-5 --output-delimiter=:
+  ab:de
+
+$ echo a:b:c | cut -d: --complement -f2
+  a:c
+
+$ echo abcdef | cut --complement -c2
+  acdef
+
+$ echo a:b | cut -d: -f3
+  
+
+$ echo ab | cut -d: -f
+! cut: option requires an argument -- 'f'
+! Try 'cut --help' for more information.
+? 1
+
+$ echo a:b:c | cut -d: -f3,1
+  a:c
+
+$ cut -f1 -c1 nums
+! cut: only one type of list may be specified
+! Try 'cut --help' for more information.
+? 1
+
+$ echo a:b | cut -sd: -f2
+  b
+
+$ cut -d: words
+! cut: you must specify a list of bytes, characters, or fields
+! Try 'cut --help' for more information.
+? 1
+
+$ echo 'x' | cut -f0
+! cut: fields are numbered from 1
+! Try 'cut --help' for more information.
+? 1
+
+$ echo x | cut -f2-1
+! cut: invalid decreasing range
+! Try 'cut --help' for more information.
+? 1
+
+$ echo x | cut -fa
+! cut: invalid field value ‘a’
+! Try 'cut --help' for more information.
+? 1
+
+$ echo x | cut -d ab -f1
+! cut: the delimiter must be a single character
+! Try 'cut --help' for more information.
+? 1
+
+$ echo 'a b' | cut -d' ' -f 2
+  b
+
+$ echo hello | tr '\150' H
+  Hello
+
+$ echo abc | tr z-a x
+! tr: range-endpoints of 'z-a' are in reverse collating sequence order
+? 1
+
+$ echo hello | tr '[=l=]' L
+  heLLo
+
+$ echo aabbcc | tr -s a-c 'xy'
+  xy
+
+$ echo 'a.b' | tr -c 'a-z\n' '_'
+  a_b
+
+$ echo abc | tr 'abc' '[x*2]y'
+  xxy
+
+$ echo hello | tr -t abcdefgh xy
+  hello
+
+$ echo hello | tr -d
+! tr: missing operand
+! Try 'tr --help' for more information.
+? 1
+
+$ echo hi | tr --delete h
+  i
+
+$ echo a | tr a ''
+! tr: when not truncating set1, string2 must be non-empty
+? 1
+
+$ echo "a-b" | tr -d a-
+  b
+
+$ echo hi | tr '[a-z]' '[A-Z]'
+  HI
+
+$ echo 'Hi There' | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z'
+~ hithere
+
+$ printf "a 'b c' d\\ e\n" | xargs -n1
+  a
+  b c
+  d e
+
+$ printf "it's\n" | xargs
+! xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option
+? 1
+
+$ echo a b | xargs nosuch
+! xargs: nosuch: No such file or directory
+? 127
+
+$ echo a b | xargs -t echo
+  a b
+! echo a b
+
+$ echo a b | xargs -n1 false
+? 123
+
+$ echo a b c | xargs -L1 echo x
+  x a b c
+
+$ printf 'a\nb c\n\nd\n' | xargs -L2 echo
+  a b c
+  d
+
+$ echo 'a b' | xargs -I{} echo "<{}>" {}
+  <a b> a b
+
+$ echo a | xargs -P2 -n1 echo
+  a
+
+$ printf 'a  b\n"c d"\n' | xargs -I% echo [%]
+  [a  b]
+  [c d]
+
+$ echo a b | xargs -i echo {}
+  a b
+
+$ printf '1\n2\n3\n' | xargs -n2 sh -c 'echo $# $1' _
+  2 1
+  1 3
+
+$ echo x | xargs sh -c 'exit 255'
+! xargs: sh: exited with status 255; aborting
+? 124
+
+$ echo 'a,b,c' | xargs -d, -n1
+  a
+  b
+  c
+  
+
+$ printf 'a\n\nb\n' | xargs -d '\n' -n1 echo
+  a
+  
+  b
+
+$ xargs -Q
+! xargs: invalid option -- 'Q'
+! Try 'xargs --help' for more information.
+? 1
+
+$ xargs </dev/null
+  
+
+$ xargs -r echo q < /dev/null
+
+$ echo a | xargs --max-args=1 --verbose echo
+  a
+! echo a
+
+$ ls dir | xargs -I{} cp dir/{} {}.bak
+! cp: -r not specified; omitting directory 'dir/sub'
+? 123
+
+$ ls
+  app.log
+  conf
+  dir
+  empty
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+
+$ printf 'a\n\nb\n' > l
+
+$ nl l
+! nl: l: No such file or directory
+? 1
+
+$ nl -ba -w3 -s': ' l
+! nl: l: No such file or directory
+? 1
+
+$ nl -v5 -i5 -nrz l
+! nl: l: No such file or directory
+? 1
+
+$ nl -nln l
+! nl: l: No such file or directory
+? 1
+
+$ nl -bn l
+! nl: l: No such file or directory
+? 1
+
+$ nl -b a -n rz -w 2 l
+! nl: l: No such file or directory
+? 1
+
+$ nl -bpb l
+! nl: l: No such file or directory
+? 1
+
+$ md5sum words
+  34451b097e79a14ae53da7affc18c19e  words
+
+$ md5sum < words
+  34451b097e79a14ae53da7affc18c19e  -
+
+$ sha256sum words nums > sums
+
+$ sha256sum -c sums
+! sha256sum: sums: No such file or directory
+? 1
+
+$ echo x >> words
+
+$ rm words
+
+$ sha256sum nosuch
+! sha256sum: nosuch: No such file or directory
+? 1
+
+$ sha256sum --status -c sums
+! sha256sum: sums: No such file or directory
+? 1
+
+$ echo a | sha256sum - nums
+  87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7  -
+  e72669d9faee0a6005a3071488a3c89ba41df7ac6b69224ee952082ca797b096  nums
+
+$ sha256sum dir
+! sha256sum: dir: Is a directory
+? 1
+
+$ echo bad | sha256sum -c
+! sha256sum: 'standard input': no properly formatted checksum lines found
+? 1
+
+$ bash -c 'echo $0 $1 $#' name a b
+  name a 2
+
+$ bash -c 'echo $0 $#'
+  bash 0
+
+$ sh -c 'echo "$@"' _ 'a b' c
+  a b c
+
+$ bash -c 'nosuch'
+! nosuch: command not found
+? 127
+
+$ bash -c 'exit 7'
+? 7
+
+$ echo hi | bash -c 'cat; echo end'
+  hi
+  end
+
+$ export V=5
+
+$ bash -c 'echo $V'
+  
+
+$ W=6 bash -c 'echo $W'
+  6
+
+$ echo "[$W]"
+  []
+
+$ bash -xc 'echo a'
+  a
+! + echo a
+
+$ bash -ec 'false; echo no'
+? 1
+
+$ seq 3 | paste - - -
+  1	2	3
+
+$ seq 4 | paste -sd+
+  1+2+3+4
+
+$ paste -d: words nums
+  apple:10
+  banana:9
+  apple:2
+  cherry:33
+  Banana:1
+  :2
+  kiwi 7:-5
+  fig 12:
+  fig 3:
+
+$ paste nosuch
+! paste: nosuch: No such file or directory
+? 1
+
+$ paste -s words
+  apple	banana	apple	cherry	Banana		kiwi 7	fig 12	fig 3
+
+$ printf 'a\nb\n' | paste -d, - nums
+  a,10
+  b,9
+  ,2
+  ,33
+  ,1
+  ,2
+  ,-5
+
+$ cat - words < nums
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ echo a | cat nums -
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+  a
+
+$ X=1 env | grep ^X=
+  X=1
+
+$ env X=2 sh -c 'echo $X'
+  2
+
+$ X=3 printenv X
+  3
+
+$ printenv X
+? 1
+
+$ env | grep -c ^HOME=
+  1
+
+## tools
+
+$ grep apple words
+  apple
+  apple
+
+$ grep -i banana words
+  banana
+  Banana
+
+$ grep -v apple words
+  banana
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ grep -c apple words
+  2
+
+$ grep -n fig words
+  8:fig 12
+  9:fig 3
+
+$ grep -w fig words
+  fig 12
+  fig 3
+
+$ grep -x fig words
+? 1
+
+$ grep -E '^(root|anna):' users.txt
+  root:x:0:0:root:/root:/bin/bash
+  anna:x:1001:1001:Anna Berg:/home/anna:/bin/bash
+
+$ grep '^#' conf
+  # main settings
+  #PermitRootLogin yes
+
+$ grep -v '^#' conf | grep -v '^$'
+  Port 22
+  PasswordAuthentication no
+  Listen 80
+  ServerName  web.example.com
+
+$ grep -Ev '^#|^$' conf
+  Port 22
+  PasswordAuthentication no
+  Listen 80
+  ServerName  web.example.com
+
+$ grep -Ec '^(#|$)' conf
+  3
+
+$ grep bash$ users.txt | cut -d: -f1
+  root
+  anna
+  ben
+
+$ grep 'a\+' words
+  apple
+  banana
+  apple
+  Banana
+
+$ grep 'an\{2\}' words
+? 1
+
+$ grep -E 'an{2}|(an){2}' words
+  banana
+  Banana
+
+$ grep '\bfig\b' words
+  fig 12
+  fig 3
+
+$ grep '[[:digit:]]' words
+  kiwi 7
+  fig 12
+  fig 3
+
+$ grep -rh beta dir
+  beta
+  beta
+
+$ grep -r --include='*.conf' key .
+  ./dir/sub/c.conf:key=value
+
+$ grep -L beta dir/*.txt dir/sub/*
+  dir/sub/c.conf
+
+$ grep beta dir/*
+  dir/a.txt:beta
+  dir/b.txt:beta
+! grep: dir/sub: Is a directory
+? 2
+
+$ grep -h beta dir/*.txt
+  beta
+  beta
+
+$ grep -H apple words
+  words:apple
+  words:apple
+
+$ grep beta dir
+! grep: dir: Is a directory
+? 2
+
+$ grep x nosuch
+! grep: nosuch: No such file or directory
+? 2
+
+$ grep -s x nosuch
+? 2
+
+$ grep -o '[0-9]\+\.[0-9.]*' app.log
+  10.0.0.5
+  10.0.0.17
+
+$ grep -o 'user=[a-z]*' app.log
+  user=anna
+  user=ben
+
+$ grep -on fig words
+  8:fig
+  9:fig
+
+$ grep -oE '[A-Z]{4,}' app.log | sort | uniq -c
+        2 ERROR
+        3 INFO
+        1 WARN
+
+$ grep -A1 ERROR app.log
+  2026-01-05 10:00:05 ERROR disk full on /dev/sda1
+  2026-01-05 10:01:00 WARN  retry 1
+  --
+  2026-01-06 08:05:13 ERROR timeout after 30s
+  2026-01-06 09:00:00 INFO  user=ben ip=10.0.0.17
+
+$ grep -B1 WARN app.log
+  2026-01-05 10:00:05 ERROR disk full on /dev/sda1
+  2026-01-05 10:01:00 WARN  retry 1
+
+$ grep -C1 lower app.log
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:00:00 INFO  user=anna ip=10.0.0.5
+
+$ grep -A1 fig words
+  fig 12
+  fig 3
+
+$ grep -nA1 'kiwi' words
+  7:kiwi 7
+  8-fig 12
+
+$ grep -m1 fig words
+  fig 12
+
+$ grep -A0 -n apple words
+  1:apple
+  --
+  3:apple
+
+$ grep -B1 -A1 apple words
+  apple
+  banana
+  apple
+  cherry
+
+$ grep -e apple -e fig words
+  apple
+  apple
+  fig 12
+  fig 3
+
+$ grep -F '.' conf
+  ServerName  web.example.com
+
+$ grep -F 'a*' words
+? 1
+
+$ echo 'a.b*c' | grep -F '.b*'
+  a.b*c
+
+$ grep -q root users.txt
+
+$ grep '' empty
+? 1
+
+$ grep
+! Usage: grep [OPTION]... PATTERNS [FILE]...
+! Try 'grep --help' for more information.
+? 2
+
+$ grep -Z apple
+? 1
+
+$ grep -E '(' words
+! grep: Unmatched ( or \(
+? 2
+
+$ grep -E 'a{1' words
+? 1
+
+$ grep '\(' words
+! grep: Unmatched ( or \(
+? 2
+
+$ grep -P '\d+$' words
+  kiwi 7
+  fig 12
+  fig 3
+
+$ grep -P '(?<=user=)\w+' -o app.log
+  anna
+  ben
+
+$ grep -iE 'error|warn' app.log
+  2026-01-05 10:00:05 ERROR disk full on /dev/sda1
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:05:13 ERROR timeout after 30s
+
+$ grep -ci error app.log
+  3
+
+$ grep -vc . words
+  1
+
+$ grep -nv . words
+  6:
+
+$ printf 'apple\nfig 3\n' > pats
+
+$ grep -f pats words
+! grep: pats: No such file or directory
+? 2
+
+$ grep -vf pats words
+! grep: pats: No such file or directory
+? 2
+
+$ grep -Fxf pats words
+! grep: pats: No such file or directory
+? 2
+
+$ echo 'aab abb' | grep -o 'a*b'
+  aab
+  ab
+  b
+
+$ echo abcabc | grep -E '(abc)\1'
+  abcabc
+
+$ echo foo | grep 'fo*$'
+  foo
+
+$ echo 'a+b' | grep 'a+b'
+  a+b
+
+$ echo 'a|b' | grep 'a|b'
+  a|b
+
+$ echo 'ab' | grep 'a\|x'
+  ab
+
+$ echo 'a?b' | grep 'a?b'
+  a?b
+
+$ sed 's/apple/pear/' words
+  pear
+  banana
+  pear
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed 's/a/A/g' words | head -2
+  Apple
+  bAnAnA
+
+$ sed 's/a/A/2' words
+  apple
+  banAna
+  apple
+  cherry
+  BanAna
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed -n '2p' words
+  banana
+
+$ sed -n '2,4p' words
+  banana
+  apple
+  cherry
+
+$ sed '2,4d' words
+  apple
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed '$d' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+
+$ sed -n '$p' words
+  fig 3
+
+$ sed '/^$/d' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed -n '/ERROR/p' app.log
+  2026-01-05 10:00:05 ERROR disk full on /dev/sda1
+  2026-01-06 08:05:13 ERROR timeout after 30s
+
+$ sed '/ERROR/d' app.log
+  2026-01-05 10:00:01 INFO start
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:00:00 INFO  user=anna ip=10.0.0.5
+  2026-01-06 09:00:00 INFO  user=ben ip=10.0.0.17
+
+$ sed -n '/WARN/,/INFO/p' app.log
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:00:00 INFO  user=anna ip=10.0.0.5
+
+$ sed -n '/WARN/,$p' app.log
+  2026-01-05 10:01:00 WARN  retry 1
+  2026-01-05 10:02:00 error lower case
+  2026-01-06 08:00:00 INFO  user=anna ip=10.0.0.5
+  2026-01-06 08:05:13 ERROR timeout after 30s
+  2026-01-06 09:00:00 INFO  user=ben ip=10.0.0.17
+
+$ sed '/^#/d;/^$/d' conf
+  Port 22
+  PasswordAuthentication no
+  Listen 80
+  ServerName  web.example.com
+
+$ sed -n '1~2p' words
+  apple
+  apple
+  Banana
+  kiwi 7
+  fig 3
+
+$ sed '2q' words
+  apple
+  banana
+
+$ sed -n '2{p;q}' words
+  banana
+
+$ sed 's/^#PermitRootLogin yes/PermitRootLogin no/' conf
+  # main settings
+  Port 22
+  PermitRootLogin no
+  PasswordAuthentication no
+  
+  Listen 80
+  ServerName  web.example.com
+
+$ sed 's|/bin/bash|/bin/sh|' users.txt | head -1
+  root:x:0:0:root:/root:/bin/sh
+
+$ sed 's/\(.*\):x:\([0-9]*\).*/\2 \1/' users.txt
+  0 root
+  1 bin
+  2 daemon
+  8 mail
+  1001 anna
+  1002 ben
+  1003 carla
+  990 svc-web
+
+$ sed -E 's/^([^:]+):.*:([^:]+)$/\1 uses \2/' users.txt
+  root uses /bin/bash
+  bin uses /sbin/nologin
+  daemon uses /sbin/nologin
+  mail uses /sbin/nologin
+  anna uses /bin/bash
+  ben uses /bin/bash
+  carla uses /bin/zsh
+  svc-web uses /sbin/nologin
+
+$ sed -i 's/Port 22/Port 2222/' conf
+
+$ grep Port conf
+  Port 22
+
+$ sed -i.bak 's/80/8080/' conf
+
+$ ls conf*
+  conf
+
+$ diff conf conf.bak
+! diff: conf.bak: No such file or directory
+? 2
+
+$ sed -i '/^#/d' conf
+
+$ cat conf
+  # main settings
+  Port 22
+  #PermitRootLogin yes
+  PasswordAuthentication no
+  
+  Listen 80
+  ServerName  web.example.com
+
+$ sed '2i\inserted' words | head -3
+  apple
+  inserted
+  banana
+
+$ sed '2a added' words | head -3
+  apple
+  banana
+  added
+
+$ sed '1c\changed' words | head -2
+  changed
+  banana
+
+$ sed '/fig/i before' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  before
+  fig 12
+  before
+  fig 3
+
+$ sed '$a last' words | tail -1
+  last
+
+$ sed 'a x' nums
+  10
+  x
+  9
+  x
+  2
+  x
+  33
+  x
+  1
+  x
+  2
+  x
+  -5
+  x
+
+$ sed '1i one\ntwo' nums | head -3
+  one
+  two
+  10
+
+$ sed 's/fig/[&]/' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  [fig] 12
+  [fig] 3
+
+$ sed 's/./\U&/' words
+  Apple
+  Banana
+  Apple
+  Cherry
+  Banana
+  
+  Kiwi 7
+  Fig 12
+  Fig 3
+
+$ sed -E 's/\b(.)/\u\1/g' words
+  Apple
+  Banana
+  Apple
+  Cherry
+  Banana
+  
+  Kiwi 7
+  Fig 12
+  Fig 3
+
+$ sed 's/a/b/I;s/n/N/3' words
+  bpple
+  bbnana
+  bpple
+  cherry
+  Bbnana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed 's/a//gw out' words >/dev/null
+
+$ cat out
+! cat: out: No such file or directory
+? 1
+
+$ sed = nums
+  1
+  10
+  2
+  9
+  3
+  2
+  4
+  33
+  5
+  1
+  6
+  2
+  7
+  -5
+
+$ sed -n '/fig/=' words
+  8
+  9
+
+$ sed 'y/abc/xyz/' words
+  xpple
+  yxnxnx
+  xpple
+  zherry
+  Bxnxnx
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed 'N;s/\n/-/' nums
+  10-9
+  2-33
+  1-2
+  -5
+
+$ sed -n 'H;${x;s/\n/,/g;p}' nums
+  ,10,9,2,33,1,2,-5
+
+$ sed ':a;N;$!ba;s/\n/ /g' nums
+  10 9 2 33 1 2 -5
+
+$ sed '1!G;h;$!d' nums
+  -5
+  2
+  1
+  33
+  2
+  9
+  10
+
+$ sed '/apple/!d' words
+  apple
+  apple
+
+$ sed '2!d' words
+  banana
+
+$ sed '0,/apple/s//X/' words
+  X
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed '/apple/,+1d' words
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed -e '1d' -e '$d' nums
+  9
+  2
+  33
+  1
+  2
+
+$ sed '2,3!s/^/#/' nums
+  #10
+  9
+  2
+  #33
+  #1
+  #2
+  #-5
+
+$ sed 's/$/\r/' nums | cat -A | head -1
+  10^M$
+
+$ sed 's/a' words
+! sed: -e expression #1, char 3: unterminated `s' command
+? 1
+
+$ sed 'k' words
+! sed: -e expression #1, char 1: unknown command: `k'
+? 1
+
+$ sed '' nums | head -1
+  10
+
+$ sed p nosuch
+! sed: can't read nosuch: No such file or directory
+? 2
+
+$ sed -n '3,1p' nums
+  2
+
+$ sed '1,3p;d' nums
+  10
+  9
+  2
+
+$ sed 's/x/y/q' words
+! sed: -e expression #1, char 7: unknown option to `s'
+? 1
+
+$ sed -n '/^Port/{s/Port //;p}' conf
+  22
+
+$ sed '/Port/{
+> s/22/23/
+> a added
+> }' conf
+  # main settings
+  Port 23
+  added
+  #PermitRootLogin yes
+  PasswordAuthentication no
+  
+  Listen 80
+  ServerName  web.example.com
+
+$ sed -n 'l' noeol
+  last line without end$
+
+$ sed 's/line/&&/' noeol
+~ last lineline without end
+
+$ sed -s -n '1p' words nums
+  apple
+  10
+
+$ sed -n '1p' words nums
+  apple
+
+$ sed 'r nums' noeol
+  last line without end
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+
+$ sed '/kiwi/r nums' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+  fig 12
+  fig 3
+
+$ sed 'n;d' nums
+  10
+  2
+  1
+  -5
+
+$ sed '5,$d' nums
+  10
+  9
+  2
+  33
+
+$ sed --in-place -e 's/ /_/g' words
+
+$ cat words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sed -ne '/fig/p' words
+  fig 12
+  fig 3
+
+$ sed -r 's/(.)(.)/\2\1/' words
+  paple
+  abnana
+  paple
+  hcerry
+  aBnana
+  
+  ikwi 7
+  ifg 12
+  ifg 3
+
+$ sed -i '1i first' empty
+
+$ cat empty
+
+$ sed -i '$a x' empty
+
+$ sed -i 1d nums
+
+$ head -1 nums
+  10
+
+$ awk '{print $1}' app.log | sort -u
+  2026-01-05
+  2026-01-06
+
+$ awk '{print $NF}' app.log
+  start
+  /dev/sda1
+  1
+  case
+  ip=10.0.0.5
+  30s
+  ip=10.0.0.17
+
+$ awk '{print NR, NF}' words
+  1 1
+  2 1
+  3 1
+  4 1
+  5 1
+  6 0
+  7 2
+  8 2
+  9 2
+
+$ awk -F: '{print $1, $3}' users.txt
+  root 0
+  bin 1
+  daemon 2
+  mail 8
+  anna 1001
+  ben 1002
+  carla 1003
+  svc-web 990
+
+$ awk -F: '$3 >= 1000 {print $1}' users.txt
+  anna
+  ben
+  carla
+
+$ awk -F: '/bash$/ {print $1}' users.txt
+  root
+  anna
+  ben
+
+$ awk 'NR==2' words
+  banana
+
+$ awk 'END{print NR}' words
+  9
+
+$ awk -F, 'NR>1 {s+=$3} END {print s, s/NR}' sales.csv
+  595 85
+
+$ awk -F, 'NR>1 {a[$1]+=$3} END {for (k in a) print k, a[k]}' sales.csv | sort
+  east 45
+  north 320
+  south 230
+  west 0
+
+$ awk -F, '{print $2 "-" $1}' sales.csv
+  name-region
+  Anna-north
+  Ben-south
+  Carla-north
+  Dev-east
+  Eva-south
+  Finn-west
+
+$ awk -F, -v OFS=';' '{$1=$1; print}' sales.csv | head -2
+  region;name;amount;date
+  north;Anna;120;2026-01-05
+
+$ awk 'BEGIN{print 1/3, 10/2, 2^10, 7%3, 1e6, 1e20, 100000*100000, 0.1+0.2, -7%3, int(-3.7)}'
+  0.333333 5 1024 1 1000000 100000000000000000000 10000000000 0.3 -1 -3
+
+$ awk 'BEGIN{printf "%5.2f|%-6s|%03d|%c|%x|%%|%e\n", 3.14159, "ab", 7, "hello", 255, 12345.678}'
+   3.14|ab    |007|h|ff|%|1.234568e+04
+
+$ awk '{print length($0), toupper($0)}' words
+  5 APPLE
+  6 BANANA
+  5 APPLE
+  6 CHERRY
+  6 BANANA
+  0 
+  6 KIWI 7
+  6 FIG 12
+  5 FIG 3
+
+$ awk '{print substr($0,2,3)}' words
+  ppl
+  ana
+  ppl
+  her
+  ana
+  
+  iwi
+  ig 
+  ig 
+
+$ awk '{n=index($0,"a"); print n}' words
+  1
+  2
+  1
+  0
+  2
+  0
+  0
+  0
+  0
+
+$ awk '{gsub(/a/,"b"); print}' words
+  bpple
+  bbnbnb
+  bpple
+  cherry
+  Bbnbnb
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ awk '{print gsub(/n/,"&&"), $0}' words
+  0 apple
+  2 bannanna
+  0 apple
+  0 cherry
+  2 Bannanna
+  0 
+  0 kiwi 7
+  0 fig 12
+  0 fig 3
+
+$ awk '{sub("a","[&]"); print}' words
+  [a]pple
+  b[a]nana
+  [a]pple
+  cherry
+  B[a]nana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ awk '{n=split($0,p,":"); print n, p[1], p[n]}' users.txt
+  7 root /bin/bash
+  7 bin /sbin/nologin
+  7 daemon /sbin/nologin
+  7 mail /sbin/nologin
+  7 anna /bin/bash
+  7 ben /bin/bash
+  7 carla /bin/zsh
+  7 svc-web /sbin/nologin
+
+$ awk 'match($0,/[0-9]+/){print RSTART, RLENGTH, substr($0,RSTART,RLENGTH)}' words
+  6 1 7
+  5 2 12
+  5 1 3
+
+$ awk '$2>5' words
+  kiwi 7
+  fig 12
+
+$ awk '$2~/^[0-9]+$/{print $2*2}' words
+  14
+  24
+  6
+
+$ awk '$1!~/a/' words
+  cherry
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ awk 'BEGIN{while((getline l < "nums")>0) s+=l; print s}'
+  52
+
+$ awk 'BEGIN{"echo hi"|getline x; print x}'
+  hi
+
+$ awk '{print > "out.txt"}' nums
+
+$ cat out.txt
+! cat: out.txt: No such file or directory
+? 1
+
+$ awk '{print | "sort -n"}' nums
+  -5
+  1
+  2
+  2
+  9
+  10
+  33
+
+$ awk 'BEGIN{system("echo sys")}'
+  sys
+
+$ awk '{if($1>5) print "big", $1; else if($1<0) print "neg"; else print "small"}' nums
+  big 10
+  big 9
+  small
+  big 33
+  small
+  small
+  neg
+
+$ awk 'BEGIN{for(i=0;i<3;i++) print i; while(i>0){i--; if(i==1) continue; print "w" i} do{i++}while(i<5); print i}'
+  0
+  1
+  2
+  w2
+  w0
+  5
+
+$ awk 'NR==1,NR==3' nums
+  10
+  9
+  2
+
+$ awk '/apple/,/cherry/' words
+  apple
+  banana
+  apple
+  cherry
+
+$ awk 'function f(x){return x*2} {print f($1)}' nums
+  20
+  18
+  4
+  66
+  2
+  4
+  -10
+
+$ awk 'BEGIN{a["x"]=1; if("x" in a) print "in"; delete a["x"]; print length(a)}'
+  in
+  0
+
+$ awk '!seen[$0]++' words
+  apple
+  banana
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ awk 'NF' words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  kiwi 7
+  fig 12
+  fig 3
+
+$ awk 'length>5' words
+  banana
+  cherry
+  Banana
+  kiwi 7
+  fig 12
+
+$ awk -v n=3 '$1>n' nums
+  10
+  9
+  33
+
+$ awk 'NR%2' nums
+  10
+  2
+  1
+  -5
+
+$ awk -F'[:,]' '{print $2}' sales.csv users.txt | head -3
+  name
+  Anna
+  Ben
+
+$ awk 'FNR==1{print FILENAME}' words nums
+  words
+  nums
+
+$ awk 'NR==FNR{a[$1];next} $1 in a' nums words
+
+$ awk 'BEGIN{FS=":";OFS="|"} {print $1,$7}' users.txt | head -2
+  root|/bin/bash
+  bin|/sbin/nologin
+
+$ awk '{$2=""; print}' words
+  apple 
+  banana 
+  apple 
+  cherry 
+  Banana 
+   
+  kiwi 
+  fig 
+  fig 
+
+$ awk '{$5="x"; print NF; print}' nums | head -2
+  5
+  10    x
+
+$ awk 'BEGIN{print ENVIRON["HOME"], ARGC, ARGV[1]}' x
+  /home/student 2 x
+
+$ awk 'BEGIN { print "a" "b", 1 " " 2, 1+1 "x", "3"+4, "3x"+4, !0, !"a", 1==1.0, "a"<"b", 10<9, "10"<"9" }'
+  ab 1 2 2x 7 7 1 0 1 1 0 1
+
+$ awk 'BEGIN{exit 3}'
+? 3
+
+$ awk '{print' words
+! awk: cmd. line:1: {print
+! awk: cmd. line:1:       ^ unexpected newline or end of string
+? 1
+
+$ awk '{exit} END{print "end"}' words
+  end
+
+$ awk 'BEGIN{printf "%s\n"; printf("%d %d\n", "12abc", 3.9); print substr("hello",0,3), substr("hello",-1), substr("hello",4,100); print index("abc","c"), tolower("ABC"); x="A"; x=x "B"; print x; print length("abc"), length()}' </dev/null
+! awk: cmd. line:1: fatal: not enough arguments to satisfy format string
+! 	`%s
+! '
+! 	 ^ ran out for this one
+? 2
+
+$ awk 'BEGIN{print strftime("%Y",0,1); n=split("a b c",z); for(i=n;i>0;i--) printf z[i]; print ""; print sprintf("%05d",42); print sqrt(16), exp(0), log(1), int("42abc")}'
+  1970
+  cba
+  00042
+  4 1 0 42
+
+$ awk 'BEGIN { x["a","b"]=1; for (k in x) { split(k,p,SUBSEP); print p[1], p[2] } }'
+  a b
+
+$ awk 'BEGIN{RS=""}{print NR": "$1}' conf
+  1: #
+  2: Listen
+
+$ awk -f nosuch
+! awk: fatal: cannot open source file `nosuch' for reading: No such file or directory
+? 2
+
+$ awk '{print $1}' nosuch
+! awk: fatal: cannot open file `nosuch' for reading: No such file or directory
+? 2
+
+$ awk '{ sum += $1; if (max == "" || $1 > max) max = $1; if (min == "" || $1 < min) min = $1 } END { printf "sum=%d max=%d min=%d avg=%.2f\n", sum, max, min, sum/NR }' nums
+  sum=52 max=33 min=-5 avg=7.43
+
+$ awk 'ORS=NR%3?" ":"\n"' nums
+  10 9 2
+  33 1 2
+~ -5 
+
+$ awk '{a[NR]=$0} END{for(i=NR;i>0;i--) print a[i]}' nums
+  -5
+  2
+  1
+  33
+  2
+  9
+  10
+
+$ awk 'BEGIN { if (!(3 in a)) print "no"; print length(a); switch (2) { case 1: print "one"; break; case 2: print "two" } }'
+  no
+  0
+  two
+
+$ awk '{ nr[$1]++ } END { for (w in nr) if (nr[w] > 1) print w, nr[w] }' words | sort
+  apple 2
+  fig 2
+
+$ awk '$3=="ERROR"{c++} END{print c+0}' app.log
+  2
+
+$ awk '/x/{c++} END{print c}' words
+  
+
+$ cut -d: -f1 users.txt
+  root
+  bin
+  daemon
+  mail
+  anna
+  ben
+  carla
+  svc-web
+
+$ cut -d: -f1,7 users.txt | head -2
+  root:/bin/bash
+  bin:/sbin/nologin
+
+$ cut -d: -f3- users.txt | head -1
+  0:0:root:/root:/bin/bash
+
+$ cut -d: -f-2 users.txt | head -1
+  root:x
+
+$ cut -c1-3 words
+  app
+  ban
+  app
+  che
+  Ban
+  
+  kiw
+  fig
+  fig
+
+$ cut -c2 words
+  p
+  a
+  p
+  h
+  a
+  
+  i
+  i
+  i
+
+$ cut -d' ' -f2 words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  7
+  12
+  3
+
+$ cut -d' ' -s -f2 words
+  7
+  12
+  3
+
+$ cut -d: -f1 --output-delimiter=' ' users.txt | head -1
+  root
+
+$ cut -d: -f7,1 --output-delimiter=, users.txt | head -1
+  root,/bin/bash
+
+$ cut -b1-2 nums
+  10
+  9
+  2
+  33
+  1
+  2
+  -5
+
+$ cut -c-2,4- words | head -2
+  aple
+  baana
+
+$ cut words
+! cut: you must specify a list of bytes, characters, or fields
+! Try 'cut --help' for more information.
+? 1
+
+$ cut -f1 words | head -1
+  apple
+
+$ cut -d, -f words
+! cut: invalid field value ‘words’
+! Try 'cut --help' for more information.
+? 1
+
+$ cut -d:: -f1 users.txt
+! cut: the delimiter must be a single character
+! Try 'cut --help' for more information.
+? 1
+
+$ cut -f0 words
+! cut: fields are numbered from 1
+! Try 'cut --help' for more information.
+? 1
+
+$ cut -d: -f1 nosuch
+! cut: nosuch: No such file or directory
+? 1
+
+$ sort words
+  
+  Banana
+  apple
+  apple
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort -r words
+  kiwi 7
+  fig 3
+  fig 12
+  cherry
+  banana
+  apple
+  apple
+  Banana
+  
+
+$ sort -u words
+  
+  Banana
+  apple
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort -f words
+  
+  apple
+  apple
+  Banana
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort nums
+  -5
+  1
+  10
+  2
+  2
+  33
+  9
+
+$ sort -n nums
+  -5
+  1
+  2
+  2
+  9
+  10
+  33
+
+$ sort -rn nums
+  33
+  10
+  9
+  2
+  2
+  1
+  -5
+
+$ sort -nu nums
+  -5
+  1
+  2
+  9
+  10
+  33
+
+$ sort -t: -k3 -n users.txt
+  root:x:0:0:root:/root:/bin/bash
+  bin:x:1:1:bin:/bin:/sbin/nologin
+  daemon:x:2:2:daemon:/sbin:/sbin/nologin
+  mail:x:8:12:mail:/var/spool/mail:/sbin/nologin
+  svc-web:x:990:990:Web service:/var/www:/sbin/nologin
+  anna:x:1001:1001:Anna Berg:/home/anna:/bin/bash
+  ben:x:1002:1002::/home/ben:/bin/bash
+  carla:x:1003:1010:Carla:/home/carla:/bin/zsh
+
+$ sort -t: -k3,3nr users.txt | head -2
+  carla:x:1003:1010:Carla:/home/carla:/bin/zsh
+  ben:x:1002:1002::/home/ben:/bin/bash
+
+$ sort -t, -k1,1 -k3,3n sales.csv
+  east,Dev,45,2026-02-01
+  north,Anna,120,2026-01-05
+  north,Carla,200,2026-01-07
+  region,name,amount,date
+  south,Ben,80,2026-01-06
+  south,Eva,150,2026-02-03
+  west,Finn,,2026-02-10
+
+$ sort -k2 -n words
+  
+  Banana
+  apple
+  apple
+  banana
+  cherry
+  fig 3
+  kiwi 7
+  fig 12
+
+$ sort -k2,2n -k1,1 words
+  
+  Banana
+  apple
+  apple
+  banana
+  cherry
+  fig 3
+  kiwi 7
+  fig 12
+
+$ sort -c nums
+! sort: nums:3: disorder: 2
+? 1
+
+$ sort -o sorted nums
+
+$ cat sorted
+! cat: sorted: No such file or directory
+? 1
+
+$ printf '10K\n2M\n1G\n500\n' | sort -h
+  500
+  10K
+  2M
+  1G
+
+$ printf 'v1.10\nv1.9\nv1.2\n' | sort -V
+  v1.2
+  v1.9
+  v1.10
+
+$ printf 'a  2\na 1\n' | sort -k2
+  a  2
+  a 1
+
+$ printf 'a  2\na 1\n' | sort -b -k2
+  a 1
+  a  2
+
+$ printf 'Mar\nJan\nFeb\n' | sort -M
+  Jan
+  Feb
+  Mar
+
+$ sort -s -k1,1 words
+  
+  Banana
+  apple
+  apple
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort nosuch
+! sort: cannot read: nosuch: No such file or directory
+? 2
+
+$ sort -t: -k4.2 users.txt | head -2
+  anna:x:1001:1001:Anna Berg:/home/anna:/bin/bash
+  ben:x:1002:1002::/home/ben:/bin/bash
+
+$ sort words nums | tail -3
+  fig 12
+  fig 3
+  kiwi 7
+
+$ uniq words
+  apple
+  banana
+  apple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ sort words | uniq
+  
+  Banana
+  apple
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort words | uniq -c
+        1 
+        1 Banana
+        2 apple
+        1 banana
+        1 cherry
+        1 fig 12
+        1 fig 3
+        1 kiwi 7
+
+$ sort words | uniq -d
+  apple
+
+$ sort words | uniq -u
+  
+  Banana
+  banana
+  cherry
+  fig 12
+  fig 3
+  kiwi 7
+
+$ sort words | uniq -ci
+        1 
+        1 Banana
+        2 apple
+        1 banana
+        1 cherry
+        1 fig 12
+        1 fig 3
+        1 kiwi 7
+
+$ sort words | uniq -c | sort -rn
+        2 apple
+        1 kiwi 7
+        1 fig 3
+        1 fig 12
+        1 cherry
+        1 banana
+        1 Banana
+        1 
+
+$ sort -k1,1 words | uniq -w3
+  
+  Banana
+  apple
+  banana
+  cherry
+  fig 12
+  kiwi 7
+
+$ printf '1 a\n2 a\n' | uniq -f1
+  1 a
+
+$ printf 'xa\nya\n' | uniq -s1
+  xa
+
+$ uniq -D words
+
+$ uniq words out
+
+$ cat out | wc -l
+  0
+! cat: out: No such file or directory
+
+$ tr a-z A-Z < words
+  APPLE
+  BANANA
+  APPLE
+  CHERRY
+  BANANA
+  
+  KIWI 7
+  FIG 12
+  FIG 3
+
+$ tr -d aeiou < words
+  ppl
+  bnn
+  ppl
+  chrry
+  Bnn
+  
+  kw 7
+  fg 12
+  fg 3
+
+$ tr -s 'p' < words
+  aple
+  banana
+  aple
+  cherry
+  Banana
+  
+  kiwi 7
+  fig 12
+  fig 3
+
+$ echo 'a  b   c' | tr -s ' '
+  a b c
+
+$ echo 'a  b' | tr ' ' '\n'
+  a
+  
+  b
+
+$ tr -d '\n' < nums
+~ 10923312-5
+
+$ echo
+  
+
+$ echo abc | tr abc x
+  xxx
+
+$ echo abc123 | tr -cd '0-9'
+~ 123
+
+$ echo abc123 | tr -c 'a-z\n' '-'
+  abc---
+
+$ echo Hello | tr '[:upper:]' '[:lower:]'
+  hello
+
+$ echo a:b | tr : '\t'
+  a	b
+
+$ echo 'a,b;c' | tr ',;' '  '
+  a b c
+
+$ echo aabb | tr -s a-b
+  ab
+
+$ echo ab | tr 'a-b' 'b-c'
+  bc
+
+$ tr
+! tr: missing operand
+! Try 'tr --help' for more information.
+? 1
+
+$ tr a
+! tr: missing operand after ‘a’
+! Two strings must be given when translating.
+! Try 'tr --help' for more information.
+? 1
+
+$ echo a | tr a
+! tr: missing operand after ‘a’
+! Two strings must be given when translating.
+! Try 'tr --help' for more information.
+? 1
+
+$ echo aab | tr -ds a b
+  b
+
+$ echo abc | tr 'a-' 'x_'
+  xbc
+
+$ echo '[x]' | tr -d '[]'
+  x
+
+$ echo hello | tr 'el' 'ip'
+  hippo
+
+$ echo a1 | tr '[:alnum:]' X
+  XX
+
+$ echo 'a\b' | tr '\\' /
+  a/b
+
+$ echo x | tr x '\101'
+  A
+
+$ head -n 2 words
+  apple
+  banana
+
+$ head -2 words
+  apple
+  banana
+
+$ head -n -7 words
+  apple
+  banana
+
+$ tail -n 2 words
+  fig 12
+  fig 3
+
+$ tail -2 words
+  fig 12
+  fig 3
+
+$ tail -n +8 words
+  fig 12
+  fig 3
+
+$ head -c 4 words
+~ appl
+
+$ tail -c 3 nums
+  -5
+
+$ head -n 1 words nums
+  ==> words <==
+  apple
+  
+  ==> nums <==
+  10
+
+$ tail -n 1 words nums
+  ==> words <==
+  fig 3
+  
+  ==> nums <==
+  -5
+
+$ head -q -n1 words nums
+  apple
+  10
+
+$ head -v -n1 nums
+  ==> nums <==
+  10
+
+$ head nosuch
+! head: cannot open 'nosuch' for reading: No such file or directory
+? 1
+
+$ head -n x words
+! head: invalid number of lines: ‘x’
+? 1
+
+$ tail -n0 words
+
+$ head -n 0 words
+
+$ tail nosuch words -n1
+  ==> words <==
+  fig 3
+! tail: cannot open 'nosuch' for reading: No such file or directory
+? 1
+
+$ wc words
+   9 11 54 words
+
+$ wc -l words nums
+   9 words
+   7 nums
+  16 total
+
+$ wc -w words
+  11 words
+
+$ wc -c words
+  54 words
+
+$ wc -m words
+  54 words
+
+$ wc -L words
+  6 words
+
+$ wc -lw words
+   9 11 words
+
+$ cat words | wc -l
+  9
+
+$ wc noeol
+   0  4 21 noeol
+
+$ wc empty
+  0 0 0 empty
+
+$ wc -l nosuch
+! wc: nosuch: No such file or directory
+? 1
+
+$ wc -l < noeol
+  0
+
+$ wc -c words nums | tail -1
+  71 total
+
+$ echo abc | wc
+        1       1       4
+
+$ wc dir
+        0       0       0 dir
+! wc: dir: Is a directory
+? 1
+
+$ paste nums words | head -3
+  10	apple
+  9	banana
+  2	apple
+
+$ paste -d, nums words | head -2
+  10,apple
+  9,banana
+
+$ paste -s nums
+  10	9	2	33	1	2	-5
+
+$ paste -sd, nums
+  10,9,2,33,1,2,-5
+
+$ paste -sd+ nums
+  10+9+2+33+1+2+-5
+
+$ paste - - < nums
+  10	9
+  2	33
+  1	2
+  -5	
+
+$ paste -d' ' - - - < nums
+  10 9 2
+  33 1 2
+  -5  
+
+$ seq 6 | paste -d, - -
+  1,2
+  3,4
+  5,6
+
+$ printf 'a\nb\nc\n' > x
+
+$ printf 'b\nc\nd\n' > y
+
+$ comm x y
+! comm: x: No such file or directory
+? 1
+
+$ comm -12 x y
+! comm: x: No such file or directory
+? 1
+
+$ comm -23 x y
+! comm: x: No such file or directory
+? 1
+
+$ comm -3 x y
+! comm: x: No such file or directory
+? 1
+
+$ diff x y
+! diff: x: No such file or directory
+! diff: y: No such file or directory
+? 2
+
+$ diff -u x y | tail -n +3
+! diff: x: No such file or directory
+! diff: y: No such file or directory
+
+$ diff -q x y
+! diff: x: No such file or directory
+! diff: y: No such file or directory
+? 2
+
+$ diff x x
+! diff: x: No such file or directory
+! diff: x: No such file or directory
+? 2
+
+$ cmp x y
+! cmp: x: No such file or directory
+? 2
+
+$ cmp x x
+! cmp: x: No such file or directory
+? 2
+
+$ diff -r dir dir
+
+$ printf '1 a\n2 b\n3 c\n' > x
+
+$ printf '1 X\n3 Y\n4 Z\n' > y
+
+$ nl words
+       1	apple
+       2	banana
+       3	apple
+       4	cherry
+       5	Banana
+         
+       6	kiwi 7
+       7	fig 12
+       8	fig 3
+
+$ nl -ba words | tail -2
+       8	fig 12
+       9	fig 3
+
+$ rev words | head -2
+  elppa
+  ananab
+
+$ tac nums
+  -5
+  2
+  1
+  33
+  2
+  9
+  10
+
+$ column -t words
+  apple   
+  banana  
+  apple   
+  cherry  
+  Banana  
+  kiwi    7
+  fig     12
+  fig     3
+
+$ column -t -s: users.txt | head -2
+  root     x  0     0     root         /root            /bin/bash
+  bin      x  1     1     bin          /bin             /sbin/nologin
+
+$ printf 'ab' | xxd
+! xxd: command not found
+? 127
+
+$ echo -n abc | md5sum
+  900150983cd24fb0d6963f7d28e17f72  -
+
+$ echo abc | sha256sum
+  edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb  -
+
+$ ls part*
+! ls: cannot access 'part*': No such file or directory
+? 2
+
+$ cat partab
+! cat: partab: No such file or directory
+? 1
+
+$ seq 3 | tee t1 | wc -l
+  3
+
+$ tee
+
+$ truncate -s 3 words
+
+$ printf 'a\r\nb\r\n' > dos
+
+$ cat -A dos
+! cat: dos: No such file or directory
+? 1
+
+$ sed -i 's/\r//' dos
+! sed: can't read dos: No such file or directory
+? 2
+
+$ file dos words dir empty
+  dos:   cannot open `dos' (No such file or directory)
+  words: ASCII text
+  dir:   directory
+  empty: empty
+
+$ find dir -type d
+  dir
+  dir/sub
+
+$ find . -iname 'B*'
+  ./dir/b.txt
+
+$ find dir -not -name '*.txt' -type f
+  dir/.hidden
+  dir/sub/c.conf
+
+$ find dir -mindepth 2
+  dir/sub/c.conf
+
+$ find . -empty
+  ./empty
+
+$ find . -type f -size 0
+  ./empty
+
+$ find dir -path '*sub*'
+  dir/sub
+  dir/sub/c.conf
+
+$ find dir -name a.txt -exec cp {} . \;
+
+$ ls a.txt
+! ls: cannot access 'a.txt': No such file or directory
+? 2
+
+$ find dir -name '*.txt' -delete
+
+$ find . -name '*.txt' -print0 | xargs -0 ls
+  ./dir/a.txt
+  ./dir/b.txt
+  ./my file.txt
+  ./users.txt
+
+$ find dir -name '*.conf' -printf '%f %s %y\n'
+  c.conf 20 f
+
+$ find nosuch
+! find: ‘nosuch’: No such file or directory
+? 1
+
+$ find dir -name
+! find: missing argument to `-name'
+? 1
+
+$ find -name words
+  ./words
+
+$ find dir -bogus
+! find: unknown predicate `-bogus'
+? 1
+
+$ find dir -type x
+! find: Unknown argument to -type: x
+? 1
+
+$ find dir -exec echo
+! find: missing argument to `-exec'
+? 1
+
+$ find words
+  words
+
+$ find dir/ -name c.conf
+  dir/sub/c.conf
+
+$ find . -size -100c -type f -name 'w*'
+  ./words
+
+$ find . -perm 644 -name nums
+  ./nums
+
+$ find . -perm /111 -type f
+
+$ find . -name w\* -print -quit
+  ./words
+
+$ find . \( -name nums -o -name words \) -print
+  ./nums
+  ./words
+
+$ ls dir
+  a.txt
+  b.txt
+  sub
+
+$ find . -maxdepth 1 -type f -name '*.log' -exec mv {} dir/ \;
+
+$ find dir -type f -exec chmod 600 {} +
+
+$ find dir -user student -name a.txt
+  dir/a.txt
+
+$ tar -cf t.tar dir
+
+$ tar -tf t.tar
+! tar: t.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -cvf t2.tar words nums
+  words
+  nums
+
+$ tar -czf t.tgz dir
+
+$ mkdir x
+
+$ tar -xf t.tar -C x
+! tar: t.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ ls x/dir
+! ls: cannot access 'x/dir': No such file or directory
+? 2
+
+$ tar -xvf t2.tar -C x
+! tar: t2.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar tf t.tgz dir/sub
+! tar: t.tgz: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -tvf t2.tar | awk '{print $1, $3, $6}'
+! tar: t2.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+
+$ file t.tgz | cut -c1-20
+  t.tgz: cannot open `
+
+$ tar -xf nosuch.tar
+! tar: nosuch.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -tf words
+! tar: This does not look like a tar archive
+! tar: Exiting with failure status due to previous errors
+? 2
+
+$ tar -cf
+! tar: option requires an argument -- 'f'
+! Try 'tar --help' or 'tar --usage' for more information.
+? 64
+
+$ tar -cf z.tar nosuch
+! tar: nosuch: Cannot stat: No such file or directory
+! tar: Exiting with failure status due to previous errors
+? 2
+
+$ tar
+! tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options
+! Try 'tar --help' or 'tar --usage' for more information.
+? 2
+
+$ tar -cf a.tar --exclude='*.conf' dir
+
+$ tar -tf a.tar
+! tar: a.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -rf a.tar words
+
+$ tar -tf a.tar | tail -1
+! tar: a.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+
+$ tar -xf a.tar nosuch
+! tar: a.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -C dir -cf b.tar .
+
+$ tar -tf b.tar
+! tar: b.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -czf /tmp/q.tgz /home/student/w/words
+! tar: Removing leading `/' from member names
+
+$ tar -tf /tmp/q.tgz
+! tar: /tmp/q.tgz: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -cjf t.tbz words
+
+$ tar -cJf t.txz words
+
+$ tar -tf t.tbz
+! tar: t.tbz: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -tf t.txz
+! tar: t.txz: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ tar -caf auto.tar.gz words
+
+$ ls w2
+! ls: cannot access 'w2': No such file or directory
+? 2
+
+$ tar -cf s.tar --strip-components=1 dir
+
+$ mkdir o
+
+$ tar -xf s.tar -C o --strip-components=1
+! tar: s.tar: Cannot open: No such file or directory
+! tar: Error is not recoverable: exiting now
+? 2
+
+$ ls o
+! ls: cannot access 'o': No such file or directory
+? 2
+
+$ gzip nums
+
+$ ls nums*
+  nums
+
+$ zcat nums.gz
+! gzip: nums.gz: No such file or directory
+? 1
+
+$ gunzip nums.gz
+! gzip: nums.gz: No such file or directory
+? 1
+
+$ gzip -k nums
+
+$ cp words w2
+
+$ cp -v words w3
+  'words' -> 'w3'
+
+$ cp dir d2
+! cp: -r not specified; omitting directory 'dir'
+? 1
+
+$ cp -r dir d2
+
+$ ls d2
+! ls: cannot access 'd2': No such file or directory
+? 2
+
+$ cp words nums dir
+
+$ cp nosuch x
+! cp: cannot stat 'nosuch': No such file or directory
+? 1
+
+$ cp words
+! cp: missing destination file operand after 'words'
+! Try 'cp --help' for more information.
+? 1
+
+$ mv w2 w4
+! mv: cannot stat 'w2': No such file or directory
+? 1
+
+$ ls w*
+  words
+
+$ mv -v w4 dir
+! mv: cannot stat 'w4': No such file or directory
+? 1
+
+$ mv nosuch x
+! mv: cannot stat 'nosuch': No such file or directory
+? 1
+
+$ rm w3
+! rm: cannot remove 'w3': No such file or directory
+? 1
+
+$ rm nosuch
+! rm: cannot remove 'nosuch': No such file or directory
+? 1
+
+$ rm -f nosuch
+
+$ rm dir
+! rm: cannot remove 'dir': Is a directory
+? 1
+
+$ rm -rf dir
+
+$ ls -d dir
+  dir
+
+$ mkdir a/b
+! mkdir: cannot create directory ‘a/b’: No such file or directory
+? 1
+
+$ mkdir -p a/b
+
+$ mkdir a
+
+$ rmdir a
+! rmdir: failed to remove 'a': No such file or directory
+? 1
+
+$ ln -s words l
+
+$ cat l
+! cat: l: No such file or directory
+? 1
+
+$ readlink l
+? 1
+
+$ ln words h
+
+$ ln -s nosuch bad
+
+$ cat bad
+! cat: bad: No such file or directory
+? 1
+
+$ rm l
+! rm: cannot remove 'l': No such file or directory
+? 1
+
+$ cat words | head -1
+  apple
+
+$ ls -F
+  app.log
+  conf
+  dir/
+  empty
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+
+$ test -L bad
+? 1
+
+$ realpath h
+  /home/student/w/h
+
+$ ls new
+! ls: cannot access 'new': No such file or directory
+? 2
+
+$ chmod u+x,go-r words
+
+$ chmod 999 words
+! chmod: invalid mode: ‘999’
+! Try 'chmod --help' for more information.
+? 1
+
+$ chmod +x
+! chmod: missing operand after ‘+x’
+! Try 'chmod --help' for more information.
+? 1
+
+$ [ -L bad -a ! -e bad ] && echo dangling
+? 1
+
+$ xargs echo < nums
+  10 9 2 33 1 2 -5
+
+$ cut -d: -f1 users.txt | xargs -n2
+  root bin
+  daemon mail
+  anna ben
+  carla svc-web
+
+$ echo 'a b' | xargs -I{} echo '[{}]'
+  [a b]
+
+$ echo "a 'b c'" | xargs -n1
+  a
+  b c
+
+$ seq 3 | xargs -I% sh -c 'echo $((%*2))'
+  2
+  4
+  6
+
+$ echo | xargs echo x
+  x
+
+$ echo -n | xargs -r echo x
+
+$ printf 'a\0b\0' | xargs -0 -n1
+  a
+  b
+
+$ echo 1 | xargs false
+? 123
+
+$ echo 1 | xargs nosuch
+! xargs: nosuch: No such file or directory
+? 127
+
+$ ls dir/*.txt | xargs -t cat
+  alpha
+  beta
+  beta
+  gamma
+! cat dir/a.txt dir/b.txt
+
+$ seq 5 | xargs -n2 -P2 echo | sort
+  1 2
+  3 4
+  5
+
+% typed
+$ wc < words
+   9 11 54
+
+% typed
+$ gzip -c words | zcat | wc -l
+  9
+
+## more
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d/a.txt -printf '%q\n'
+  %q
+! find: warning: unrecognized format directive `%q'
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d/a.txt -printf '%5s|%-8f|%.2f|\x\n'
+      4|a.txt   |a.|\x
+! find: warning: unrecognized escape `\x'
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d/a.txt -printf '%'
+! find: error: % at end of format string
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d/a.txt -printf 'a\101\\\c b'
+~ aA\
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type x
+! find: Unknown argument to -type: x
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type fx
+! find: Must separate multiple arguments to -type using: ','
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type ''
+! find: Arguments to -type should contain at least one letter
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -xtype l
+  d/broken
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find -L d -type l
+  d/broken
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -lname 'a*'
+  d/l
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -regextype foo -regex x
+! find: Unknown regular expression type ‘foo’; valid types are ‘findutils-default’, ‘ed’, ‘emacs’, ‘gnu-awk’, ‘grep’, ‘posix-awk’, ‘awk’, ‘posix-basic’, ‘posix-egrep’, ‘egrep’, ‘posix-extended’, ‘posix-minimal-basic’, ‘sed’.
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -iregex '.*/B.*'
+  d/broken
+  d/sub/b.conf
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name sub -prune
+  d/sub
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name a.txt -quit
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -nouser
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -uid 1000 -gid 1000 -name a.txt
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -uid x
+! find: non-numeric argument to -uid: ‘x’
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name '[[:alpha:]].txt'
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name '\a.txt'
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -size 99999999999999999999999
+! find: Invalid argument `99999999999999999999999' to -size
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -size +1x
+! find: invalid -size type `x'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -maxdepth 99999999999
+! find: 99999999999: Numerical result out of range
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name a.txt -maxdepth 1
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name
+! find: missing argument to `-name'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -foo
+! find: unknown predicate `-foo'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d \( -name a.txt
+! find: invalid expression; I was expecting to find a ')' somewhere but did not see one.
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name a.txt \)
+! find: you have too many ')'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d \( \)
+! find: invalid expression; empty parentheses are not allowed.
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name a.txt -o
+! find: expected an expression after '-o'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d !
+! find: expected an expression after '!'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -o -name x
+! find: invalid expression; you have used a binary operator '-o' with nothing before it.
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type f -exec
+! find: missing argument to `-exec'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type f -exec echo {}
+! find: missing argument to `-exec'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -name a.txt -exec nosuch {} \;
+! find: ‘nosuch’: No such file or directory
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -type f -exec echo {} x +
+! find: missing argument to `-exec'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -perm u=rw
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -perm -u+x -type f
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -perm /222 -name a.txt
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -perm 9
+! find: invalid mode ‘9’
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d/ -maxdepth 1 -name sub
+  d/sub
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find -name nosuch
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find -type
+! find: missing argument to `-type'
+? 1
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -xdev -name a.txt
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -samefile d/a.txt
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d -links 1 -name a.txt
+  d/a.txt
+
+$ mkdir -p d/sub/deep; echo abc > d/a.txt; echo x > d/sub/b.conf; ln -s a.txt d/l; ln -s none d/broken; touch -d '2026-01-02 03:04:05' d/a.txt; : > d/empty; mkdir d/nothing
+> find d nosuch -name a.txt
+  d/a.txt
+! find: ‘nosuch’: No such file or directory
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -r a b
+  Only in a: dd
+  Only in b: ee
+  Only in a: only
+  Only in b: ronly
+  diff -r a/s/k b/s/k
+  1a2
+  > l
+  \ No newline at end of file
+  File a/t is a directory while file b/t is a regular file
+  diff -r a/x b/x
+  1c1
+  < 1
+  ---
+  > 2
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff a b
+  Only in a: dd
+  Only in b: ee
+  Only in a: only
+  Only in b: ronly
+  Common subdirectories: a/s and b/s
+  File a/t is a directory while file b/t is a regular file
+  diff a/x b/x
+  1c1
+  < 1
+  ---
+  > 2
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -rq a b
+  Only in a: dd
+  Only in b: ee
+  Only in a: only
+  Only in b: ronly
+  Files a/s/k and b/s/k differ
+  File a/t is a directory while file b/t is a regular file
+  Files a/x and b/x differ
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -s w1 w1
+  Files w1 and w1 are identical
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -i w1 w2
+  1c1
+  < a  b
+  ---
+  > a b
+  3d2
+  < 
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -w w1 w2
+  2,3c2
+  < B
+  < 
+  ---
+  > b
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -b w1 w2
+  2,3c2
+  < B
+  < 
+  ---
+  > b
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -B w1 w2
+  1,3c1,2
+  < a  b
+  < B
+  < 
+  ---
+  > a b
+  > b
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -ib w1 w2
+  3d2
+  < 
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -iB w1 w2
+  1c1
+  < a  b
+  ---
+  > a b
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff a/x b
+  1c1
+  < 1
+  ---
+  > 2
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff a nosuch
+! diff: nosuch: No such file or directory
+? 2
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -r a nosuch
+! diff: nosuch: No such file or directory
+? 2
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -rN a b
+  diff -rN a/only b/only
+  1d0
+  < q
+  diff -rN a/ronly b/ronly
+  0a1
+  > r
+  diff -rN a/s/k b/s/k
+  1a2
+  > l
+  \ No newline at end of file
+  File a/t is a directory while file b/t is a regular file
+  diff -rN a/x b/x
+  1c1
+  < 1
+  ---
+  > 2
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff a/x b/s/k
+  1c1,2
+  < 1
+  ---
+  > k
+  > l
+  \ No newline at end of file
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff -Z w1 w2
+  1,3c1,2
+  < a  b
+  < B
+  < 
+  ---
+  > a b
+  > b
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff w1
+! diff: missing operand after 'w1'
+! diff: Try 'diff --help' for more information.
+? 2
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff
+! diff: missing operand after 'diff'
+! diff: Try 'diff --help' for more information.
+? 2
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff w1 w2 a
+! diff: extra operand 'a'
+! diff: Try 'diff --help' for more information.
+? 2
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff a/s/k b/s/k
+  1a2
+  > l
+  \ No newline at end of file
+? 1
+
+$ mkdir -p a/s b/s; echo 1 > a/x; echo 2 > b/x; echo q > a/only; echo r > b/ronly; echo same > a/same; cp a/same b/; echo k > a/s/k; printf 'k\nl' > b/s/k; mkdir a/dd b/ee; mkdir a/t; echo f > b/t; printf 'a  b\nB\n\n' > w1; printf 'a b\nb\n' > w2
+> diff /dev/null w2
+  0a1,2
+  > a b
+  > b
+? 1
+
+$ date -d '2026-01-31' '+%F %H:%M %a'
+  2026-01-31 00:00 Sat
+
+$ date -d '2026-01-31 10:20' '+%F %H:%M %a'
+  2026-01-31 10:20 Sat
+
+$ date -d '2026-01-31 10:20:30' '+%F %H:%M %a'
+  2026-01-31 10:20 Sat
+
+$ date -d '@0' '+%F %H:%M %a'
+  1970-01-01 00:00 Thu
+
+$ date -d '@1700000000' '+%F %H:%M %a'
+  2023-11-14 22:13 Tue
+
+$ date -d '2026-01-31 +1 month' '+%F %H:%M %a'
+  2026-03-03 00:00 Tue
+
+$ date -d '2026-01-05T10:00:00Z' '+%F %H:%M %a'
+  2026-01-05 10:00 Mon
+
+$ date -d '2026-01-05 10:00 UTC' '+%F %H:%M %a'
+  2026-01-05 10:00 Mon
+
+$ date -d '2026-01-05 10:00 +0200' '+%F %H:%M %a'
+  2026-01-05 08:00 Mon
+
+$ date -d '2026-13-01' '+%F %H:%M %a'
+! date: invalid date ‘2026-13-01’
+? 1
+
+$ date -d 2026-01-05 
+  Mon Jan  5 00:00:00 UTC 2026
+
+$ date -u -d @0 
+  Thu Jan  1 00:00:00 UTC 1970
+
+$ date -d @0 -Iseconds
+  1970-01-01T00:00:00+00:00
+
+$ date -d @0 -R
+  Thu, 01 Jan 1970 00:00:00 +0000
+
+$ date -d @0 --iso-8601
+  1970-01-01
+
+$ date -d @0 -Iminutes
+  1970-01-01T00:00+00:00
+
+## backup
+
+$ echo new > n; echo old > f; mv --backup=numbered n f; ls; cat f f.~1~
+  app.log
+  conf
+  dir
+  empty
+  f
+  f.~1~
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+  new
+  old
+
+$ echo new > n; echo old > f; cp --backup=numbered n f; cp --backup=t n f; ls; cat f f.~1~ f.~2~
+  app.log
+  conf
+  dir
+  empty
+  f
+  f.~1~
+  f.~2~
+  my file.txt
+  n
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+  new
+  old
+  new
+
+$ echo a > n; echo b > f; mv --backup=foo n f; echo $?; ls; cp -S; echo $?; mv --backup= n f; echo $?; ls
+  1
+  app.log
+  conf
+  dir
+  empty
+  f
+  my file.txt
+  n
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+  1
+  0
+  app.log
+  conf
+  dir
+  empty
+  f
+  f~
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+! mv: invalid argument ‘foo’ for ‘backup type’
+! Valid arguments are:
+!   - ‘none’, ‘off’
+!   - ‘simple’, ‘never’
+!   - ‘existing’, ‘nil’
+!   - ‘numbered’, ‘t’
+! Try 'mv --help' for more information.
+! cp: option requires an argument -- 'S'
+! Try 'cp --help' for more information.
+
+$ mkdir d; echo 1 > a; echo 2 > b; cp -t d a b; ls d; mv -t d a b; echo $?; ls . d; cp -t nosuch a; echo $?; mv -t; echo $?; mv --target-directory=d nosuch; echo $?; cp -t d; echo $?
+  a
+  b
+  0
+  .:
+  app.log
+  conf
+  d
+  dir
+  empty
+  my file.txt
+  noeol
+  nums
+  sales.csv
+  users.txt
+  words
+  
+  d:
+  a
+  b
+  1
+  1
+  1
+  1
+! cp: target directory 'nosuch': No such file or directory
+! mv: option requires an argument -- 't'
+! Try 'mv --help' for more information.
+! mv: cannot stat 'nosuch': No such file or directory
+! cp: missing file operand
+! Try 'cp --help' for more information.

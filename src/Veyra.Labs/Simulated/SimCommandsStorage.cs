@@ -261,15 +261,20 @@ public sealed partial class SimCommands
         }
         if (size is null) return Fail("truncate: you must specify either '--size' or '--reference'\nTry 'truncate --help' for more information.");
         if (names.Count == 0) return Fail("truncate: missing file operand\nTry 'truncate --help' for more information.");
-        if (!int.TryParse(size, out var bytes) || bytes < 0) return Fail($"truncate: Invalid number: '{size}'");
+        var change = size.Length > 1 && size[0] is '+' or '-' ? size[0] : ' ';
+        if (ByteCount(change == ' ' ? size : size[1..]) is not { } given || given > RoomForFiles) return Fail($"truncate: Invalid number: ‘{size}’");
         foreach (var name in names)
         {
             var path = Full(name);
             if (!create && !machine.Files.ContainsKey(Follow(path))) continue;
             var (content, _) = Read(path, user);
-            var kept = content is null ? "" : System.Text.Encoding.UTF8.GetString(System.Text.Encoding.UTF8.GetBytes(content).Take(bytes).ToArray());
-            // A file grown with truncate is padded with zero bytes; the simulator keeps it as it was.
+            var held = System.Text.Encoding.UTF8.GetBytes(content ?? "");
+            var before = Math.Max(held.Length, machine.Files.GetValueOrDefault(Follow(path))?.Size ?? 0);
+            var bytes = Math.Max(0, change == '+' ? before + given : change == '-' ? before - given : given);
+            var kept = System.Text.Encoding.UTF8.GetString(held.AsSpan(0, (int)Math.Min(bytes, held.Length)));
             if (Write(path, kept, user) is { } why) return Fail($"truncate: cannot open '{name}' for writing: {why}");
+            // A file grown with truncate is padded with zero bytes, which only its size shows here.
+            if (machine.Files.TryGetValue(Follow(path), out var file)) file.Size = bytes > held.Length ? bytes : 0;
         }
         return new Result("");
     }

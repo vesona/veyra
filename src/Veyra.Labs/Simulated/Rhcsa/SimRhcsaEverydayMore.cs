@@ -35,6 +35,7 @@ public sealed partial class SimCommands
     private Result? ReadFstabAgain()
     {
         machine.SystemdReadFstab();
+        machine.ReadUnitsAgain();
         return null;
     }
 
@@ -142,13 +143,22 @@ public sealed partial class SimCommands
         var active = target ? machine.IsTargetActive(name) : there && machine.IsUnitActive(name);
         var description = machine.Files.GetValueOrDefault(machine.UnitFileOf(name) ?? "")?.Content.Split('\n')
             .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? name;
+        var (state, sub) = target ? (active ? ("active", "active") : ("inactive", "dead")) : machine.UnitStateOf(name);
+        var settings = machine.UnitSettingsOf(name);
+        var end = machine.LastEnd(name);
+        var service = name.EndsWith(".service", StringComparison.Ordinal);
         var known = new (string Name, string Value)[]
         {
-            ("Id", name), ("Description", description), ("LoadState", there ? "loaded" : "not-found"), ("ActiveState", active ? "active" : "inactive"),
-            ("SubState", active ? (target ? "active" : "running") : "dead"),
-            ("UnitFileState", !there || target ? "" : machine.IsUnitMasked(name) ? "masked" : machine.IsUnitEnabled(name) ? "enabled" : "disabled"),
+            ("Id", name), ("Description", description), ("LoadState", machine.IsUnitMasked(name) ? "masked" : there ? "loaded" : "not-found"), ("ActiveState", state), ("SubState", sub),
+            ("UnitFileState", !there || target ? "" : machine.UnitFileStateOf(name)), ("UnitFilePreset", !there || target ? "" : SimMachine.PresetOf(name)),
+            ("FragmentPath", machine.UnitFileOf(name) ?? (target && there ? "/usr/lib/systemd/system/" + name : "")), ("DropInPaths", string.Join(' ', machine.DropInsOf(name))),
+            ("NeedDaemonReload", machine.UnitChangedOnDisk(name) ? "yes" : "no"), ("Result", end?.Result ?? "success"),
+            ("ExecMainStatus", end is null || active ? "0" : end.Status.Split('/')[0]), ("NRestarts", "0"),
             ("AllowIsolate", name is "rescue.target" or "emergency.target" or "multi-user.target" or "graphical.target" ? "yes" : "no"),
         };
+        if (service) known = [.. known, ("Type", settings.GetValueOrDefault("Type", "simple")), ("Restart", settings.GetValueOrDefault("Restart", "no")),
+            ("User", settings.GetValueOrDefault("User", "")), ("Group", settings.GetValueOrDefault("Group", "")), ("Nice", settings.GetValueOrDefault("Nice", "0"))];
+        known = [.. known, ("WantedBy", string.Join(' ', Wants(name).Select(w => w[SimMachine.UnitFolder.Length..w.IndexOf(".wants/", StringComparison.Ordinal)])))];
         var pid = !active || target ? 0 : RockyProcesses().FirstOrDefault(p => p.Unit == name || p.Name + ".service" == name)?.Pid
             ?? (name == "httpd.service" ? 1300 : 900 + name.Aggregate(0, (hash, c) => (hash * 31 + c) % 900));
         known = [.. known, ("MainPID", pid.ToString(CultureInfo.InvariantCulture))];

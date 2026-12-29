@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Text;
+using System.Text.RegularExpressions;
 using Lokad.Bash;
 using Lokad.Bash.Commands;
 using Lokad.Bash.Evaluation;
@@ -23,26 +24,28 @@ public sealed record SimScriptRun(string Output, string Error, int Code);
 /// The interpreter calls back from several threads, while the thread that asked holds the machine's lock. So everything
 /// that touches the machine is queued and run by that one thread. Pipes are the only thing handled elsewhere.
 /// </remarks>
-internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
+internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 {
     private const int MostOutput = 200_000, MostCommands = 5000;
     // However busy the threads are, a script past its time is stopped after this long.
     private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
-            "column", "nl", "rev", "tac"];
+            "column", "nl", "rev", "tac", "paste", "md5sum", "comm"];
 
     private readonly SimMachine _machine;
     private readonly SimCommands _commands;
     private readonly string _user;
     private readonly int[] _spent;
+    private const int MostOpened = 500;
+    private int _opened;
     private readonly BlockingCollection<Action> _work = [];
     private readonly ConcurrentDictionary<int, Handle> _handles = new();
     private readonly ConcurrentDictionary<string, FileDescriptor> _named = new(StringComparer.Ordinal);
     private readonly StringBuilder _output = new(), _errors = new(), _both = new();
 
     /// <summary>What was printed on both streams, in the order it came, as a terminal shows it.</summary>
-    public string InOrder => _both.ToString();
+    public string InOrder => Named(_both.ToString());
     private readonly Lock _printed = new();
     private int _next = 10;
     private bool _flooded;
@@ -70,7 +73,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         var running = Task.Run(() =>
         {
             _clock.Started();
-            return BashScript.RunAsync(this, ExtendedGlobs.Rewrite(source), options, _stop.Token);
+            return BashScript.RunAsync(this, HomesFilled(ShellText.WithoutBackground(ScriptDepth.Watched(ExtendedGlobs.Rewrite(source)))), options, _stop.Token);
         }, _stop.Token);
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
         // The time is watched from this thread, since a timer needs a free thread too.
@@ -78,7 +81,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         while (!_work.IsCompleted)
         {
             if (_work.TryTake(out var work, 250)) work();
-            if (_stop.IsCancellationRequested || !_clock.Expired()) continue;
+            if (_stop.IsCancellationRequested || !_clock.Expired() && !(_clock.Stuck() && ThreadFree())) continue;
             // A script waiting for a free thread between two commands is not going round either.
             if (!_clock.NeverStarted && whole.Elapsed < MostWaited && !ThreadFree())
             {
@@ -94,14 +97,14 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         try
         {
             var code = running.GetAwaiter().GetResult().ExitCode;
-            return new SimScriptRun(_output.ToString(), _errors.ToString(), code);
+            return new SimScriptRun(ScriptDepth.Unwatched(_output.ToString()), Named(_errors.ToString()), code);
         }
 #pragma warning disable CA1031 // Whatever a script does, the learner gets a message and the next prompt.
         catch (Exception fault)
 #pragma warning restore CA1031
         {
             var why = _flooded ? "it printed too much"
-                : _spent[0] > MostCommands ? "it ran too many commands"
+                : _spent[0] > MostCommands || _opened > MostOpened ? "it ran too many commands"
                 : _stop.IsCancellationRequested ? "it ran too long. Look for a loop that never ends"
                 : fault is MemoryBudgetExceededException ? "it used too much memory"
                 : "the simulated server cannot run something in it";
@@ -114,6 +117,20 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             _stop.Dispose();
         }
     }
+
+    // The interpreter knows "~" but not "~anna", so the home of another account is written out for it.
+    private string HomesFilled(string script)
+    {
+        if (!_machine.IsRhcsa || !script.Contains('~')) return script;
+        var mask = ShellText.Mask(script);
+        var text = new StringBuilder(script);
+        foreach (var home in OtherHome().Matches(mask).Reverse())
+            if (_machine.UserExists(home.Groups[1].Value)) text.Remove(home.Index, home.Length).Insert(home.Index, _machine.HomeDirOf(home.Groups[1].Value));
+        return text.ToString();
+    }
+
+    [GeneratedRegex(@"(?<=^|[\s=:])~([a-z_][a-z0-9_-]*)(?=$|[\s/;:&|)])", RegexOptions.Multiline)]
+    private static partial Regex OtherHome();
 
     // Whether work handed to the shared threads is picked up at once.
     private static bool ThreadFree()
@@ -153,15 +170,45 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 
     private CommandLookupResult Lookup(string name) =>
         name.Contains('/') ? new CommandLookupResult.Found(name)
-        : name is "bash" or "sh" || SimCommands.Has(_machine, name) ? new CommandLookupResult.Found("/usr/bin/" + name)
+        : name is "bash" or "sh" or "wait" || SimCommands.Has(_machine, name) ? new CommandLookupResult.Found("/usr/bin/" + name)
         : new CommandLookupResult.Missing();
 
     /// <summary>The script's name and its lines, for the messages that name them as bash does.</summary>
     public (string Name, string Body)? Script { get; init; }
 
+    /// <summary>What was put before the script on its first line, to give it its name and arguments. Messages leave it out.</summary>
+    public string Opening { get; init; } = "";
+
+    private static int LineOf(string body, string text) => Math.Max(0, Array.FindIndex(body.Split('\n'), l => l.Contains(text, StringComparison.Ordinal))) + 1;
+
+    // The interpreter's own messages, with the script's name and line in front as bash has them.
+    private string Named(string errors)
+    {
+        if (errors.Length == 0 || Script is not { } script) return errors;
+        errors = ScriptDepth.Unwatched(errors);
+        if (Opening.Length > 0) errors = errors.Replace(Opening, "", StringComparison.Ordinal);
+        var body = script.Body.Split('\n');
+        errors = SyntaxError().Replace(errors, m =>
+        {
+            var last = Array.FindLastIndex(body, l => l.Length > 0) + 1;
+            var line = m.Groups["line"].Success ? Array.FindLastIndex(body, l => l.TrimEnd() == m.Groups["line"].Value.TrimEnd()) + 1 : last + 1;
+            var place = $"{script.Name}: line {Math.Max(line, 1)}: ";
+            return $"{place}{m.Groups["what"].Value}\n{(m.Groups["line"].Success ? $"{place}`{m.Groups["line"].Value}'\n" : "")}";
+        });
+        return FromShell().Replace(errors, script.Name + ": ");
+    }
+
+    [GeneratedRegex(@"^(?<what>syntax error[^\n]*)\n(?:`(?<line>[^\n]*)'\n)?", RegexOptions.Multiline)]
+    private static partial Regex SyntaxError();
+
+    // "line 3: [: ..." is the shell speaking. What a learner prints reads otherwise.
+    [GeneratedRegex(@"^(?=line \d+: (?:(?:\[|\[\[|\(\(|test|cd|trap|set|shift|let|read|printf|declare|local|export|unset|source|\.|return|exit|break|continue|eval|exec|getopts|mapfile|shopt|readonly): |[^\n]*(?:No such file or directory|Permission denied|Is a directory|unbound variable|bad substitution|ambiguous redirect|readonly variable|division by 0|syntax error|too great for base)))", RegexOptions.Multiline)]
+    private static partial Regex FromShell();
+
     // A command the server only lacks says so. Anything else is a mistake, and reads as bash's own with its line.
     private string NotFound(string name)
     {
+        if (name.Contains('/')) return $"{(Script is { } own ? $"{own.Name}: line {LineOf(own.Body, name)}" : "bash")}: {name}: No such file or directory\n";
         // The practice server's prompt runs its harder lines here too, where a mistake is told as at any prompt.
         if (Script is null && _machine.IsRhcsa) return $"bash: {name}: command not found\n";
         if (Script is not { } script || SimCommands.Lacks(name)) return $"{name}: command not found on the simulated server\n";
@@ -180,15 +227,17 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             var name = command.CommandName;
             if (name.StartsWith("/usr/bin/", StringComparison.Ordinal) || name.StartsWith("/bin/", StringComparison.Ordinal))
                 name = name[(name.LastIndexOf('/') + 1)..];
+            // What a script put in the background is over by now.
+            if (name == "wait") return new CommandExecutionResult.Completed(0);
             if (++_spent[0] > MostCommands)
             {
                 await _stop.CancelAsync().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            var environment = _machine.IsRhcsa ? Exported(command) : null;
+            var environment = Exported(command);
             // A script may also call another one that lies in a folder on its path.
             if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing
-                && (environment is null || !await OnMachine(() => _commands.CanFind(name, _user, environment)).ConfigureAwait(false)))
+                && (!_machine.IsRhcsa || !await OnMachine(() => _commands.CanFind(name, _user, environment)).ConfigureAwait(false)))
             {
                 await Say(command.StdErr, NotFound(name), cancellationToken).ConfigureAwait(false);
                 return new CommandExecutionResult.Completed(127);
@@ -217,6 +266,12 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 }).ConfigureAwait(false);
             }
             finally { _clock.Ended(); }
+            // A script that writes both streams to one place, as with 2>&1, keeps the order it wrote them in.
+            if (result.Mixed is { } mixed && command.StdErr.Id == command.StdOut.Id)
+            {
+                await Say(command.StdOut, mixed, cancellationToken).ConfigureAwait(false);
+                return new CommandExecutionResult.Completed(result.Code);
+            }
             await Say(command.StdErr, result.Error, cancellationToken).ConfigureAwait(false);
             await Say(command.StdOut, result.Output, cancellationToken).ConfigureAwait(false);
             return new CommandExecutionResult.Completed(result.Code);
@@ -250,7 +305,8 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         if (at < words.Count && AsksForInput(words[at], words.Skip(at + 1).ToList())) return true;
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
-        if (name is "tr" or "tee" or "xargs") return true;
+        // "-" is the input wherever it stands, and "bash -c" hands it to what it runs.
+        if (name is "tr" or "tee" or "xargs" || words.Skip(at + 1).Contains("-") || name is "bash" or "sh" && at + 1 < words.Count && words[at + 1] is ['-', .., 'c']) return true;
         var operands = words.Skip(at + 1).Where(a => a == "-" || !a.StartsWith('-'));
         // The first operand of these is a pattern or a program.
         if (name is "grep" or "awk" or "sed") operands = operands.Skip(1);
@@ -258,12 +314,12 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     }
 
     // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
-    private static bool AsksForInput(string name, List<string> args) => name switch
+    private static bool AsksForInput(string name, List<string> args) => args.Any(a => a is "-" or "--stdin") || name switch
     {
-        "crontab" => args.Count == 0 || args[^1] == "-",
-        "chpasswd" => true,
+        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
+        "crontab" => args.Count == 0,
         "fdisk" => !args.Contains("-l"),
-        "passwd" => args.Contains("--stdin"),
+        "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
         _ => false,
     };
@@ -500,8 +556,22 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     };
 
     public Task<IReadOnlyList<FilePathResolutionResult>> ResolvePathsAsync(
-        IReadOnlyList<FilePathLookup> paths, FilePathInfoRequest request, FileSnapshotRequest snapshots, CancellationToken cancellationToken) =>
-        OnMachine<IReadOnlyList<FilePathResolutionResult>>(() => [.. paths.Select(p => Describe(p, snapshots == FileSnapshotRequest.Capture))]);
+        IReadOnlyList<FilePathLookup> paths, FilePathInfoRequest request, FileSnapshotRequest snapshots, CancellationToken cancellationToken)
+    {
+        // Files that read a file with "." are counted, so that one that reads itself comes to an end.
+        if (snapshots == FileSnapshotRequest.Capture && paths.Any(ReadsAnother) && Interlocked.Increment(ref _opened) > MostOpened)
+        {
+            _stop.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return OnMachine<IReadOnlyList<FilePathResolutionResult>>(() => [.. paths.Select(p => Describe(p, snapshots == FileSnapshotRequest.Capture))]);
+    }
+
+    private bool ReadsAnother(FilePathLookup lookup) =>
+        _machine.Files.TryGetValue(_commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path), out var file) && Reads().IsMatch(file.Content);
+
+    [GeneratedRegex(@"(?:^|[;&|{(\s])(?:\.|source)\s", RegexOptions.Multiline)]
+    private static partial Regex Reads();
 
     private FilePathResolutionResult Describe(FilePathLookup lookup, bool capture)
     {

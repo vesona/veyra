@@ -17,6 +17,13 @@ public sealed partial class SimCommands
         public bool Blanks { get; set; }
         public bool Unique { get; set; }
         public bool Stable { get; set; }
+        /// <summary>g, M, V, R, d or i: the orders that are not one of the flags above.</summary>
+        public string Kinds { get; set; } = "";
+        /// <summary>c says where the order breaks, and C only answers by its exit code.</summary>
+        public char Check { get; set; }
+        public bool Merge { get; set; }
+        public string? Output { get; set; }
+        public char Ends { get; set; } = '\n';
         public string? Separator { get; set; }
         public List<string> Keys { get; } = [];
         public List<string> Files { get; } = [];
@@ -27,7 +34,7 @@ public sealed partial class SimCommands
     /// it ends in. From and To are the characters in those two fields; To 0 means the end of the field.
     /// </summary>
     private sealed record SortKey(int First, int Last, bool Numeric, bool Human, bool Fold, bool Reverse, bool Blanks,
-        int From = 1, int To = 0);
+        int From = 1, int To = 0, string Kinds = "");
 
     private Result Sort(List<string> args, string stdin, string user)
     {
@@ -41,7 +48,9 @@ public sealed partial class SimCommands
 
         // Without -k the whole line is the one key.
         if (keys.Count == 0)
-            keys.Add(new SortKey(-1, int.MaxValue, request.Numeric, request.Human, request.Fold, request.Reverse, request.Blanks));
+            keys.Add(new SortKey(-1, int.MaxValue, request.Numeric, request.Human, request.Fold, request.Reverse, request.Blanks, Kinds: request.Kinds));
+        if (keys.Exists(k => (k.Numeric ? 1 : 0) + (k.Human ? 1 : 0) + k.Kinds.Count(c => c is 'g' or 'M' or 'V' or 'R') > 1))
+            return Fail("sort: options are incompatible", 2);
 
         int ByKeys(string x, string y)
         {
@@ -60,52 +69,57 @@ public sealed partial class SimCommands
             if (order != 0 || request.Unique || request.Stable) return order;
             return request.Reverse ? -string.CompareOrdinal(x, y) : string.CompareOrdinal(x, y);
         });
-        var sorted = Lines(source.Output).Order(comparer).ToList();
+        var lines = request.Ends == '\n' ? Lines(source.Output) : [.. source.Output.TrimEnd('\0').Split('\0')];
+        if (request.Check != '\0')
+        {
+            var broken = -1;
+            for (var i = 1; i < lines.Count && broken < 0; i++)
+                if (comparer.Compare(lines[i - 1], lines[i]) is var order && (order > 0 || request.Unique && order == 0)) broken = i;
+            return broken < 0 ? new Result("")
+                : request.Check == 'C' ? new Result("", 1) : Fail($"sort: {request.Files.FirstOrDefault() ?? "-"}:{broken + 1}: disorder: {lines[broken]}");
+        }
+        var sorted = request.Merge ? Merged() : lines.Order(comparer).ToList();
         if (request.Unique) sorted = sorted.Where((line, i) => i == 0 || ByKeys(sorted[i - 1], line) != 0).ToList();
-        return new Result(Join(sorted));
+        var result = request.Ends == '\n' ? Join(sorted) : string.Concat(sorted.Select(l => l + "\0"));
+        if (request.Output is not { } file) return new Result(result);
+        return Write(Full(file), result, user) is { } why ? Fail($"sort: open failed: {file}: {why}", 2) : new Result("");
+
+        // -m takes the files as sorted already, so it only ever looks at the first line left of each.
+        List<string> Merged()
+        {
+            var piles = (request.Files.Count == 0 ? ["-"] : request.Files).Select(f => new Queue<string>(Lines(f == "-" ? stdin : Read(Full(f), user).Content ?? ""))).ToList();
+            var all = new List<string>();
+            while (piles.RemoveAll(p => p.Count == 0) >= 0 && piles.Count > 0) all.Add(piles.MinBy(p => p.Peek(), comparer)!.Dequeue());
+            return all;
+        }
     }
 
     private static Result? ReadSortOptions(List<string> args, SortRequest request)
     {
-        for (var i = 0; i < args.Count; i++)
-        {
-            var a = args[i];
-            if (a.Length < 2 || a[0] != '-') { request.Files.Add(a); continue; }
-            if (a.StartsWith("--", StringComparison.Ordinal))
+        var options = new GivenOptions();
+        if (ReadOptions("sort", args, "bcCdfghiMmnrRsuVz", "kotST", "reverse=r unique=u numeric-sort=n human-numeric-sort=h ignore-case=f key=k field-separator=t "
+            + "ignore-leading-blanks=b dictionary-order=d general-numeric-sort=g ignore-nonprinting=i month-sort=M random-sort=R version-sort=V check=c merge=m output=o stable=s "
+            + "zero-terminated=z buffer-size=S temporary-directory=T", options, 2) is { } wrong) return wrong;
+        request.Files.AddRange(options.Operands);
+        foreach (var (letter, value) in options.Given)
+            switch (letter)
             {
-                switch (a)
-                {
-                    case "--reverse": request.Reverse = true; continue;
-                    case "--unique": request.Unique = true; continue;
-                    case "--numeric-sort": request.Numeric = true; continue;
-                    case "--human-numeric-sort": request.Human = true; continue;
-                    case "--ignore-case": request.Fold = true; continue;
-                }
-                if (a.StartsWith("--key=", StringComparison.Ordinal)) { request.Keys.Add(a[6..]); continue; }
-                if (a.StartsWith("--field-separator=", StringComparison.Ordinal)) { request.Separator = a[18..]; continue; }
-                return Fail($"sort: unrecognized option '{a}'\nTry 'sort --help' for more information.", 2);
+                case 'r': request.Reverse = true; break;
+                case 'n': request.Numeric = true; break;
+                case 'u': request.Unique = true; break;
+                case 'f': request.Fold = true; break;
+                case 'h': request.Human = true; break;
+                case 'b': request.Blanks = true; break;
+                case 's': request.Stable = true; break;
+                case 'm': request.Merge = true; break;
+                case 'z': request.Ends = '\0'; break;
+                case 'c' or 'C': request.Check = letter; break;
+                case 'k': request.Keys.Add(value); break;
+                case 't': request.Separator = value; break;
+                case 'o': request.Output = value; break;
+                case 'g' or 'M' or 'V' or 'R' or 'd' or 'i': request.Kinds += letter; break;
             }
-            for (var j = 1; j < a.Length; j++)
-            {
-                if (a[j] == 'r') request.Reverse = true;
-                else if (a[j] == 'n') request.Numeric = true;
-                else if (a[j] == 'u') request.Unique = true;
-                else if (a[j] == 'f') request.Fold = true;
-                else if (a[j] == 'h') request.Human = true;
-                else if (a[j] == 'b') request.Blanks = true;
-                else if (a[j] == 's') request.Stable = true;
-                else if (a[j] is 't' or 'k')
-                {
-                    var value = j + 1 < a.Length ? a[(j + 1)..] : i + 1 < args.Count ? args[++i] : null;
-                    if (value is null) return Fail($"sort: option requires an argument -- '{a[j]}'\nTry 'sort --help' for more information.", 2);
-                    if (a[j] == 't') request.Separator = value;
-                    else request.Keys.Add(value);
-                    break;
-                }
-                else return BadOption("sort", a[j], 2);
-            }
-        }
-        return null;
+        return request.Check != '\0' && request.Files.Count > 1 ? Fail($"sort: extra operand '{request.Files[1]}' not allowed with -{request.Check}", 2) : null;
     }
 
     /// <summary>Turns each "-k 2.1,3n" into a <see cref="SortKey"/>.</summary>
@@ -115,7 +129,7 @@ public sealed partial class SimCommands
 
         foreach (var text in request.Keys)
         {
-            var match = Regex.Match(text, @"\A(\d+)(?:\.(\d+))?([bfhnr]*)(?:,(\d+)(?:\.(\d+))?([bfhnr]*))?\z");
+            var match = Regex.Match(text, @"\A(\d+)(?:\.(\d+))?([bdfghiMnrRV]*)(?:,(\d+)(?:\.(\d+))?([bdfghiMnrRV]*))?\z");
             if (!match.Success) return Fail($"sort: invalid number at field start: invalid count at start of ‘{text}’", 2);
             var first = FieldNumber(match.Groups[1].Value);
             if (first < 1) return Fail($"sort: field number is zero: invalid field specification ‘{text}’", 2);
@@ -129,6 +143,7 @@ public sealed partial class SimCommands
             var key = own.Length == 0
                 ? new SortKey(first - 1, last, request.Numeric, request.Human, request.Fold, request.Reverse, request.Blanks)
                 : new SortKey(first - 1, last, own.Contains('n'), own.Contains('h'), own.Contains('f'), own.Contains('r'), own.Contains('b'));
+            key = key with { Kinds = own.Length == 0 ? request.Kinds : string.Concat(own.Where(c => "gMVRdi".Contains(c))) };
             keys.Add(key with { From = from, To = to });
         }
         return null;
@@ -138,9 +153,50 @@ public sealed partial class SimCommands
     {
         var a = key.First < 0 ? x : KeyText(x, key, separator);
         var b = key.First < 0 ? y : KeyText(y, key, separator);
-        var order = key.Numeric || key.Human ? SortNumber(a, key.Human).CompareTo(SortNumber(b, key.Human))
+        if (key.Kinds.Contains('d')) (a, b) = (Kept(a, c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '\t'), Kept(b, c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '\t'));
+        else if (key.Kinds.Contains('i')) (a, b) = (Kept(a, c => c is >= ' ' and < '\x7f'), Kept(b, c => c is >= ' ' and < '\x7f'));
+        var order = key.Kinds.Contains('g') ? GeneralNumber(a).CompareTo(GeneralNumber(b))
+            : key.Kinds.Contains('M') ? Month(a).CompareTo(Month(b))
+            : key.Kinds.Contains('V') ? CompareVersions(a, b)
+            // The same order every time, and equal lines still side by side.
+            : key.Kinds.Contains('R') ? string.CompareOrdinal(SimMachine.Sha256(a), SimMachine.Sha256(b))
+            : key.Numeric || key.Human ? SortNumber(a, key.Human).CompareTo(SortNumber(b, key.Human))
             : string.Compare(a, b, key.Fold ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         return key.Reverse ? -order : order;
+    }
+
+    private static string Kept(string text, Func<char, bool> keeps) => string.Concat(text.Where(keeps));
+
+    // -g: what is no number comes first of all.
+    private static (int, double) GeneralNumber(string text) =>
+        Regex.Match(text, @"\A\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?") is { Success: true } m ? (1, double.Parse(m.Value, NumberStyles.Float, CultureInfo.InvariantCulture)) : (0, 0);
+
+    private static int Month(string text) =>
+        text.TrimStart() is { Length: >= 3 } word ? Array.IndexOf(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], word[..3].ToUpperInvariant()) : -1;
+
+    /// <summary>-V: runs of digits count as numbers, so v1.9 comes before v1.10.</summary>
+    private static int CompareVersions(string a, string b)
+    {
+        int i = 0, j = 0;
+        while (i < a.Length || j < b.Length)
+        {
+            // Letters come before other signs, "~" before everything, even the end.
+            static int Rank(string text, int at) => at >= text.Length || char.IsAsciiDigit(text[at]) ? 0 : text[at] == '~' ? -1 : char.IsAsciiLetter(text[at]) ? text[at] : text[at] + 256;
+            while (i < a.Length && !char.IsAsciiDigit(a[i]) || j < b.Length && !char.IsAsciiDigit(b[j]))
+            {
+                if (Rank(a, i) - Rank(b, j) is var order and not 0) return order;
+                i++;
+                j++;
+            }
+            while (i < a.Length && a[i] == '0') i++;
+            while (j < b.Length && b[j] == '0') j++;
+            var (from, to) = (i, j);
+            while (i < a.Length && char.IsAsciiDigit(a[i])) i++;
+            while (j < b.Length && char.IsAsciiDigit(b[j])) j++;
+            if (i - from != j - to) return i - from - (j - to);
+            if (string.CompareOrdinal(a, from, b, to, i - from) is var digits and not 0) return digits;
+        }
+        return 0;
     }
 
     /// <summary>The part of a line that a -k key covers.</summary>
@@ -180,34 +236,45 @@ public sealed partial class SimCommands
 
     private Result Uniq(List<string> args, string stdin, string user)
     {
-        bool count = false, repeated = false, single = false, ignore = false;
-        var files = new List<string>();
-        foreach (var a in args)
+        var options = new GivenOptions();
+        if (ReadOptions("uniq", args, "cdDuiz", "fsw", "count=c repeated=d all-repeated=D unique=u ignore-case=i zero-terminated=z skip-fields=f skip-chars=s check-chars=w", options) is { } wrong) return wrong;
+        if (options.Operands.Count > 2) return Missing("uniq", $"extra operand ‘{options.Operands[2]}’");
+        if (options.Has('c') && options.Has('D')) return Missing("uniq", "printing all duplicated lines and repeat counts is meaningless");
+        int fields = 0, skipped = 0, most = int.MaxValue;
+        if (options.Of('f') is { } f && !Whole(f, out fields)) return Fail($"uniq: {f}: invalid number of fields to skip");
+        if (options.Of('s') is { } s && !Whole(s, out skipped)) return Fail($"uniq: {s}: invalid number of bytes to skip");
+        if (options.Of('w') is { } w && !Whole(w, out most)) return Fail($"uniq: {w}: invalid number of bytes to compare");
+        var source = Input([.. options.Operands.Take(1)], stdin, user, n => $"uniq: {n}");
+        if (source.Code != 0) return source;
+
+        var end = options.Has('z') ? "\0" : "\n";
+        var lines = options.Has('z') ? [.. source.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries)] : Lines(source.Output);
+        var runs = new List<List<string>>();
+        var before = "";
+        foreach (var line in lines)
         {
-            if (a.Length < 2 || a[0] != '-') { files.Add(a); continue; }
-            if (a == "--count") { count = true; continue; }
-            foreach (var o in a[1..])
+            var part = Compared(line);
+            if (runs.Count > 0 && string.Equals(before, part, options.Has('i') ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) runs[^1].Add(line);
+            else runs.Add([line]);
+            before = part;
+        }
+        var output = options.Has('D')
+            ? string.Concat(runs.Where(r => r.Count > 1).SelectMany(r => r).Select(l => l + end))
+            : string.Concat(runs.Where(r => (!options.Has('d') || r.Count > 1) && (!options.Has('u') || r.Count == 1)).Select(r => (options.Has('c') ? $"{r.Count,7} " : "") + r[0] + end));
+        if (options.Operands.Count < 2 || options.Operands[1] == "-") return new Result(output);
+        return Write(Full(options.Operands[1]), output, user) is { } why ? Fail($"uniq: {options.Operands[1]}: {why}") : new Result("");
+
+        // What is left of a line once the fields, the characters and the rest have been taken off.
+        string Compared(string line)
+        {
+            var at = 0;
+            for (var n = 0; n < fields && at < line.Length; n++)
             {
-                if (o == 'c') count = true;
-                else if (o == 'd') repeated = true;
-                else if (o == 'u') single = true;
-                else if (o == 'i') ignore = true;
-                else return BadOption("uniq", o);
+                while (at < line.Length && line[at] is ' ' or '\t') at++;
+                while (at < line.Length && line[at] is not (' ' or '\t')) at++;
             }
+            at = (int)Math.Min(line.Length, (long)at + skipped);
+            return line[at..(int)Math.Min(line.Length, (long)at + most)];
         }
-        if (files.Count > 1) return Fail("uniq: writing to an output file is not supported here");
-        var source = Input(files, stdin, user, n => $"uniq: {n}");
-        var runs = new List<(string Line, int Count)>();
-        foreach (var line in Lines(source.Output))
-        {
-            if (runs.Count > 0 && string.Equals(runs[^1].Line, line, ignore ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                runs[^1] = (runs[^1].Line, runs[^1].Count + 1);
-            else runs.Add((line, 1));
-        }
-        return source with
-        {
-            Output = Join(runs.Where(r => (!repeated || r.Count > 1) && (!single || r.Count == 1))
-                .Select(r => count ? $"{r.Count,7} {r.Line}" : r.Line)),
-        };
     }
 }

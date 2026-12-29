@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Veyra.Labs.Simulated;
 
@@ -65,24 +66,11 @@ public sealed partial class SimCommands
 
     private Result Paste(List<string> args, string stdin, string user)
     {
-        var serial = false;
-        var delimiters = "\t";
-        var files = new List<string>();
-        for (var i = 0; i < args.Count; i++)
-        {
-            var a = args[i];
-            if (a.Length > 1 && a[0] == '-')
-            {
-                // -s and -d may be written together, as in -sd,.
-                var at = 1;
-                for (; at < a.Length && a[at] == 's'; at++) serial = true;
-                if (at == a.Length) continue;
-                if (a[at] != 'd') return BadOption("paste", a[at]);
-                var list = at + 1 < a.Length ? a[(at + 1)..] : i + 1 < args.Count ? args[++i] : "";
-                if (list.Length > 0) delimiters = list.Replace("\\t", "\t", StringComparison.Ordinal).Replace("\\n", "\n", StringComparison.Ordinal);
-            }
-            else files.Add(a);
-        }
+        var options = new GivenOptions();
+        if (ReadOptions("paste", args, "sz", "d", "serial=s delimiters=d zero-terminated=z", options) is { } wrong) return wrong;
+        var serial = options.Has('s');
+        var delimiters = Regex.Unescape(Regex.Replace(options.Of('d') ?? "\t", @"\\([^nt\\])", "$1"));
+        var files = options.Operands;
         if (files.Count == 0) files.Add("-");
 
         // Each "-" takes its turn at the lines of standard input.
@@ -98,7 +86,7 @@ public sealed partial class SimCommands
 
         var output = new StringBuilder();
         string Joined(IEnumerable<string> parts) =>
-            parts.Select((part, n) => n == 0 ? part : delimiters[(n - 1) % delimiters.Length] + part).Aggregate(new StringBuilder(), (all, part) => all.Append(part)).ToString();
+            parts.Select((part, n) => n == 0 || delimiters.Length == 0 ? part : delimiters[(n - 1) % delimiters.Length] + part).Aggregate(new StringBuilder(), (all, part) => all.Append(part)).ToString();
         if (serial)
             foreach (var source in sources)
             {

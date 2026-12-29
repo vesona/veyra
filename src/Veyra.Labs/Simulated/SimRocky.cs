@@ -168,7 +168,7 @@ public sealed partial class SimCommands
 
     private Result SetEnforce(List<string> args, string user)
     {
-        if (user != "root") return Fail("setenforce:  security_setenforce() failed:  Permission denied");
+        if (user != "root") return Fail("setenforce:  security_setenforce() failed:  Permission denied", 2);
         var mode = args is [var word] ? word.ToLowerInvariant() : "";
         if (mode is "0" or "permissive") machine.Put(SimMachine.Permissive, "");
         else if (mode is "1" or "enforcing") machine.Files.Remove(SimMachine.Permissive);

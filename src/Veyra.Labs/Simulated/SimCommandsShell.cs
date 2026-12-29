@@ -38,13 +38,14 @@ public sealed partial class SimCommands
         var earlier = _substitutionErrors.Length;
         var substituted = tokens.Any(t => RunsCommand(t.Text));
         _sumFailed = false;
+        var fromFile = false;
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
             if (!token.Operator)
             {
                 if (args.Count == 0 && Assigned(token.Text) is { } variable)
-                    assignments.Add((variable, string.Concat(Expand(token.Text[(variable.Length + 1)..].Replace(SubMark, QuotedSubMark).Replace(SplitVarMark, VarMark), user))));
+                    assignments.Add((variable, Whole(token.Text[(variable.Length + 1)..], user)));
                 else args.AddRange(Expand(token.Text, user));
                 continue;
             }
@@ -52,16 +53,16 @@ public sealed partial class SimCommands
             if (op is ">&1" or "2>&2") continue;
             if (op == ">&2") { output = error; continue; }
             if (op == "2>&1") { error = output; continue; }
+            if (op == "<<<") { stdin = Whole(tokens[++i].Text, user) + "\n"; continue; }
             var names = Expand(tokens[++i].Text, user);
             if (names.Count != 1) return Fail($"bash: {Show(tokens[i].Text)}: ambiguous redirect");
             var name = names[0];
-            if (op == "<<<") { stdin = name + "\n"; continue; }
             var path = Full(name);
             if (op == "<")
             {
                 var (content, why) = path == "/dev/null" ? ("", null) : Read(path, user);
                 if (why is not null) return Fail($"bash: {name}: {why}");
-                stdin = content!;
+                (stdin, fromFile) = (content!, true);
                 continue;
             }
             // The redirection belongs to the calling shell, so sudo does not elevate it, and it is opened before the command runs.
@@ -81,16 +82,18 @@ public sealed partial class SimCommands
             else if (!append) Write(path, "", user);
             else if (!machine.Files.ContainsKey(Follow(path))) Write(path, "", user, append: true);
 
-        // NAME=value on its own sets a variable; before a command it is only for that command, which none here reads.
+        // NAME=value on its own sets a variable; before a command it is only for that command.
         if (args.Count == 0)
             foreach (var (name, value) in assignments)
                 if (value.Length <= 100_000) _variables[name] = value;
                 else _substitutionErrors.Append("bash: the simulated server stops a value this long\n");
 
         _ifs = assignments.Where(a => a.Item1 == "IFS").Select(a => a.Item2).LastOrDefault();
-        _toTerminal = Interactive && !piped && output.Sink == Sink.Out;
+        _toTerminal = Interactive && !piped && output.Sink == Sink.Out && _substitutions == 0;
         // As bash, a command whose sum could not be worked out is not run.
-        var result = _sumFailed ? new Result("", 1) : Guarded(args, stdin, user);
+        _inputIsFile = fromFile;
+        var result = _sumFailed ? new Result("", 1) : args.Count == 0 ? new Result("") : WithVariables(assignments, () => Guarded(args, stdin, user));
+        _inputIsFile = false;
         _toTerminal = false;
         if (machine.IsRhcsa && args.Count > 0) result = AsLoginShell(args, result);
         if (args.Count == 0 && substituted) result = result with { Code = _status };
@@ -112,6 +115,8 @@ public sealed partial class SimCommands
             complaints.Append(_substitutionErrors.ToString(earlier, _substitutionErrors.Length - earlier));
             _substitutionErrors.Length = earlier;
         }
+        // "> log 2>&1": both streams in one place, in the order they were printed.
+        if (output == error && result.Mixed is { } both) result = result with { Output = both, Error = "", Mixed = null };
         // At the terminal a script's two streams come in the order it printed them, so that a "+" line of set -x leads its output.
         string? inOrder = null;
         if (result.Mixed is { } mixed && Interactive && !piped && _substitutions == 0 && output.Sink == Sink.Out && error.Sink != Sink.File)
@@ -143,6 +148,23 @@ public sealed partial class SimCommands
         return !Reachable(path, user) || !machine.Allows(dir, user, 2) ? "Permission denied" : null;
     }
 
+    // Runs a command with variables that are only there for it, as "NAME=value command" and env do.
+    private Result WithVariables(IReadOnlyList<(string Name, string Value)> given, Func<Result> run)
+    {
+        if (given.Count == 0) return run();
+        var before = given.Select(g => g.Name).Distinct().Select(n => (Name: n, Value: _variables.GetValueOrDefault(n), Exported: _exported.Contains(n))).ToList();
+        foreach (var (name, value) in given) { _variables[name] = value; _exported.Add(name); }
+        try { return run(); }
+        finally
+        {
+            foreach (var (name, value, exported) in before)
+            {
+                if (value is null) _variables.Remove(name); else _variables[name] = value;
+                if (!exported) _exported.Remove(name);
+            }
+        }
+    }
+
     private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
     /// <summary>Whether EDITOR or VISUAL was set to nano, which visudo and crontab then open in place of vi.</summary>
@@ -151,8 +173,11 @@ public sealed partial class SimCommands
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) => machine.IsRhcsa ? PracticeEnvironment(user) :
     [
-        ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
-        ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        .. new[]
+        {
+            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
+            ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        }.Where(v => !(_exported.Contains(v.Item1) && _variables.ContainsKey(v.Item1))),
         .. _exported.Where(_variables.ContainsKey).Order(StringComparer.Ordinal).Select(n => (n, _variables[n])),
     ];
 
@@ -228,24 +253,34 @@ public sealed partial class SimCommands
         return machine.IsRhcsa && machine.UserExists(name) ? machine.HomeDirOf(name) + rest : "~" + word[1..];
     }
 
+    // A word that stays one word and names no files, as after NAME= and <<<.
+    private string Whole(string word, string user)
+    {
+        var plain = word.Replace(SubMark, QuotedSubMark).Replace(SplitVarMark, VarMark);
+        if (plain.Contains(QuotedSubMark)) plain = Substitute(plain, user, split: false);
+        return string.Concat(Expand(plain.Replace(StarMark, '*').Replace(AnyMark, '?').Replace(SetMark, '['), user));
+    }
+
     /// <summary>Fills in the variables and ~ of a word, then matches any unquoted * or ? against the files.</summary>
     private List<string> Expand(string word, string user)
     {
         if (word.Contains(SubMark) || word.Contains(QuotedSubMark))
         {
             var filled = Substitute(word, user, split: true);
+            // "$(command)" is one word, also when the command printed nothing.
+            if (!word.Contains(SubMark) && filled.Length == 0) return [""];
             return [.. filled.Split(FieldBreak, StringSplitOptions.RemoveEmptyEntries).SelectMany(part => Expand(part, user))];
         }
 
         if (word.Contains(SplitVarMark))
         {
             var filled = Regex.Replace(word, $"{SplitVarMark}([^{VarEnd}]*){VarEnd}",
-                m => string.Join(FieldBreak, Value(m.Groups[1].Value, user).Split((char[])[' ', '\t', '\n'])));
+                m => string.Join(FieldBreak, Unmarked(Value(m.Groups[1].Value, user))
+                    .Replace('*', StarMark).Replace('?', AnyMark).Replace('[', SetMark).Split((char[])[' ', '\t', '\n'])));
             return [.. filled.Split(FieldBreak, StringSplitOptions.RemoveEmptyEntries).SelectMany(part => Expand(part, user))];
         }
 
-        word = Regex.Replace(word, $"{VarMark}([^{VarEnd}]*){VarEnd}", m => Value(m.Groups[1].Value, user))
-;
+        word = Regex.Replace(word, $"{VarMark}([^{VarEnd}]*){VarEnd}", m => Unmarked(Value(m.Groups[1].Value, user)));
         if (word.StartsWith(HomeMark)) word = HomeFolder(word, user);
         if (!IsPattern(word)) return [word.Replace(SetMark, '[')];
         var found = new List<string> { word.StartsWith('/') ? "/" : "" };

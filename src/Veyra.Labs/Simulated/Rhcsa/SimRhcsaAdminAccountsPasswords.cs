@@ -87,7 +87,7 @@ public sealed partial class SimCommands
         if (given.Any(o => o.Option == 'a') && given.Any(o => o.Option == 'S'))
             return user != "root" ? Fail("passwd: Permission denied.") : new Result(string.Concat(machine.RhcsaUsers().Select(u => PasswordStatus(u.Name) + "\n")));
         var name = operands.FirstOrDefault() ?? user;
-        if (user != "root" && name != user) return Fail($"passwd: You may not view or modify password information for {name}.");
+        if (user != "root" && name != user) return Fail(machine.FindUser(name) is null ? $"passwd: user '{name}' does not exist" : $"passwd: You may not view or modify password information for {name}.");
         if (machine.FindUser(name) is null) return Fail($"passwd: user '{name}' does not exist");
         var entry = machine.FindShadow(name) ?? machine.NewShadow(name, "!");
 
@@ -120,7 +120,7 @@ public sealed partial class SimCommands
             {
                 case 'l': entry = entry.Hash.StartsWith('!') ? entry : entry with { Hash = "!" + entry.Hash }; break;
                 case 'u':
-                    if (entry.Hash.TrimStart('!').Length == 0)
+                    if (entry.Hash.StartsWith('!') && entry.Hash.TrimStart('!').Length == 0)
                         return Fail("passwd: unlocking the password would result in a passwordless account.\nYou should set a password with usermod -p to unlock the password of this account.", 3);
                     entry = entry with { Hash = entry.Hash.StartsWith('!') ? entry.Hash[1..] : entry.Hash };
                     break;
@@ -172,10 +172,16 @@ public sealed partial class SimCommands
     private Result RhChage(List<string> args, string stdin, string user)
     {
         const string usage = "chage [options] LOGIN";
+        const string help = "Usage: " + usage + "\n\nOptions:\n  -d, --lastday LAST_DAY        set date of last password change to LAST_DAY\n  -E, --expiredate EXPIRE_DATE  set account expiration date to EXPIRE_DATE\n"
+            + "  -h, --help                    display this help message and exit\n  -i, --iso8601                 use YYYY-MM-DD when printing dates\n"
+            + "  -I, --inactive INACTIVE       set password inactive after expiration\n                                to INACTIVE\n  -l, --list                    show account aging information\n"
+            + "  -m, --mindays MIN_DAYS        set minimum number of days before password\n                                change to MIN_DAYS\n"
+            + "  -M, --maxdays MAX_DAYS        set maximum number of days before password\n                                change to MAX_DAYS\n  -R, --root CHROOT_DIR         directory to chroot into\n"
+            + "  -P, --prefix PREFIX_DIR       directory prefix\n  -W, --warndays WARN_DAYS      set expiration warning days to WARN_DAYS\n";
         var (options, operands, error) = GetOpts(args, "li", "dEImMW", ("lastday", 'd'), ("expiredate", 'E'), ("inactive", 'I'), ("list", 'l'), ("iso8601", 'i'),
             ("mindays", 'm'), ("maxdays", 'M'), ("warndays", 'W'));
         if (error is not null) return BadUsage("chage", error, usage);
-        if (operands is not [var name]) return Fail($"Usage: {usage}", 2);
+        if (operands is not [var name]) return Fail(help, 2);
         Pending = null;
         var iso = options.Any(o => o.Option == 'i');
         var list = options.Any(o => o.Option == 'l');
@@ -183,18 +189,18 @@ public sealed partial class SimCommands
         if (user != "root" && (!list || changes.Count > 0 || name != user)) return Fail("chage: Permission denied.");
         if (machine.FindUser(name) is null) return Fail($"chage: user '{name}' does not exist in /etc/passwd");
         var entry = machine.FindShadow(name) ?? machine.NewShadow(name, "!");
-        if (list && changes.Count > 0) return Fail($"chage: -l cannot be combined with other flags\nUsage: {usage}", 2);
+        if (list && changes.Count > 0) return Fail($"chage: do not include \"l\" with other flags\n{help}", 2);
         if (list) return new Result(AgingList(entry, iso));
         if (changes.Count == 0) return AskAging(entry, stdin);
         foreach (var (option, value) in changes)
         {
             if (option is 'd' or 'E')
             {
-                if (!ReadDay(value, out var day)) return Fail($"chage: invalid date '{value}'\nUsage: {usage}", 2);
+                if (!ReadDay(value, out var day)) return Fail($"chage: invalid date '{value}'\n{help}", 2);
                 entry = option == 'd' ? entry with { Changed = day } : entry with { Expire = day };
                 continue;
             }
-            if (!int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) return Fail($"chage: invalid numeric argument '{value}'\nUsage: {usage}", 2);
+            if (!int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) return Fail($"chage: invalid numeric argument '{value}'\n{help}", 2);
             int? kept = n < 0 ? null : n;
             entry = option switch { 'm' => entry with { Min = kept }, 'M' => entry with { Max = kept }, 'W' => entry with { Warn = kept }, _ => entry with { Inactive = kept } };
         }
