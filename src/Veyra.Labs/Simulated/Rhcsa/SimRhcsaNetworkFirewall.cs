@@ -30,7 +30,7 @@ public sealed partial class SimMachine
     private const string RuntimeZones = "/run/veyra/firewalld/";
     private const string RuntimeDefault = "/run/veyra/firewalld-default";
 
-    internal static readonly string[] RhcsaZones = ["block", "dmz", "drop", "external", "home", "internal", "public", "trusted", "work"];
+    internal static readonly string[] RhcsaZones = ["block", "dmz", "drop", "external", "home", "internal", "nm-shared", "public", "trusted", "work"];
 
     /// <summary>The stock zones and any made with --new-zone, which are in force only after a reload.</summary>
     internal string[] FirewallZoneNames(bool permanent)
@@ -58,12 +58,13 @@ public sealed partial class SimMachine
 
     private static PracticeFirewallZone Stock(string zone) => new()
     {
-        Target = zone switch { "drop" => "DROP", "block" => "%%REJECT%%", "trusted" => "ACCEPT", _ => "default" },
+        Target = zone switch { "drop" => "DROP", "block" => "%%REJECT%%", "trusted" or "nm-shared" => "ACCEPT", _ => "default" },
         Services = zone switch
         {
             "public" or "work" => ["cockpit", "dhcpv6-client", "ssh"],
             "home" or "internal" => ["cockpit", "dhcpv6-client", "mdns", "samba-client", "ssh"],
             "dmz" or "external" => ["ssh"],
+            "nm-shared" => ["dhcp", "dns", "ssh"],
             _ => [],
         },
     };
@@ -195,14 +196,14 @@ public sealed partial class SimMachine
 
 public sealed partial class SimCommands
 {
-    private Result Firewalld(List<string> args, string user)
+    private Result Firewalld(List<string> args, string user, bool offline = false)
     {
+        if (!offline && !machine.IsUnitActive("firewalld.service") && args is not ["--state"]) return Fail("FirewallD is not running", 252);
         if (user != "root") return Fail("Authorization failed.\n    Make sure polkit agent is running or run the application as superuser.", 253);
-        var running = machine.IsUnitActive("firewalld.service");
+        var running = offline || machine.IsUnitActive("firewalld.service");
         if (args is ["--state"]) return running ? new Result("running\n") : Fail("not running", 252);
-        if (!running) return Fail("FirewallD is not running", 252);
 
-        var permanent = args.Contains("--permanent");
+        var permanent = offline || args.Contains("--permanent");
         var zoneArg = args.FirstOrDefault(a => a.StartsWith("--zone=", StringComparison.Ordinal))?[7..];
         var zoneAt = args.IndexOf("--zone");
         if (zoneAt >= 0 && zoneAt + 1 < args.Count) zoneArg = args[zoneAt + 1];
@@ -225,6 +226,13 @@ public sealed partial class SimCommands
             var name = option[0];
             var value = option.Length > 1 ? args[i][(name.Length + 1)..] : null;
             if (name is "--permanent") continue;
+            if (name is "--timeout")
+            {
+                // The change stays until the next reload or restart; the practice server does not count the time down.
+                if (permanent) return Fail("usage: see firewall-cmd --help\nfirewall-cmd: error: --timeout can not be used with --permanent", 2);
+                if (value is null) i++;
+                continue;
+            }
             if (name is "--zone") { if (value is null) i++; continue; }
             acted = true;
             var zone = machine.Zone(zoneName, permanent);
@@ -246,7 +254,7 @@ public sealed partial class SimCommands
             {
                 value ??= i + 1 < args.Count ? args[++i] : "";
                 if (!machine.FirewallZoneNames(permanent: false).Contains(value)) return Fail($"Error: INVALID_ZONE: {value}", 112);
-                if (value == machine.PracticeZone(permanent: false)) errors.Append($"Warning: ZONE_ALREADY_SET: {value}\n");
+                if (value == machine.PracticeZone(permanent: false)) said.Append($"Warning: ZONE_ALREADY_SET: {value}\n");
                 machine.SetDefaultZone(value);
                 said.Append("success\n");
                 continue;
@@ -302,21 +310,25 @@ public sealed partial class SimCommands
             if (name is "--list-services" or "--list-ports" or "--list-sources" or "--list-interfaces" or "--list-rich-rules")
             {
                 var kind = name switch { "--list-services" => "service", "--list-ports" => "port", "--list-sources" => "source", "--list-interfaces" => "interface", _ => "rich-rule" };
-                said.Append(string.Join(kind == "rich-rule" ? '\n' : ' ', zone.Of(kind)) + "\n");
+                said.Append(string.Join(kind == "rich-rule" ? '\n' : ' ', kind == "service" ? zone.Of(kind).Order(StringComparer.Ordinal) : zone.Of(kind).AsEnumerable()) + "\n");
                 continue;
             }
             var match = Regex.Match(name, "^--(add|remove|query|change)-(service|port|source|interface|rich-rule)$");
-            if (!match.Success) return Fail($"usage: see firewall-cmd --help\nfirewall-cmd: error: unrecognized arguments: {args[i]}", 2);
+            if (!match.Success) return Fail($"usage: 'firewall-cmd --help' for usage information or see firewall-cmd(1) man page\nfirewall-cmd: error: unrecognized arguments: {args[i]}", 2);
             var (verb, what) = (match.Groups[1].Value, match.Groups[2].Value);
             value ??= i + 1 < args.Count ? args[++i] : "";
             if (what == "service" && !SimMachine.FirewallServices.ContainsKey(value) && value != "samba-client")
-                return Fail($"Error: INVALID_SERVICE: Zone '{zoneName}': '{value}' not among existing services", 101);
+                return Fail($"Error: INVALID_SERVICE: {value}", 101);
             if (what == "port" && !Regex.IsMatch(value, "^[0-9]{1,5}(-[0-9]{1,5})?/(tcp|udp|sctp|dccp)$"))
                 return Fail("Error: INVALID_PORT: bad port (most likely missing protocol), correct syntax is portid[-portid]/protocol", 102);
             if (what == "source" && !Regex.IsMatch(value, "^[0-9a-fA-F.:]+(/[0-9]{1,3})?$")) return Fail($"Error: INVALID_ADDR: {value}", 105);
             if (what == "rich-rule")
             {
-                if (!value.StartsWith("rule", StringComparison.Ordinal) || !Regex.IsMatch(value, "\\b(accept|reject|drop|log)\\b"))
+                if (!value.StartsWith("rule", StringComparison.Ordinal))
+                    return Fail($"Error: INVALID_RULE: unknown element {value.Split(' ')[0]}", 122);
+                // firewalld keeps and lists a rule with its values in quotes, however they were typed.
+                value = Regex.Replace(value.Trim(), "([a-z-]+)=([\"']?)([^\\s\"']+)\\2", "$1=\"$3\"");
+                if (!Regex.IsMatch(value, "\\b(accept|reject|drop|log)\\b"))
                     return Fail($"Error: INVALID_RULE: {value}", 207);
             }
             var list = zone.Of(what);
@@ -328,7 +340,7 @@ public sealed partial class SimCommands
             }
             if (verb == "remove")
             {
-                if (!list.Remove(value)) errors.Append($"Warning: NOT_ENABLED: {value}\n");
+                if (!list.Remove(value)) said.Append(Already("NOT_ENABLED", "not", value));
                 machine.SaveZone(zoneName, zone, permanent);
             }
             else
@@ -342,7 +354,7 @@ public sealed partial class SimCommands
                         z.Of(what).Remove(value);
                         machine.SaveZone(other, z, permanent);
                     }
-                if (list.Contains(value)) errors.Append($"Warning: ALREADY_ENABLED: {value.Replace('/', ':')}\n");
+                if (list.Contains(value)) said.Append(Already("ALREADY_ENABLED", "already", value));
                 else list.Add(value);
                 machine.SaveZone(zoneName, zone, permanent);
             }
@@ -350,6 +362,13 @@ public sealed partial class SimCommands
         }
         if (!acted) return Fail("usage: see firewall-cmd --help", 2);
         return new Result(said.ToString(), code, errors.ToString());
+
+        // The warning comes before "success", and names the zone only for a change to what is in force now.
+        string Already(string code_, string how, string value)
+        {
+            var shown = value.Replace('/', ':');
+            return permanent ? $"Warning: {code_}: {shown}\n" : $"Warning: {code_}: '{shown}' {how} in '{zoneName}'\n";
+        }
 
         void Describe(string each)
         {

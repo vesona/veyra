@@ -226,9 +226,18 @@ public sealed partial class SimMachine
         ? file.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('=', 2)).ToDictionary(w => w[0], w => w[1], StringComparer.Ordinal)
         : null;
 
+    private const string AddedFolder = "/run/veyra/ip-added/";
+
+    internal List<string> AddedAddresses(string device) =>
+        (Files.GetValueOrDefault(AddedFolder + device)?.Content ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    internal void SetAddedAddresses(string device, IEnumerable<string> addresses) =>
+        Put(AddedFolder + device, string.Concat(addresses.Select(a => a + "\n")));
+
     /// <summary>The addresses an interface has now, each with its prefix length.</summary>
     internal IEnumerable<string> AddressesOn(string device)
     {
+        foreach (var added in AddedAddresses(device)) yield return added;
         if (ActiveOn(device) is not { } active) yield break;
         foreach (var family in new[] { "ipv4", "ipv6" })
         {
