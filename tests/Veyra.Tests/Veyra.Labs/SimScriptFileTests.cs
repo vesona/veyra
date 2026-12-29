@@ -56,8 +56,7 @@ public sealed class SimScriptFileTests
     [Fact]
     public void Never_reaches_past_the_simulated_server()
     {
-        SimCommands.Result result = Run("cat /proc/version; curl --version > /dev/null; python3 -c 1; echo done");
-        (result.Output + result.Error).Should().Contain("No such file").And.Contain("python3: command not found on the simulated server")
+        Run("cat /proc/version; curl --version > /dev/null; python3 -c 1; echo done").Mixed.Should().Contain("No such file").And.Contain("python3: command not found on the simulated server")
             .And.EndWith("done\n");
     }
 
