@@ -60,6 +60,7 @@ public sealed class SimRhcsaDepthTests
     public void Data_moves_from_one_disk_of_a_group_to_another()
     {
         SimCommands shell = Shell(_data);
+        shell.Run("sudo vgs --noheadings -o vg_free_count vg0").Output.Trim().Should().Be("105");
         shell.Run("sudo pvmove /dev/vdb1").Code.Should().NotBe(0, "the group has no other disk");
         shell.Run("sudo vgextend vg0 /dev/vdc");
         shell.Run("sudo vgreduce vg0 /dev/vdb1").Code.Should().NotBe(0, "the disk is still in use");

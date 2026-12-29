@@ -57,7 +57,7 @@ public sealed partial class SimCommands
     {
         var disks = machine.ReadDisks();
         var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" => "nLl", "vgcreate" or "vgchange" => "sa", "pvs" or "vgs" or "lvs" => "o", _ => "" });
-        return command switch
+        var result = command switch
         {
             "pvcreate" => PvCreate(disks, o),
             "pvremove" => PvRemove(disks, o),
@@ -79,6 +79,7 @@ public sealed partial class SimCommands
             "lvremove" => LvRemove(disks, o, stdin),
             _ => Unknown(command),
         };
+        return command is "pvs" or "vgs" or "lvs" && result.Code == 0 && args.Contains("--noheadings") ? result with { Output = result.Output[(result.Output.IndexOf('\n') + 1)..] } : result;
     }
 
     private DiskSet.Vg? Group(DiskSet disks, string name) => disks.Groups.FirstOrDefault(g => g.Name == name.Replace("/dev/", ""));
