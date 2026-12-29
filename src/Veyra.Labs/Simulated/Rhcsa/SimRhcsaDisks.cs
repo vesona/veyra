@@ -164,11 +164,16 @@ internal sealed partial class DiskSet
                     if (mapped == Mapper(vg.Name, lv.Name)) return $"{vg.Name}/{lv.Name}";
             return "";
         }
+        if (device.StartsWith("/dev/dm-", StringComparison.Ordinal))
+            return int.TryParse(device[8..], out var number) && number >= 0 && number < Volumes().Count ? Volumes()[number] : "";
         var name = device.StartsWith("/dev/", StringComparison.Ordinal) ? device[5..] : device;
         return Devices().Contains(name) ? name : "";
     }
 
     public static string Mapper(string vg, string lv) => $"{vg.Replace("-", "--")}-{lv.Replace("-", "--")}";
+
+    /// <summary>The volumes as group/volume, in the order of the numbers the kernel gives them: the first is /dev/dm-0.</summary>
+    public List<string> Volumes() => [.. Groups.SelectMany(g => g.Lvs.Select(l => $"{g.Name}/{l.Name}"))];
 
     public static string PathOf(string name) => name.Split('/') is [var vg, var lv] ? $"/dev/mapper/{Mapper(vg, lv)}" : "/dev/" + name;
 

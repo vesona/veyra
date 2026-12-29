@@ -16,6 +16,7 @@ public sealed partial class SimCommands
         if (args is ["--version"] or ["-v"]) return new Result("parted (GNU parted) 3.6\n");
         var script = args.Count > 0 && args[0] is "-s" or "--script";
         var rest = args.SkipWhile(a => a.StartsWith('-')).ToList();
+        if (args.Any(a => a is "-l" or "--list")) return PartedList(machine.ReadDisks());
         if (rest.Count == 0) return Fail("parted: name a disk, for example: parted /dev/vdb");
         var disks = machine.ReadDisks();
         if (disks.FindDisk(Full(rest[0])) is not { } disk) return Fail($"Error: Could not stat device {rest[0]} - No such file or directory.");
@@ -24,6 +25,8 @@ public sealed partial class SimCommands
         if (words.Count > 0)
         {
             var output = PartedRun(name, words, out var failed);
+            // A disk without a table is an error for scripts only.
+            if (!script && words[0] is "print" or "p" && disk.Table == "none") failed = false;
             if (!script && !failed && words[0] is not "print") output += "Information: You may need to update /etc/fstab.\n\n";
             return new Result(output, failed ? 1 : 0);
         }
@@ -44,6 +47,47 @@ public sealed partial class SimCommands
         }
         Wait("(parted) ", Step);
         return new Result($"GNU Parted 3.6\nUsing {DiskSet.PathOf(name)}\nWelcome to GNU Parted! Type 'help' to view a list of commands.\n");
+    }
+
+    private const string PartedUsage = """
+        Usage: parted [OPTION]... [DEVICE [COMMAND [PARAMETERS]...]...]
+        Apply COMMANDs with PARAMETERS to DEVICE.  If no COMMAND(s) are given, run in
+        interactive mode.
+
+        OPTIONs:
+          -h, --help                      displays this help message
+          -l, --list                      lists partition layout on all block devices
+          -s, --script                    never prompts for user intervention
+          -v, --version                   displays the version
+
+        COMMANDs:
+          align-check TYPE N                       check partition N for TYPE(min|opt) alignment
+          mklabel,mktable LABEL-TYPE               create a new disklabel (partition table)
+          mkpart PART-TYPE [FS-TYPE] START END     make a partition
+          name NUMBER NAME                         name partition NUMBER as NAME
+          print [devices|free|list,all]            display the partition table, or available devices, or free space, or all found partitions
+          quit                                     exit program
+          resizepart NUMBER END                    resize partition NUMBER
+          rm NUMBER                                delete partition NUMBER
+          set NUMBER FLAG STATE                    change the FLAG on partition NUMBER
+          unit UNIT                                set the default unit to UNIT
+
+        """;
+
+    // parted -l: the disk the server starts from, then the others.
+    private Result PartedList(DiskSet disks)
+    {
+        var text = new StringBuilder("Model: Virtio Block Device (virtblk)\nDisk /dev/vda: 21.5GB\nSector size (logical/physical): 512B/512B\nPartition Table: gpt\nDisk Flags: \n\n");
+        text.Append(PartedTable(
+        [
+            ["Number", "Start", "End", "Size", "File system", "Name", "Flags"],
+            [" 1", "1049kB", "3146kB", "2097kB", "", "", "bios_grub"],
+            [" 2", "3146kB", "213MB", "210MB", "fat16", "", "boot, esp"],
+            [" 3", "213MB", "2360MB", "2147MB", "linux-swap(v1)", "", "swap"],
+            [" 4", "2360MB", "21.5GB", "19.1GB", "xfs", "", ""],
+        ])).Append("\n\n");
+        foreach (var disk in disks.All) text.Append(PartedPrint(disks, disk, "", false)).Append('\n');
+        return new Result(text.ToString());
     }
 
     private string PartedRun(string name, List<string> words, out bool failed)
@@ -145,9 +189,9 @@ public sealed partial class SimCommands
                     break;
                 case "align-check": i += 2; output.Append($"{words[i]} aligned\n"); break;
                 default:
-                    output.Append($"Error: unknown or incomplete command: {words[i]}\n");
-                    failed = true;
-                    break;
+                    // parted explains itself and does not call this an error.
+                    output.Append(PartedUsage);
+                    return output.ToString();
             }
         }
         return output.ToString();
@@ -244,7 +288,7 @@ public sealed partial class SimCommands
         if (whole.Length > 0)
         {
             var (from, to) = (unit == "s" ? "0s" : unit == "" ? "0.00B" : Show(0), unit == "s" ? $"{DiskSet.DiskSectors - 1}s" : Show(size));
-            return head + "\n" + Columns([["Number", "Start", "End", "Size", "File system", "Flags"], [" 1", from, to, Show(size), whole, ""]]) + "\n";
+            return head + "\n" + PartedTable([["Number", "Start", "End", "Size", "File system", "Flags"], [" 1", from, to, Show(size), whole, ""]]) + "\n";
         }
         if (disk.Table == "none") return head.ToString();
         var gpt = disk.Table == "gpt";
@@ -265,8 +309,14 @@ public sealed partial class SimCommands
             next = p.End + 1;
         }
         Gap(DiskSet.DiskSectors - (gpt ? 33 : 0));
-        var widths = Enumerable.Range(0, 7).Select(i => rows.Max(r => r[i].Length)).ToArray();
-        return head + "\n" + string.Concat(rows.Select(r => string.Join("  ", r.Select((cell, i) => cell.PadRight(widths[i]))).TrimEnd() + "\n")) + "\n";
+        return head + "\n" + PartedTable(rows) + "\n";
+    }
+
+    // parted keeps two spaces between its columns.
+    private static string PartedTable(List<string[]> rows)
+    {
+        var widths = rows[0].Select((_, i) => rows.Max(r => r[i].Length)).ToArray();
+        return string.Concat(rows.Select(r => string.Join("  ", r.Select((cell, i) => cell.PadRight(widths[i]))).TrimEnd() + "\n"));
     }
 
     // ---- fdisk ---------------------------------------------------------------------------------

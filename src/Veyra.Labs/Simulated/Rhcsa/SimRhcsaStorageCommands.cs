@@ -181,7 +181,7 @@ public sealed partial class SimCommands
         if (args is ["-s"] or ["--summary"])
             return new Result("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" + string.Concat(active.Select((d, i) => $"{d,-40}{Kind(d)}\t{Bytes(d) / 1024 - 4}\t\t0\t\t-{i + 2}\n")));
         // The kernel knows a volume by its number, and that is the name swapon shows.
-        var volumes = disks.Groups.SelectMany(g => g.Lvs.Select(l => DiskSet.PathOf($"{g.Name}/{l.Name}"))).ToList();
+        var volumes = disks.Volumes().Select(DiskSet.PathOf).ToList();
         string Shown(string d) => volumes.IndexOf(d) is var number and >= 0 ? $"/dev/dm-{number}" : d;
         List<string[]> rows = [["NAME", "TYPE", "SIZE", "USED", "PRIO"]];
         rows.AddRange(active.Select((d, i) => new[] { Shown(d), Kind(d), Binary(Bytes(d)), "0B", $"-{i + 2}" }));
