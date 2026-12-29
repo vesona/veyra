@@ -198,20 +198,21 @@ public sealed partial class SimMachine
     }
 
     /// <summary>The umask a login shell of this user starts with: login.defs, then the files the shell reads.</summary>
-    internal int LoginUmask(string user)
+    internal int LoginUmask(string user, string? from = null)
     {
         var mask = LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
         mask = Sourced("/etc/profile", mask);
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal).ToList())
             mask = Sourced(path, mask);
-        return HomeUmask(user, mask, login: true);
+        return HomeUmask(user, mask, login: true, from);
     }
 
-    /// <summary>What the user's own files change. .bash_profile reads .bashrc first, so its own lines come last.</summary>
-    internal int HomeUmask(string user, int mask, bool login)
+    /// <summary>What the user's own files change, or those in another folder, such as the ones a new account will get. .bash_profile reads .bashrc first, so its own lines come last.</summary>
+    internal int HomeUmask(string user, int mask, bool login, string? from = null)
     {
-        var home = HomeDirOf(user).TrimEnd('/');
+        var home = from ?? HomeDirOf(user).TrimEnd('/');
+        if (Text(home + "/.bashrc").Contains("/etc/bashrc", StringComparison.Ordinal)) mask = Sourced("/etc/bashrc", mask);
         mask = Sourced(home + "/.bashrc", mask);
         foreach (var path in Files.Keys.Where(p => p.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
             mask = Sourced(path, mask);
