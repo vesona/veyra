@@ -302,7 +302,11 @@ public sealed partial class SimCommands
                     case "passwd":
                         return !Has("rw") ? new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1)
                             : At("New password: \n", "pw1");
-                    case "touch" when args is ["/.autorelabel"]:
+                    // This shell starts in /, so the file can be named without its slash until it goes elsewhere.
+                    case "cd":
+                        stage.Remove("away");
+                        return args is [] or ["/"] ? At("", "") : At("", "away");
+                    case "touch" when args is ["/.autorelabel"] || args is [".autorelabel"] && !Has("away"):
                         return Has("rw") ? At("", "relabel") : new Result("", 1, "touch: cannot touch '/.autorelabel': Read-only file system\n");
                     case "exec" when args is ["/sbin/init"] or ["/usr/sbin/init"] or ["/usr/lib/systemd/systemd"]: return Continue(stage);
                     case "reboot" or "/usr/sbin/reboot" or "/sbin/reboot" when args.Contains("-f"): return Continue(stage);
