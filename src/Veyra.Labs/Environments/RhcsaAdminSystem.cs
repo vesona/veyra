@@ -73,7 +73,7 @@ public static partial class RhcsaCatalog
             "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",
             "rhcsa_system_unit_on" => $"systemctl is-active --quiet {unit} && systemctl is-enabled --quiet {unit}",
             "rhcsa_system_no_process" => $"! {running} >/dev/null",
-            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}",
+            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}" + (Arg("owner").Length > 0 ? $" && test \"$(stat -c %U {path})\" = {Arg("owner")}" : ""),
             // Several texts are parted by commas.
             "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF {string.Join(' ', Arg("text").Split(',').Select(t => $"-e \"{t}\""))} {path}",
             // One line that names the program: a whole process list does not say which one it was.

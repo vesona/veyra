@@ -214,9 +214,11 @@ public sealed partial class SimMachine
         copy.Folder("/tmp/vq");
         copy.Put("/tmp/vq/big", new string('a', 2048));
         copy.Put("/tmp/vq/small", "0123456789");
-        var said = copy.RunAs($"{path} /tmp/vq/small /tmp/vq/big /tmp/vq/none", "root");
+        // Exactly 1024 bytes is not bigger than 1024.
+        copy.Put("/tmp/vq/edge", new string('a', 1024));
+        var said = copy.RunAs($"{path} /tmp/vq/small /tmp/vq/edge /tmp/vq/big /tmp/vq/none", "root");
         var none = copy.RunAs(path, "root");
-        return said.Code == 0 && said.Output.TrimEnd('\n') == "small: small\nbig: large\nnone: missing" && none.Code == 1 && none.Output.Length == 0;
+        return said.Code == 0 && said.Output.TrimEnd('\n') == "small: small\nedge: small\nbig: large\nnone: missing" && none.Code == 1 && none.Output.Length == 0;
     }
 
     private bool ScriptMakesAccounts(string path)

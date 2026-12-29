@@ -214,9 +214,9 @@ public static partial class RhcsaCatalog
 
     // The script is given sizes to judge; what it prints and how it ends are read.
     private static string ScriptArgs(string path) =>
-        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small "
-        + $"&& o=$({path} $d/small $d/big $d/none 2>/dev/null); r=$?; u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
-        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"big: large\" \"none: missing\")\" && test $r = 0 && test $e = 1 && test -z \"$u\"";
+        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small && head -c 1024 /dev/zero > $d/edge "
+        + $"&& o=$({path} $d/small $d/edge $d/big $d/none 2>/dev/null); r=$?; u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
+        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"edge: small\" \"big: large\" \"none: missing\")\" && test $r = 0 && test $e = 1 && test -z \"$u\"";
 
     // A list the script has not seen. The accounts it makes are removed again.
     private static string ScriptAccounts(string path) =>

@@ -78,7 +78,8 @@ public sealed partial class SimMachine
             case "rhcsa_system_unit_off": return UnitFileOf(Arg("unit")) is null || IsUnitMasked(Arg("unit")) || !IsUnitActive(Arg("unit")) && !IsUnitEnabled(Arg("unit"));
             case "rhcsa_system_unit_on": return IsUnitActive(Arg("unit")) && IsUnitEnabled(Arg("unit"));
             case "rhcsa_system_no_process": return Procs().All(p => !p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) && p.Comm != Arg("name"));
-            case "rhcsa_system_file_has": return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal);
+            case "rhcsa_system_file_has":
+                return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal) && (Arg("owner").Length == 0 || Files[Arg("path")].Owner == Arg("owner"));
             case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Arg("text").Split(',').Any(t => Text(Arg("path")).Contains(t, StringComparison.Ordinal));
             case "rhcsa_system_file_names":
                 return Text(Arg("path")).Split('\n', StringSplitOptions.RemoveEmptyEntries) is [var named] && named.Contains(Arg("text"), StringComparison.Ordinal);
