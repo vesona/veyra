@@ -16,8 +16,9 @@ public sealed partial class SimMachine
             case "rhcsa_docs_login_default":
                 return Words(Text(LoginDefsPath)).FirstOrDefault(w => w[0] == a["key"]) is [_, var value, ..] && value == a["value"];
             case "rhcsa_docs_journal_size":
-                // The ticket asks for exactly this size.
-                return Bytes(JournalSetting("SystemMaxUse")) == long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
+                // The ticket asks for exactly this size, or for this size at most ("less": "yes").
+                var (size, asked) = (Bytes(JournalSetting("SystemMaxUse")), long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20);
+                return size == asked || a.GetValueOrDefault("less") == "yes" && size > 0 && size < asked;
             case "rhcsa_docs_time_source":
                 var sources = ChronyLines().Where(l => l[2] is "server" or "pool").ToList();
                 return sources.Count == 1 && sources[0][3] == a["server"] && sources[0].Skip(4).Contains("iburst")
