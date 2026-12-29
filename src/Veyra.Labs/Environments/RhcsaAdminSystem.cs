@@ -17,10 +17,12 @@ public static partial class RhcsaCatalog
         $"[Unit]\nDescription={name} service\n\n[Service]\nExecStart=/usr/local/bin/{name}\n" + (user == "root" ? "" : $"User={user}\n") + "\n[Install]\nWantedBy=multi-user.target\n";
 
     internal static string ErrorScript(string name, string code) => "#!/bin/bash\n"
-        + $"logger -p user.info -t {name} \"starting nightly synchronisation\"\n"
-        + $"logger -p user.info -t {name} \"connected to the order database\"\n"
-        + $"logger -p user.err -t {name} \"synchronisation failed with error {code}: price list is locked\"\n"
-        + $"logger -p user.info -t {name} \"finished\"\n";
+        // Written to the service's own output, with a priority in front. A job this short can be gone before journald
+        // has looked up which unit a logger line came from.
+        + "echo \"<6>starting nightly synchronisation\"\n"
+        + "echo \"<6>connected to the order database\"\n"
+        + $"echo \"<3>synchronisation failed with error {code}: price list is locked\"\n"
+        + "echo \"<6>finished\"\n";
 
     internal static string OneShotUnit(string name) =>
         $"[Unit]\nDescription={name} job\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/{name}\n\n[Install]\nWantedBy=multi-user.target\n";

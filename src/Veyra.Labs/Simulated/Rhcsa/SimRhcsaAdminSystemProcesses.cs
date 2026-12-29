@@ -179,7 +179,11 @@ public sealed partial class SimMachine
             var result = shell.Run(line, user);
             var label = words[0][(words[0].LastIndexOf('/') + 1)..];
             foreach (var said in (result.Output + result.Error).Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
-                Note($"{label}[{Text("/run/veyra/pid")}]", said, 6, unit);
+            {
+                // As systemd reads it, "<3>" in front of a line is its priority.
+                var marked = said is ['<', >= '0' and <= '7', '>', ..];
+                Note($"{label}[{Text("/run/veyra/pid")}]", marked ? said[3..] : said, marked ? said[1] - '0' : 6, unit);
+            }
             (RunningUnit, Scheduling) = (before, running);
             if (result.Code != 0)
             {
