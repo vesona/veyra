@@ -271,6 +271,12 @@ public sealed partial class SimMachine
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
                 return Between(ActiveSwap().Where(d => d != SystemSwap).Sum(d => disks.Size(disks.Short(d))));
+            case "rhcsa_storage_no_mount":
+                return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);
+            case "rhcsa_storage_no_vg": return disks.Groups.All(g => g.Name != args["group"]);
+            case "rhcsa_storage_no_pv":
+                return !disks.Signatures.Any(s => s.Key.StartsWith(args["disk"], StringComparison.Ordinal) && s.Value.Type == "LVM2_member");
+            case "rhcsa_storage_no_partition": return disks.FindDisk(args["disk"])?.Parts.Count == 0;
             case "rhcsa_storage_boots": return true;
             default: return false;
         }

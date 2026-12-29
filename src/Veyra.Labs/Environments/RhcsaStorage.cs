@@ -52,6 +52,11 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]",
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
             "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/) s+=\\$2 } END { print s+0 }\""),
+            // Things a task asked to remove: each must still be gone after the restart.
+            "rhcsa_storage_no_mount" => $"! findmnt -n {a["folder"]} >/dev/null && ! findmnt --fstab -n {a["folder"]} >/dev/null",
+            "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",
+            "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]}",
+            "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
             "rhcsa_storage_boots" => "findmnt --verify >/dev/null 2>&1 && ! systemctl is-active --quiet emergency.target",
             _ => null,
         };
