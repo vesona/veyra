@@ -79,6 +79,8 @@ public sealed partial class SimMachine
             case "rhcsa_systems_lock_root":
                 Put(RootLockedFile, "The root password is not known.\n", mode: "600");
                 Files.Remove(RootPasswordFile);
+                // student may no longer use sudo either.
+                Files.Remove("/etc/sudoers.d/student");
                 return true;
             case "rhcsa_systems_target":
                 SetDefaultTarget(step.Args["target"]);
