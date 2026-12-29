@@ -244,9 +244,15 @@ public sealed partial class SimCommands
                     if (i < script.Length && script[i] == '\n') { i++; Spaces(); }
                 }
                 if (i >= script.Length) return (steps, At("expected \\ after a, c or i"));
-                var end = script.IndexOf('\n', i);
-                step.Replacement = script[i..(end < 0 ? script.Length : end)];
-                i = end < 0 ? script.Length : end;
+                // A backslash at the end of a line carries the text on, and \n and \t are read as GNU sed reads them.
+                var added = new StringBuilder();
+                while (i < script.Length && script[i] != '\n')
+                {
+                    var c = script[i++];
+                    if (c == '\\' && i < script.Length) c = script[i++] switch { 'n' => '\n', 't' => '\t', var other => other };
+                    added.Append(c);
+                }
+                step.Replacement = added.ToString();
                 steps.Add(step);
                 continue;
             }

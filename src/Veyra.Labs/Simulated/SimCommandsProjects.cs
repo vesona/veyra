@@ -439,11 +439,27 @@ public sealed partial class SimCommands
 
     private string? ServiceFault(SimUnit unit, bool oneShot)
     {
-        var user = SimMachine.Setting(unit, "User") ?? "root";
-        if (!machine.UserExists(user)) return $"Failed at step USER: no user named {user}";
+        // Group= and SupplementaryGroups= give the running service those groups, and only while it runs.
+        var user = SimMachine.RunsAs(unit);
+        var extra = $"{SimMachine.Setting(unit, "Group")} {SimMachine.Setting(unit, "SupplementaryGroups")}".Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (extra.Length == 0 || user == "root") return ServiceRunFault(unit, oneShot, user);
+        var before = machine.Groups.GetValueOrDefault(user);
+        machine.Groups[user] = [.. before ?? [], .. extra];
+        try { return ServiceRunFault(unit, oneShot, user); }
+        finally
+        {
+            if (before is null) machine.Groups.Remove(user);
+            else machine.Groups[user] = before;
+        }
+    }
+
+    private string? ServiceRunFault(SimUnit unit, bool oneShot, string user)
+    {
+        if (!machine.UserExists(user) && user != "nobody") return $"Failed at step USER: no user named {user}";
         var command = SimMachine.Setting(unit, "ExecStart");
         if (string.IsNullOrEmpty(command)) return "Service lacks an ExecStart= setting.";
 
+        MakeUnitFolders(unit, user);
         if (SimMachine.WebServerOf(unit) is { } server)
         {
             if (oneShot) return "A web server never finishes, so Type=oneshot would wait for it for ever.";
@@ -472,6 +488,20 @@ public sealed partial class SimCommands
         // The same interpreter as "bash FILE", so a script that works when typed works as a service.
         var ran = new SimScriptHost(machine, Child(), user, "", Spent).Run(script.Content);
         return ran.Code == 0 ? null : ran.Error.Trim().Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
+    }
+
+    // LogsDirectory= and StateDirectory= have systemd make the folder and give it to the service's account.
+    private void MakeUnitFolders(SimUnit unit, string user)
+    {
+        foreach (var (key, root) in new[] { ("LogsDirectory", "/var/log"), ("StateDirectory", "/var/lib") })
+            foreach (var name in (SimMachine.Setting(unit, key) ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var path = $"{root}/{name}";
+                if (name.Contains('/') || name is "." or ".." || !machine.Files.TryGetValue(root, out var above) || !above.IsDirectory) continue;
+                if (!machine.Files.TryGetValue(path, out var folder))
+                    machine.Files[path] = folder = new SimFile { IsDirectory = true, Mode = SimMachine.Octal("755"), Modified = machine.Now };
+                (folder.Owner, folder.Group) = (user, user);
+            }
     }
 
     private string? RunAs(string line, string user)

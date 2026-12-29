@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -57,10 +58,19 @@ public sealed partial class SimMachine
 
     public IEnumerable<WebServer> WebServers() => Units.Values.Where(u => u.Active).Select(WebServerOf).OfType<WebServer>();
 
+    /// <summary>The account a service runs as. DynamicUser=yes makes one up, which has no more rights than nobody.</summary>
+    public static string RunsAs(SimUnit unit) => Setting(unit, "User") is { Length: > 0 } user ? user
+        : Setting(unit, "DynamicUser") is "yes" or "true" or "1" or "on" ? "nobody" : "root";
+
     /// <summary>Reads "python3 -m http.server [--bind A] [--directory D] [PORT]", or returns null for any other command.</summary>
     public static WebServer? WebServerOf(SimUnit unit)
     {
-        var words = (Setting(unit, "ExecStart") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var command = Setting(unit, "ExecStart") ?? "";
+        // "sh -c '...'" and "env python3" start the same server.
+        if (ShellLine().Match(command) is { Success: true } shell) command = shell.Groups["line"].Value;
+        var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words is ["exec" or "/usr/bin/env" or "/bin/env", ..]) words = words[1..];
+        words = [.. words.SelectMany(w => w.StartsWith("--bind=", StringComparison.Ordinal) || w.StartsWith("--directory=", StringComparison.Ordinal) ? w.Split('=', 2) : [w])];
         if (words is not [var python, "-m", "http.server", ..] || python is not ("/usr/bin/python3" or "/bin/python3" or "python3")) return null;
         var (address, port, directory) = ("0.0.0.0", 8000, Setting(unit, "WorkingDirectory") ?? "/");
         for (var i = 3; i < words.Length; i++)
@@ -71,7 +81,7 @@ public sealed partial class SimMachine
             else if (int.TryParse(words[i], out var number)) port = number;
             else return null;
         }
-        return new(address, port, directory.TrimEnd('/'), Setting(unit, "User") ?? "root");
+        return new(address, port, directory.TrimEnd('/'), RunsAs(unit));
     }
 
     /// <summary>GET from one of the learner's web servers, or null when none listens on that port.</summary>
@@ -86,6 +96,9 @@ public sealed partial class SimMachine
             && Files.TryGetValue(file, out var found) && !found.IsDirectory && Allows(found, server.User, 4)
             ? (200, found.Content) : (404, "File not found\n");
     }
+
+    [GeneratedRegex(@"\A(/usr)?/bin/(ba)?sh\s+-c\s+(['""])(?<line>[^'"";&|<>$]*)\3\z")]
+    private static partial Regex ShellLine();
 
     public bool CanReach(string path, string user)
     {

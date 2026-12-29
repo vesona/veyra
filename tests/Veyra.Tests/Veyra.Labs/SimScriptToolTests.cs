@@ -65,3 +65,27 @@ public sealed class SimScriptToolTests
         shell.Run("git commit --quiet -a --message=second; git log --oneline").Output.Should().Contain("second");
     }
 }
+
+/// <summary>Ways of writing a service unit that a real systemd accepts.</summary>
+public sealed class SimServiceWordingTests
+{
+    [Theory]
+    [InlineData("User=nobody\nExecStart=/usr/bin/python3 -m http.server 8088 --bind=127.0.0.1 --directory=/srv")]
+    [InlineData("DynamicUser=yes\nExecStart=/usr/bin/env python3 -m http.server -b 127.0.0.1 -d /srv 8088")]
+    [InlineData("User=nobody\nWorkingDirectory=/srv\nExecStart=/bin/sh -c 'exec python3 -m http.server -b 127.0.0.1 8088'")]
+    public void The_page_is_served(string settings)
+    {
+        var shell = new SimCommands(new SimMachine()) { Interactive = false };
+        shell.Run("sudo mkdir -p /srv; echo hello | sudo tee /srv/index.html");
+        shell.Write("/etc/systemd/system/page.service", $"[Service]\n{settings}\n", "root").Should().BeNull();
+        shell.Run("sudo systemctl daemon-reload && sudo systemctl start page").Code.Should().Be(0);
+        shell.Run("curl -s http://127.0.0.1:8088/index.html").Output.Should().Be("hello\n");
+    }
+
+    [Fact]
+    public void Crontab_takes_the_user_before_or_after_what_to_do()
+    {
+        var shell = new SimCommands(new SimMachine()) { Interactive = false };
+        shell.Run("sudo crontab -l -u root").Error.Should().Contain("no crontab for root");
+    }
+}

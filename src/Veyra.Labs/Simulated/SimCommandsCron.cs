@@ -20,12 +20,14 @@ public sealed partial class SimCommands
     private Result Crontab(List<string> args, string stdin, string user)
     {
         var owner = user;
-        if (args is ["-u", var other, .. var after])
+        // -u may come before or after what to do.
+        if (args.IndexOf("-u") is var at and >= 0 && at + 1 < args.Count)
         {
+            var other = args[at + 1];
             if (user != "root") return Fail("must be privileged to use -u");
             if (!machine.UserExists(other)) return Fail($"crontab:  user `{other}' unknown");
             owner = other;
-            args = after;
+            args = [.. args.Take(at), .. args.Skip(at + 2)];
         }
         var path = CrontabPath(owner);
         var held = machine.Files.TryGetValue(path, out var file) ? file.Content : null;
