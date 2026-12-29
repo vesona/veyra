@@ -20,7 +20,7 @@ public sealed partial class SimCommands
 
     private static long SizeOf(string name) => SimMachine.Catalog.TryGetValue(name, out var p) ? p.Size : 0;
 
-    private Result Install(DnfOptions o, List<string> specs, string stdin, string? group = null)
+    private Result Install(DnfOptions o, List<string> specs, string stdin, string? group = null, List<Step>? also = null)
     {
         if (specs.Count == 0) return Fail("usage: dnf install PACKAGE [PACKAGE ...]\ndnf install: error: the following arguments are required: PACKAGE", 2);
         var sources = LoadSources(o);
@@ -89,7 +89,20 @@ public sealed partial class SimCommands
                 else if (!weak)
                     return new Result(head.ToString(), 1, errors + $"Error: \n Problem: conflicting requests\n  - nothing provides {name} needed by {steps[i].Name}-{SimMachine.WithoutEpoch(steps[i].Evr)}.{steps[i].Arch}\n(try to add '--skip-broken' to skip uninstallable packages)\n");
             }
+        if (also is not null) steps.AddRange(also);
         return Transaction(o, steps, stdin, head.ToString(), errors.ToString(), enabled, groups);
+    }
+
+    // dnf swap: one package goes and another comes in the same transaction.
+    private Result SwapPackages(DnfOptions o, List<string> specs, string stdin)
+    {
+        if (specs.Count != 2) return Fail($"dnf swap: error: the following arguments are required: {(specs.Count == 0 ? "remove_spec, " : "")}install_spec", 2);
+        var going = machine.InstalledPackages().Where(p => p.Name != "gpg-pubkey" && Matches(specs[0], p.Name, p.Evr, p.Arch)).ToList();
+        if (going.Count == 0) return new Result("", 1, $"No match for argument: {specs[0]}\nError: No packages marked for removal.\n");
+        if (going.FirstOrDefault(p => Protected.Contains(p.Name)) is { } kept)
+            return Fail($"Error: \n Problem: The operation would result in removing the following protected packages: {kept.Name}");
+        var removals = going.Select(p => new Step(Act.Remove, p.Name, p.Evr, p.Arch, p.Repo, "Removing", Reason: p.Reason)).ToList();
+        return Install(o, [specs[1]], stdin, also: removals);
     }
 
     private static string Nvra(Offer f) => $"{f.Name}-{SimMachine.WithoutEpoch(f.Evr)}.{f.Arch}";
@@ -221,7 +234,7 @@ public sealed partial class SimCommands
             foreach (var s in steps)
                 text.Append($"  {s.Act switch { Act.Install => "Installing", Act.Remove => "Erasing", Act.Upgrade => "Upgrading", Act.Reinstall => "Reinstalling", _ => "Downgrading" },-17}: {Nvra(s),-50} {++n}/{steps.Count} \n");
         }
-        Perform(steps);
+        text.Append(Perform(steps));
         Record(string.Join(' ', _dnfLine), steps);
         var marked = MarkedGroups();
         marked.UnionWith(groups);
@@ -235,8 +248,10 @@ public sealed partial class SimCommands
         return new Result(text.ToString(), 0, errors);
     }
 
-    private void Perform(List<Step> steps)
+    // Does the work, and returns what rpm warns of on the way.
+    private string Perform(List<Step> steps)
     {
+        var warnings = "";
         var installed = machine.InstalledPackages();
         foreach (var s in steps)
         {
@@ -246,7 +261,7 @@ public sealed partial class SimCommands
             if (s.Act == Act.Remove)
             {
                 installed.RemoveAll(p => p.Name == s.Name && p.Evr == s.Evr);
-                if (package is not null && !installed.Any(p => p.Name == s.Name)) machine.RemoveFiles(package);
+                if (package is not null && !installed.Any(p => p.Name == s.Name)) warnings += machine.RemoveFiles(package);
                 continue;
             }
             if (s.Name != "kernel" || s.Act != Act.Upgrade) installed.RemoveAll(p => p.Name == s.Name);
@@ -256,6 +271,7 @@ public sealed partial class SimCommands
             if (s.Name is "httpd") machine.InstallHttpd();
         }
         machine.SavePackages(installed);
+        return warnings;
     }
 
     // ---- remove, upgrade, reinstall --------------------------------------------------------

@@ -13,7 +13,7 @@ public sealed partial class SimCommands
 
     // After a long pause only the latest runs are replayed.
     private const int MostMinutesCaughtUp = 24 * 60;
-    private const int MostRunsCaughtUp = 200;
+    internal const int MostRunsCaughtUp = 200;
 
     private static string CrontabPath(string user) => CrontabFolder + user;
 

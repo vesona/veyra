@@ -13,6 +13,9 @@ public sealed partial class SimMachine
     internal const string VendorUnits = "/usr/lib/systemd/system/";
     internal const string ActiveUnits = "/run/veyra/active/";
 
+    // Units whose program went wrong the last time, with systemd's word for how: exit-code or signal.
+    private const string FailedUnits = "/run/veyra/failed/";
+
     /// <summary>Present while the machine has not started properly. It holds why: "emergency", or a stage of an area's own.</summary>
     internal const string BootStageFile = "/var/lib/veyralab/boot-stage";
 
@@ -144,9 +147,11 @@ public sealed partial class SimMachine
     // ---- services, sockets and the like --------------------------------------------------------
 
     /// <summary>A unit that comes with the system.</summary>
+    internal static string UnitText(string description, string body = "") => $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n";
+
     internal void DefineUnit(string name, string description, bool enabled = false, string body = "")
     {
-        Put(VendorUnits + name, $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n");
+        Put(VendorUnits + name, UnitText(description, body));
         if (enabled) EnableUnit(name, true);
     }
 
@@ -162,6 +167,20 @@ public sealed partial class SimMachine
     internal bool IsUnitMasked(string name) => Files.TryGetValue(UnitFolder + name, out var file) && file.Link == "/dev/null";
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
+
+    /// <summary>How a unit failed: exit-code or signal. Null when it did not.</summary>
+    internal string? UnitFailure(string name) => Files.ContainsKey(FailedUnits + name) ? Text(FailedUnits + name) : null;
+
+    internal void MarkFailed(string name, string how)
+    {
+        Files.Remove(ActiveUnits + name);
+        Put(FailedUnits + name, how);
+    }
+
+    internal void ForgetFailure(string name) => Files.Remove(FailedUnits + name);
+
+    private static string JobFailed(string unit) =>
+        $"Job for {unit} failed because the control process exited with error code.\nSee \"systemctl status {unit}\" and \"journalctl -xeu {unit}\" for details.";
 
     internal bool IsUnitEnabled(string name) => Files.Keys.Any(p => p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal));
 
@@ -181,17 +200,21 @@ public sealed partial class SimMachine
     {
         if (IsUnitMasked(name)) return $"Failed to start {name}: Unit {name} is masked.";
         if (UnitFileOf(name) is null) return $"Failed to start {name}: Unit {name} not found.";
+        ForgetFailure(name);
         var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
         if (error is not null)
         {
             Log("systemd[1]", $"{name}: Failed with result 'exit-code'.");
             Files.Remove(ActiveUnits + name);
+            // "Job for ... failed" is said of a program that ran. A unit file with a mistake in it was never started.
+            if (error.StartsWith("Job for ", StringComparison.Ordinal)) MarkFailed(name, "exit-code");
             return error;
         }
         Put(ActiveUnits + name, "");
         Log("systemd[1]", $"Started {name}.");
         StartedSystem(name);
-        return null;
+        // systemctl waits for the program of a one-off service, so it knows when that one went wrong.
+        return UnitFailure(name) is not null && IsOneshot(name) ? JobFailed(name) : null;
     }
 
     internal void StopUnit(string name)

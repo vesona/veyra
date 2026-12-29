@@ -13,7 +13,7 @@ public sealed partial class SimCommands
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3",
         "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
         "pvcreate", "pvs", "pvdisplay", "pvremove", "pvmove", "vgchange", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
-        "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvremove",
+        "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvresize", "lvremove",
     ];
 
     private Result? RhcsaStorage(string command, List<string> args, string stdin, string user)
@@ -39,7 +39,7 @@ public sealed partial class SimCommands
                 "mount" => Fail($"mount: {args[^1]}: must be superuser to use mount.", 32),
                 "umount" => Fail($"umount: {args.LastOrDefault() ?? "?"}: must be superuser to unmount.", 32),
                 "fdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
-                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvremove" or "vgextend" or "vgreduce" or "pvmove" or "pvremove"
+                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvresize" or "lvremove" or "vgextend" or "vgreduce" or "pvmove" or "pvremove"
                     => Fail("  WARNING: Running as a non-root user. Functionality may be unavailable.\n  Permission denied", 5),
                 _ => Fail($"{command}: Permission denied"),
             };

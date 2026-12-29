@@ -37,7 +37,7 @@ public sealed partial class SimCommands
         return command switch
         {
             "man" => ManPage(args),
-            "info" => machine.IsInstalled("info") ? InfoPage(args) : Fail("bash: info: command not found", 127),
+            "info" => InfoPage(args),
             "apropos" => Apropos(args, "apropos"),
             "whatis" => Whatis(args, "whatis"),
             "mandb" => user == "root" ? new Result("") : Fail("mandb: can't write to /var/cache/man: Permission denied"),

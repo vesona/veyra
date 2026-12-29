@@ -52,6 +52,14 @@ public sealed class SimRhcsaEverydayTests
         Typed("echo needle\r", "true\r", "\x12", "need", "\r").Should().EndWith("needle\r\n[student@servera ~]$ ");
 
     [Fact]
+    public void Find_nouser_lists_what_a_deleted_account_left_behind()
+    {
+        string shown = Typed("sudo useradd zed\r", "sudo touch /tmp/left /tmp/mine\r", "sudo chown zed /tmp/left\r", "sudo userdel zed\r",
+            "clear\r", "sudo find /tmp /home -nouser\r");
+        shown.Should().Contain("\r\n/tmp/left\r\n").And.Contain("\r\n/home/zed\r\n").And.NotContain("\r\n/tmp/mine\r\n");
+    }
+
+    [Fact]
     public void Rm_dash_i_asks_and_keeps_the_file_on_no()
     {
         string shown = Typed("echo x > a\r", "rm -i a\r", "n\r", "ls a\r");
