@@ -247,6 +247,8 @@ public sealed partial class SimMachine
             Put(AutoRelabel, "");
             return;
         }
+        // The kernel line wins over the configuration file.
+        if (KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         if (!Files.ContainsKey(AutoRelabel)) return;
         RelabelAll();
         Files.Remove(AutoRelabel);
