@@ -99,6 +99,11 @@ public sealed class SimRhcsaByHandTests
         SimulatedLab lab = Server();
         AsRoot(lab, "printf 'g\\nn\\n\\n\\n+300M\\nw\\n' | fdisk -W always /dev/vdb").Should().Contain("Created a new partition 1");
         AsRoot(lab, "lsblk -bnrpo NAME,SIZE,TYPE /dev/vdb").Should().Contain("/dev/vdb1 314572800 part");
+        // With a partition in the middle, the largest free stretch is offered, and any other free sector is taken too.
+        AsRoot(lab, "parted -s /dev/vdc mklabel gpt mkpart old 801MiB 1301MiB");
+        AsRoot(lab, "printf 'n\\n\\n\\n+650M\\nn\\n\\n1700000\\n2048\\n+700M\\nw\\n' | fdisk /dev/vdc")
+            .Should().Contain("First sector (34-10485726, default 2664448)").And.Contain("Sector 1700000 already used.").And.Contain("has been altered");
+        AsRoot(lab, "lsblk -no SIZE /dev/vdc").Should().Contain("650M").And.Contain("700M");
     }
 
     [Fact]

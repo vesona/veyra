@@ -325,11 +325,7 @@ public sealed partial class SimCommands
             {
                 var number = typed.Length == 0 ? free[0] : int.TryParse(typed, out var n) ? n : -1;
                 if (!free.Contains(number)) return "Value out of range.\n" + Number();
-                var first = 2048L;
-                foreach (var p in Chosen.Parts.OrderBy(p => p.Start))
-                    if (p.Start <= first) first = Math.Max(first, p.End + 1);
-                var limit = Chosen.Parts.Where(p => p.Start > first).Select(p => p.Start - 1).DefaultIfEmpty(Chosen.Table == "gpt" ? DiskSet.DiskSectors - 34 : DiskSet.DiskSectors - 1).Min();
-                return First(number, first, limit);
+                return First(number);
             });
             if (Chosen.Table != "dos") return Number();
             var primary = Chosen.Parts.Count;
@@ -339,12 +335,38 @@ public sealed partial class SimCommands
             return head;
         }
 
-        private string First(int number, long first, long limit) => Ask($"First sector ({first}-{limit}, default {first}): ", typed =>
+        // The free stretches of the disk, each beginning at a full mebibyte.
+        private List<(long From, long To)> Gaps()
         {
-            var start = typed.Length == 0 ? first : long.TryParse(typed, out var s) ? s : -1;
-            if (start < first || start > limit) return "Value out of range.\n" + First(number, first, limit);
-            return Last(number, start, limit);
-        });
+            var gaps = new List<(long From, long To)>();
+            var from = 2048L;
+            foreach (var part in Chosen.Parts.OrderBy(p => p.Start))
+            {
+                if (part.Start > from) gaps.Add((from, part.Start - 1));
+                from = Math.Max(from, (part.End + 2048) / 2048 * 2048);
+            }
+            if (from < LastSector) gaps.Add((from, LastSector));
+            return gaps;
+        }
+
+        private long LastSector => Chosen.Table == "gpt" ? DiskSet.DiskSectors - 34 : DiskSet.DiskSectors - 1;
+
+        // As on Rocky 10.3: on a GPT disk the largest free stretch is offered, on a DOS disk the first one.
+        private string First(int number)
+        {
+            var gpt = Chosen.Table == "gpt";
+            var gaps = Gaps();
+            if (gaps.Count == 0) return "No free sectors available.\n\n";
+            var usual = (gpt ? gaps.MaxBy(g => g.To - g.From) : gaps[0]).From;
+            var lowest = gpt ? 34 : usual;
+            return Ask($"First sector ({lowest}-{LastSector}, default {usual}): ", typed =>
+            {
+                var start = typed.Length == 0 ? usual : long.TryParse(typed, out var s) ? s : -1;
+                if (start < lowest || start > LastSector) return "Value out of range.\n" + First(number);
+                if (Chosen.Parts.Any(p => p.Start <= start && start <= p.End)) return (gpt ? $"Sector {start} already used.\n" : $"Sector {start} is already allocated.\n") + First(number);
+                return Last(number, start, Chosen.Parts.Where(p => p.Start > start).Select(p => p.Start - 1).DefaultIfEmpty(LastSector).Min());
+            });
+        }
 
         private string Last(int number, long start, long limit)
         {
