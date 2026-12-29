@@ -64,7 +64,9 @@ public sealed class SimRhcsaServiceTests
     public void A_killed_service_has_failed_and_a_stopped_one_has_not()
     {
         SimCommands shell = Root("/usr/bin/true");
-        shell.Run("kill -9 $(pidof crond); systemctl is-failed crond").Output.Should().Be("failed\n");
+        shell.Run("kill -9 $(pidof chronyd); systemctl is-failed chronyd").Output.Should().Be("failed\n");
+        // Rocky's own crond unit has Restart=on-failure.
+        shell.Run("kill -9 $(pidof crond); systemctl is-active crond").Output.Should().Be("active\n");
         shell.Run("systemctl stop atd; systemctl is-failed atd").Output.Should().Be("inactive\n");
     }
 

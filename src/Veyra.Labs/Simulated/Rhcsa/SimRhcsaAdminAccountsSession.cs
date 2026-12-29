@@ -278,7 +278,7 @@ public sealed partial class SimCommands
             words.RemoveAt(0);
         }
         if (words.Count == 0 || machine.FindUser(target) is null || target == user) return null;
-        var command = words[0].Contains('/') ? Full(words[0]) : (SbinPrograms.Contains(words[0]) ? "/sbin/" : "/bin/") + words[0];
+        var command = words[0].Contains('/') ? Full(words[0]) : (IsProgramIn("/usr/bin", words[0]) ? "/bin/" : "/sbin/") + words[0];
         if (machine.SudoDecision(user, string.Join(' ', words.Skip(1).Prepend(command)), target) is { NoPassword: true, Denied: false }) return null;
         var tries = 0;
         return Question("");
