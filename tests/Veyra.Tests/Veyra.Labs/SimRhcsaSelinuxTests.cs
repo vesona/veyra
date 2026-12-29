@@ -88,7 +88,7 @@ public sealed class SimRhcsaSelinuxTests
         lab.Machine.Apply(new StepSpec { Op = "rhcsa_selinux_web", Args = new() { ["root"] = "/srv/website", ["port"] = "80" } });
         var shell = new SimCommands(lab.Machine);
         shell.Run("sudo -i");
-        const string Check = "rhcsa_selinux_page root=/srv/website port=80";
+        const string Check = "' #rhcsa_selinux_page root=/srv/website port=80";
 
         shell.Run("cp /srv/website/index.html /var/www/html/; mv /etc/httpd/conf.d/veyra-site.conf /root/; systemctl restart httpd");
         shell.Run("curl -s http://localhost/").Output.Should().Contain("veyra-ok");
