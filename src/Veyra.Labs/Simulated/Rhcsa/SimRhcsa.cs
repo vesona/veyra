@@ -127,7 +127,7 @@ public sealed partial class SimMachine
         Put("/var/lib/veyralab/boots", $"{boots}\n");
         var config = Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "";
         if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))) Put(Permissive, "");
-        Log("kernel", "Linux version 6.12.0-124.el10.x86_64");
+        Log("kernel", KernelStart);
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();

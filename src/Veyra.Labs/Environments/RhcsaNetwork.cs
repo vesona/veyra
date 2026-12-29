@@ -41,7 +41,7 @@ public static partial class RhcsaCatalog
             $"dnf install -y nfs-utils && {OnPeer} \"dnf install -y nfs-utils && mkdir -p {args["path"]} && chmod {args.GetValueOrDefault("mode", "777")} {args["path"]}"
             + $" && echo {args.GetValueOrDefault("text", "shared-files")} > {args["path"]}/{args.GetValueOrDefault("file", "readme")}"
             + $" && (grep -q ^{args["path"]} /etc/exports || echo \\\"{args["path"]} *({args.GetValueOrDefault("access", "rw")},sync)\\\" >> /etc/exports)"
-            + " && systemctl enable --now nfs-server && exportfs -ra && firewall-cmd --permanent --add-service=nfs && firewall-cmd --reload\"",
+            + $" && systemctl enable --now nfs-server && exportfs -ra && firewall-cmd --permanent --add-service=nfs{(args.ContainsKey("listed") ? " --add-service=mountd --add-service=rpc-bind" : "")} && firewall-cmd --reload\"",
         "rhcsa_network_remote_home" =>
             $"{OnPeer} \"id {args["user"]} || useradd -d {args["base"]}/{args["user"]} {args["user"]}\""
             + $" && id {args["user"]} || useradd -M -d /rhome/{args["user"]} -u $({OnPeer} id -u {args["user"]}) {args["user"]}",

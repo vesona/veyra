@@ -68,6 +68,14 @@ public sealed partial class SimMachine
                 Ran($"semanage fcontext -a -t {A("type")} \"{A("path")}(/.*)?\"");
                 Ran($"restorecon -R {A("path")}");
                 return true;
+            case "rhcsa_depth_earlier_starts":
+                AddEarlierStarts(A("name"), A("older"), A("last"));
+                return true;
+            case "rhcsa_depth_flatpak_release":
+                // The last field of a line says which build it is.
+                var offers = Files[LabWeb + "/flatpak/summary"];
+                offers.Content = string.Join('\n', offers.Content.Split('\n').Select(l => l.StartsWith($"app/{A("app")}/", StringComparison.Ordinal) ? l[..(l.LastIndexOf('|') + 1)] + "2" : l));
+                return true;
             case "rhcsa_depth_sign_ins":
                 foreach (var line in RhcsaCatalog.SignIns(A("name"), A("text"))) Ran(line);
                 return true;
@@ -137,6 +145,15 @@ public sealed partial class SimMachine
             case "rhcsa_depth_dhcp":
                 return ActiveOn(A("device")) is { } connection && connection.GetValueOrDefault("ipv4.method", "auto") == "auto"
                     && string.IsNullOrEmpty(connection.GetValueOrDefault("ipv4.addresses"));
+            case "rhcsa_depth_flatpak_current" or "rhcsa_depth_flatpak_held":
+                return FlatRefs(null).FirstOrDefault(r => r.Id == A("app")) is { } installed
+                    && Remotes(null).SelectMany(r => RemoteRefs(r) ?? []).FirstOrDefault(r => r.Full == installed.Full) is { } offer
+                    && (installed.Release == offer.Release) == (type == "rhcsa_depth_flatpak_current");
+            case "rhcsa_depth_ssh_name":
+                return Files.ContainsKey($"/home/{Learner}/.ssh/{A("key")}")
+                    && Peers.TryGetValue(A("host"), out var far) && Restarted(far)
+                    && RunAs($"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("alias")} hostname", Learner).Output.Trim() == A("host")
+                    && far.TextLines($"/home/{Learner}/.ssh/authorized_keys").Any(l => l.Split(' ') is [_, var blob, ..] && TextLines($"/home/{Learner}/.ssh/{A("key")}.pub").Any(p => p.Split(' ').Contains(blob)));
             case "rhcsa_depth_script_services": return ScriptReportsServices(A("path"));
             case "rhcsa_depth_script_args": return ScriptJudgesSizes(A("path"));
             case "rhcsa_depth_script_accounts": return ScriptMakesAccounts(A("path"));
