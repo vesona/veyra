@@ -58,6 +58,15 @@ public sealed class SimRhcsaGapTests
     public void A_copy_of_a_file_made_by_dd_is_as_long_as_the_file(string copy) =>
         AsRoot(Server(), "dd if=/dev/zero of=big bs=1M count=3", copy, "stat -c 'length %s' copy").Should().Contain("\r\nlength 3145728\r\n");
 
+    /// <summary>History expansion leaves a "!" alone that the shell itself reads.</summary>
+    [Fact]
+    public void An_exclamation_mark_in_a_pattern_or_a_name_is_not_history()
+    {
+        string shown = AsRoot(Server(), "mkdir d; cd d; touch apple pear", "ls [!a]*", "name=other; other=reached; echo ${!name}", "echo wow!nothing");
+        shown.Should().Contain("\r\npear\r\n").And.Contain("\r\nreached\r\n").And.Contain("bash: !nothing: event not found");
+        shown.Split("event not found").Should().HaveCount(2);
+    }
+
     [Fact]
     public void An_immutable_file_stays_and_the_mark_is_saved()
     {
