@@ -1,5 +1,6 @@
 using System.Linq;
 using AwesomeAssertions;
+using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
 using Xunit;
 
@@ -20,6 +21,34 @@ public class SimDeepInputTests
         Run($"echo x | awk '{{ print {new string('!', 100_000)}1 }}'").Code.Should().NotBe(0);
         Run($"echo x | awk '{{ print {new string('$', 100_000)}1 }}'").Code.Should().NotBe(0);
         Run("echo $((((2+3))*4))").Output.Should().Be("20\n");
+    }
+
+    // A typed line is short, but a variable can hold thousands of words.
+    [Theory]
+    [InlineData(false, "$w whoami", "command", "command command whoami")]
+    [InlineData(false, "$w whoami", "sudo", "sudo sudo whoami")]
+    [InlineData(true, "$w whoami", "nohup", "nohup nohup whoami")]
+    [InlineData(true, "$w whoami", "nice", "nice nice whoami")]
+    [InlineData(false, "find . $w -true", "!", "find . ! ! -true")]
+    [InlineData(false, "find . $w -true", "(", "find . '(' '(' -true ')' ')'")]
+    [InlineData(false, "find . $w", "-true", "find . -true -true")]
+    public void Commands_and_tests_inside_one_another_stop_before_the_stack_does(bool practiceServer, string line, string word, string fine)
+    {
+        SimMachine machine = new();
+        if (practiceServer)
+        {
+            machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        }
+
+        SimCommands shell = new(machine) { Interactive = false };
+        shell.Run($"w='{word} {word} {word} {word}'").Code.Should().Be(0);
+        for (int i = 0; i < 11; i++)
+        {
+            shell.Run("w=\"$w $w\"").Code.Should().Be(0);
+        }
+
+        shell.Run(line).Code.Should().NotBe(0);
+        shell.Run(fine).Code.Should().Be(0);
     }
 
     [Fact]
