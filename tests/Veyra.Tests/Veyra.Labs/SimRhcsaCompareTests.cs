@@ -276,6 +276,21 @@ public sealed class SimRhcsaCompareTests
         shell.Run("systemctl status q").Output.Should().Contain($"Loaded: loaded ({File}; enabled; preset: disabled)");
     }
 
+    [Fact]
+    public void The_web_server_writes_down_who_asked_and_why_a_page_was_refused()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("dnf -y -q install httpd; systemctl start httpd; echo hi > /var/www/html/a.html; echo hi > /root/h.html; mv /root/h.html /var/www/html/; echo hi > /var/www/html/m.html; chmod 600 /var/www/html/m.html");
+        shell.Run("tail -n 1 /var/log/httpd/error_log").Output.Should().EndWith("AH00094: Command line: '/usr/sbin/httpd -D FOREGROUND'\n");
+        shell.Run("for page in a.html h.html m.html nosuch; do curl -s http://localhost/$page; done");
+
+        shell.Run("cut -d' ' -f6-9 /var/log/httpd/access_log").Output.Should().Be("\"GET /a.html HTTP/1.1\" 200\n\"GET /h.html HTTP/1.1\" 403\n\"GET /m.html HTTP/1.1\" 403\n\"GET /nosuch HTTP/1.1\" 404\n");
+        shell.Run("tail -n 2 /var/log/httpd/error_log | head -n 1").Output.Should().Contain("[core:error]").And
+            .EndWith("AH00035: access to /h.html denied (filesystem path '/var/www/html/h.html') because search permissions are missing on a component of the path\n");
+        shell.Run("tail -n 1 /var/log/httpd/error_log").Output.Should().EndWith("AH00132: file permissions deny server access: /var/www/html/m.html\n");
+        shell.Run("ls -ld /var/log/httpd").Output.Should().StartWith("drwx------.");
+    }
+
     // What real Rocky answered with the options of a filesystem on a spare disk.
     [Theory]
     [InlineData("-o noexec,nosuid", "rw,nosuid,noexec,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota")]
