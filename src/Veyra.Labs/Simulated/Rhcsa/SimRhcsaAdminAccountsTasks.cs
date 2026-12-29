@@ -103,7 +103,7 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_sudoers":
                 if (Or("main") == "unchanged" && Text(SudoersPath) != ShippedSudoers) return false;
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
-                    && Files[p].Mode == Octal("440") && Files[p].Owner == "root");
+                    && (Or("mode") == "any" || Files[p].Mode == Octal("440") && Files[p].Owner == "root"));
             case "rhcsa_accounts_umask":
                 return FindUser(A("user")) is { } login && !IsNoLoginShell(login.Shell)
                     && Convert.ToString(LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");

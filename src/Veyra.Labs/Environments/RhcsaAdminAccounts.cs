@@ -96,7 +96,8 @@ public static partial class RhcsaCatalog
                     + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
             }
             case "rhcsa_accounts_sudoers":
-                return "visudo -c >/dev/null 2>&1" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
+                // sudo also reads a rules file others can read, so a check may ask for the rules alone ("mode": "any").
+                return (Or("mode") == "any" ? "visudo -cf /etc/sudoers" : "visudo -c") + " >/dev/null 2>&1" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
             case "rhcsa_accounts_umask":
                 return $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
             default:
