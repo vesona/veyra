@@ -97,7 +97,12 @@ public sealed partial class SimCommands
         {
             var child = Child();
             child._loginUser = account.Name;
-            if (login) child._securePath = false; // a login sets the path afresh
+            if (login)
+            {
+                // A login starts with its own variables and path, not with those of sudo or the shell before it.
+                child._variables.Clear();
+                child._exported.Clear();
+            }
             child.Cwd = login ? homeThere ? home : "/" : Cwd;
             child.KeepMask(account.Name, mask);
             var result = child.RunScript(run, account.Name);
@@ -124,9 +129,6 @@ public sealed partial class SimCommands
         "lvextend", "lvremove", "lvs", "lvresize", "mkswap", "swapon", "swapoff", "semanage", "setsebool", "getsebool", "restorecon", "setenforce", "getenforce", "tuned-adm",
         "sshd", "ip", "ss", "xfs_growfs", "resize2fs", "blkid", "modprobe", "sysctl", "grubby", "nft", "auditctl", "ausearch", "sealert", "chronyd",
     };
-
-    // While sudo runs a command, only the folders of secure_path are searched, and /usr/local/bin is not one of them.
-    private bool _securePath;
 
     private Result RhSudo(List<string> args, string stdin, string user)
     {

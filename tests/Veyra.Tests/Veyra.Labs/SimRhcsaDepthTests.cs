@@ -100,6 +100,7 @@ public sealed class SimRhcsaDepthTests
         shell.Run("sudo hello").Code.Should().Be(1);
         shell.Run("sudo sh -c hello").Code.Should().Be(127);
         shell.Run("sudo /usr/local/bin/hello").Output.Should().Be("hi\n");
+        shell.Run("sudo su - -c hello").Output.Should().Be("hi\n", "a login sets the path afresh");
     }
 
     [Fact]
