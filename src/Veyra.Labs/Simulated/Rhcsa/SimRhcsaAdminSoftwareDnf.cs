@@ -12,6 +12,15 @@ public sealed partial class SimCommands
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaSoftwareNames => ["createrepo_c", "dnf", "flatpak", "rpm", "tree", "yum"];
 
+    // Programs that are not there until their package is installed.
+    private static readonly Dictionary<string, string> PackageOf = new(StringComparer.Ordinal)
+    {
+        ["createrepo"] = "createrepo_c", ["createrepo_c"] = "createrepo_c", ["flatpak"] = "flatpak", ["info"] = "info",
+        ["sealert"] = "setroubleshoot-server", ["tree"] = "tree",
+    };
+
+    private bool LacksPackage(string command) => PackageOf.TryGetValue(command, out var package) && !machine.IsInstalled(package);
+
     // With an answer piped in it is taken from there, at a terminal the question waits, and otherwise the default counts.
     private Result Ask(string before, string question, string stdin, Func<string, Result> then)
     {
@@ -41,9 +50,9 @@ public sealed partial class SimCommands
     {
         "dnf" or "yum" or "dnf-3" => Dnf(args, stdin, user),
         "rpm" => Rpm(args, user),
-        "flatpak" => !machine.IsInstalled("flatpak") ? Fail("bash: flatpak: command not found", 127) : Flatpak(args, stdin, user),
-        "createrepo_c" or "createrepo" => !machine.IsInstalled("createrepo_c") ? Fail($"bash: {command}: command not found", 127) : CreateRepo(args, user),
-        "tree" => !machine.IsInstalled("tree") ? Fail("bash: tree: command not found", 127) : Tree(args, user),
+        "flatpak" => Flatpak(args, stdin, user),
+        "createrepo_c" or "createrepo" => CreateRepo(args, user),
+        "tree" => Tree(args, user),
         _ => null,
     };
 

@@ -279,7 +279,6 @@ public sealed partial class SimCommands
 
     private Result SeAlert(List<string> args, string user)
     {
-        if (!machine.IsInstalled("setroubleshoot-server")) return Fail("bash: sealert: command not found", 127);
         if (args is not (["-a" or "--analyze", _] or ["-l" or "--lookupid", _]))
             return Fail("usage: sealert [-h] [-a LOGFILE] [-l ID]\nThe practice server has sealert -a LOGFILE and sealert -l ID.", 2);
         var byId = args[0] is "-l" or "--lookupid";

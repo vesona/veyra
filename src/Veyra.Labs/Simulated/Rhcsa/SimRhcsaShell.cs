@@ -61,7 +61,8 @@ public sealed partial class SimCommands
 
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
-        RhcsaMore(command, args, stdin, user)
+        LacksPackage(command) ? Fail($"bash: {command}: command not found", 127)
+        : RhcsaMore(command, args, stdin, user)
         ?? RhcsaLogins(command, args, stdin, user)
         ?? Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
