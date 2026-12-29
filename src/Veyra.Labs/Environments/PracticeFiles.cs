@@ -78,10 +78,18 @@ public static partial class CheckCatalog
         }
         var line = check.Args.GetValueOrDefault("line", "").Trim();
         if (line.Length == 0) throw new InvalidDataException($"{check.Type} needs a line.");
+        // Where the program reading the file does not mind capitals, "ignoreCase" says so.
+        var same = check.Args.GetValueOrDefault("ignoreCase") == "true" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        bool Has(string output, string wanted) => output.Split('\n').Any(l => string.Equals(l.Trim(), wanted, same));
         // Read whole and compared here, so the line never reaches a shell. Spaces around it do not matter.
-        if (check.Type == "home_file_has_line") return new($"cat {full}", o => o.Split('\n').Any(l => l.Trim() == line));
+        if (check.Type == "home_file_has_line")
+        {
+            // "without" is a line that must not be there as well, so that one check can say both.
+            var without = check.Args.GetValueOrDefault("without", "").Trim();
+            return new($"cat {full}", o => Has(o, line) && (without.Length == 0 || !Has(o, without)));
+        }
         // A missing or emptied file prints nothing, and does not pass for having had the line taken out.
-        return new($"cat {full} 2>/dev/null", o => o.Trim().Length > 0 && o.Split('\n').All(l => l.Trim() != line));
+        return new($"cat {full} 2>/dev/null", o => o.Trim().Length > 0 && !Has(o, line));
     }
 
     // A file that is not sound JSON, or that the question does not fit, does not pass.
