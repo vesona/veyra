@@ -215,6 +215,24 @@ public sealed class SimRhcsaCompareTests
     }
 
     [Fact]
+    public void Nmcli_shows_the_fields_that_were_asked_for_in_that_order()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        shell.Run("nmcli con add type ethernet con-name lab2 ifname enp2s0 ipv4.method manual ipv4.addresses 192.168.50.20/24").Code.Should().Be(0);
+        shell.Run("nmcli con mod lab2 connection.autoconnect no ipv6.method manual ipv6.addresses fd00::10/64");
+        shell.Run("nmcli -f NAME,AUTOCONNECT con show | grep lab2").Output.Should().MatchRegex(@"\Alab2 +no +\n\z");
+        shell.Run("nmcli -g NAME,AUTOCONNECT,TYPE con show | grep lab2").Output.Should().Be("lab2:no:802-3-ethernet\n");
+        shell.Run("nmcli -g ipv4.addresses,ipv4.method con show lab2").Output.Should().Be("192.168.50.20/24\nmanual\n");
+        shell.Run("nmcli -g ipv6.addresses con show lab2").Output.Should().Be("fd00\\:\\:10/64\n");
+        SimCommands.Result wrong = shell.Run("nmcli -f NAME,NOSUCH con show");
+        wrong.Code.Should().Be(2);
+        wrong.Error.Should().StartWith("Error: invalid field 'NOSUCH'; allowed fields: NAME,UUID,");
+    }
+
+    [Fact]
     public void A_target_that_does_not_exist_is_refused()
     {
         string shown = AsRoot("systemctl set-default nosuch", "systemctl isolate nosuch; echo \"code $?\"", "systemctl get-default");

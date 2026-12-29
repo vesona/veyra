@@ -506,9 +506,9 @@ public sealed partial class SimCommands
             .ToDictionary(g => g.Key, g => g.First().Device, StringComparer.Ordinal);
         if (rest.Count == 0)
         {
-            var rows = machine.Profiles().Where(p => !activeOnly || active.ContainsKey(p.GetValueOrDefault("connection.uuid", "")))
-                .Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), "ethernet", active.GetValueOrDefault(p.GetValueOrDefault("connection.uuid", ""), "--") }).ToList();
-            if (terse) return new Result(string.Concat(rows.Select(r => string.Join(':', r) + "\n")));
+            var shown = machine.Profiles().Where(p => !activeOnly || active.ContainsKey(p.GetValueOrDefault("connection.uuid", ""))).ToList();
+            if (fields is not null || terse) return NmList(shown, active, fields ?? "NAME,UUID,TYPE,DEVICE", terse);
+            var rows = shown.Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), "ethernet", active.GetValueOrDefault(p.GetValueOrDefault("connection.uuid", ""), "--") }).ToList();
             var wide = Math.Max(4, rows.Count == 0 ? 0 : rows.Max(r => r[0].Length)) + 2;
             return new Result($"{"NAME".PadRight(wide)}{"UUID",-38}{"TYPE",-10}DEVICE \n"
                 + string.Concat(rows.Select(r => $"{r[0].PadRight(wide)}{r[1],-38}{r[2],-10}{r[3]}\n")));
@@ -527,10 +527,45 @@ public sealed partial class SimCommands
                     : key == "method" ? "auto" : key is "ignore-auto-dns" or "never-default" ? "no" : "--"));
         if (fields is not null)
         {
-            var wanted = fields.Split(',');
-            all = all.Where(f => wanted.Any(w => f.Key.Equals(w, StringComparison.OrdinalIgnoreCase) || f.Key.StartsWith(w + ".", StringComparison.OrdinalIgnoreCase))).ToList();
+            // In the order they were asked for.
+            all = fields.Split(',').SelectMany(w => all.Where(f => f.Key.Equals(w, StringComparison.OrdinalIgnoreCase) || f.Key.StartsWith(w + ".", StringComparison.OrdinalIgnoreCase))).ToList();
         }
         all = all.Select(f => f.Key.EndsWith(".addresses", StringComparison.Ordinal) ? (f.Key, f.Value.Replace(",", ", ")) : f).ToList();
-        return new Result(string.Concat(all.Select(f => terse ? f.Value + "\n" : $"{f.Key + ":",-40}{f.Value}\n")));
+        return new Result(string.Concat(all.Select(f => terse ? Escaped(f.Value) + "\n" : $"{f.Key + ":",-40}{f.Value}\n")));
+    }
+
+    // "nmcli -t" and "-g" put colons between the fields, so a colon inside a value gets a backslash.
+    private static string Escaped(string value) => value.Replace("\\", "\\\\").Replace(":", "\\:");
+
+    // "nmcli -f NAME,AUTOCONNECT connection show": the chosen columns of every profile.
+    private static Result NmList(List<Dictionary<string, string>> profiles, Dictionary<string, string> active, string fields, bool terse)
+    {
+        string[] known = ["NAME", "UUID", "TYPE", "TIMESTAMP", "TIMESTAMP-REAL", "AUTOCONNECT", "AUTOCONNECT-PRIORITY", "READONLY", "DBUS-PATH", "ACTIVE", "DEVICE", "STATE", "ACTIVE-PATH", "PORT", "FILENAME"];
+        var wanted = fields.ToUpperInvariant().Split(',').SelectMany(f => f is "ALL" ? known : f is "COMMON" ? ["NAME", "UUID", "TYPE", "DEVICE"] : [f]).ToList();
+        if (wanted.Find(f => !known.Contains(f)) is { } wrong)
+            return Fail($"Error: invalid field '{fields.Split(',').First(f => f.Equals(wrong, StringComparison.OrdinalIgnoreCase))}'; allowed fields: {string.Join(',', known)}.", 2);
+        var rows = profiles.Select(p => wanted.Select(f => Column(p, f)).ToList()).ToList();
+        if (terse) return new Result(string.Concat(rows.Select(r => string.Join(':', r.Select(Escaped)) + "\n")));
+        var widths = wanted.Select((f, i) => rows.Select(r => Math.Max(2, r[i].Length)).Append(f.Length).Max()).ToList();
+        return new Result(string.Concat(rows.Prepend(wanted).Select(r => string.Join("  ", r.Select((v, i) => (v.Length == 0 ? "--" : v).PadRight(widths[i]))) + " \n")));
+
+        string Column(Dictionary<string, string> profile, string field)
+        {
+            var device = active.GetValueOrDefault(profile.GetValueOrDefault("connection.uuid", ""), "");
+            return field switch
+            {
+                "NAME" => profile["connection.id"],
+                "UUID" => profile.GetValueOrDefault("connection.uuid", ""),
+                "TYPE" => terse ? "802-3-ethernet" : "ethernet",
+                "AUTOCONNECT" => profile.GetValueOrDefault("connection.autoconnect", "yes"),
+                "AUTOCONNECT-PRIORITY" => profile.GetValueOrDefault("connection.autoconnect-priority", "0"),
+                "READONLY" => "no",
+                "ACTIVE" => device.Length > 0 ? "yes" : "no",
+                "DEVICE" => device,
+                "STATE" => device.Length > 0 ? "activated" : "",
+                "FILENAME" => profile.GetValueOrDefault("file", ""),
+                _ => "",
+            };
+        }
     }
 }
