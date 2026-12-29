@@ -440,7 +440,7 @@ public sealed partial class SimCommands
         if (disks.Signatures.TryGetValue(device, out var old) && !force && type == "xfs")
             return Fail($"mkfs.xfs: {named} appears to contain an existing filesystem ({old.Type}).\nmkfs.xfs: Use the -f option to force overwrite.");
         var mib = disks.Size(device) / DiskSet.MiB;
-        if (type == "xfs" && mib < 300) return Fail("Filesystem must be larger than 300MB.");
+        if (type == "xfs" && mib <= 300) return Fail("Filesystem must be larger than 300MB.");
         Format(disks, device, type, label);
         var uuid = machine.ReadDisks().Signatures[device].Uuid;
         return type switch
