@@ -65,6 +65,7 @@ public sealed partial class SimMachine
         SetUpBoot();
         SetUpAdmin();
         SetUpDocuments();
+        SetUpEveryday();
         Reboot();
         Files.Remove("/var/lib/veyralab/boots");
     }
