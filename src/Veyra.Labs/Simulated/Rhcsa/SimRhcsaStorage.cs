@@ -404,7 +404,7 @@ public sealed partial class SimMachine
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_partition_count": return disks.FindDisk(args["disk"])?.Parts.Count == Number("count");
             case "rhcsa_storage_vg":
-                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent")) && OnDisk();
+                return disks.Groups.Any(g => g.Name == args["group"] && (!args.ContainsKey("extent") || g.ExtentMiB == Number("extent"))) && OnDisk();
             case "rhcsa_storage_lv":
                 return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB) && OnDisk();
             case "rhcsa_storage_lv_extents":
