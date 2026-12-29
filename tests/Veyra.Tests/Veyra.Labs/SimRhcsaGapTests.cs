@@ -50,6 +50,14 @@ public sealed class SimRhcsaGapTests
             .And.Contain(" 268435456 ").And.Contain("Operation not permitted");
     }
 
+    [Theory]
+    [InlineData("cp big copy")]
+    [InlineData("cp -a big copy")]
+    [InlineData("rsync -a big copy")]
+    [InlineData("install -m 644 big copy")]
+    public void A_copy_of_a_file_made_by_dd_is_as_long_as_the_file(string copy) =>
+        AsRoot(Server(), "dd if=/dev/zero of=big bs=1M count=3", copy, "stat -c 'length %s' copy").Should().Contain("\r\nlength 3145728\r\n");
+
     [Fact]
     public void An_immutable_file_stays_and_the_mark_is_saved()
     {

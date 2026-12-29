@@ -80,7 +80,10 @@ public sealed partial class SimMachine
     }
 
     private static SimFile Clone(SimFile file) => new()
-    { Content = file.Content, Owner = file.Owner, Group = file.Group, Mode = file.Mode, IsDirectory = file.IsDirectory, Link = file.Link, Modified = file.Modified };
+    {
+        Content = file.Content, Owner = file.Owner, Group = file.Group, Mode = file.Mode, IsDirectory = file.IsDirectory, Link = file.Link,
+        Modified = file.Modified, Label = file.Label, Size = file.Size, Attributes = file.Attributes
+    };
 
     internal bool UnmountNfs(string target)
     {

@@ -156,7 +156,10 @@ public sealed partial class SimCommands
         var there = machine.Files.ContainsKey(Follow(target));
         if (there && Keeps(how.Replacing, "cp", operands[0], target, out var kept)) return kept is null ? new Result("") : Fail(kept);
         if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{operands[1]}': {why}");
-        if (target != "/dev/null" && (!there || how.Preserve)) Carry(machine.Files[source], Follow(target), user, how.Preserve);
+        if (target == "/dev/null") return new Result("");
+        // A file made by dd or fallocate has a length but no kept bytes, so the copy is given its length too.
+        machine.Files[Follow(target)].Size = machine.Files[source].Size;
+        if (!there || how.Preserve) Carry(machine.Files[source], Follow(target), user, how.Preserve);
         return new Result("");
     }
 
