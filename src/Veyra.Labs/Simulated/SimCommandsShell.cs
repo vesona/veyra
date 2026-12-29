@@ -112,13 +112,14 @@ public sealed partial class SimCommands
             _substitutionErrors.Length = earlier;
         }
         // At the terminal a script's two streams come in the order it printed them, so that a "+" line of set -x leads its output.
+        string? inOrder = null;
         if (result.Mixed is { } mixed && Interactive && !piped && _substitutions == 0 && output.Sink == Sink.Out && error.Sink != Sink.File)
-            Send(output, mixed);
-        else
         {
-            Send(error, result.Error);
-            Send(output, result.Output);
+            if (error.Sink == Sink.Out) result = result with { Output = mixed, Error = "" };
+            else inOrder = complaints + mixed;
         }
+        Send(error, result.Error);
+        Send(output, result.Output);
         var code = result.Code;
         foreach (var (path, text) in files)
         {
@@ -126,7 +127,7 @@ public sealed partial class SimCommands
             complaints.Append($"bash: {path}: {why}\n");
             code = 1;
         }
-        return new Result(shown.ToString(), code, complaints.ToString());
+        return new Result(shown.ToString(), code, complaints.ToString()) { Mixed = inOrder };
     }
 
     private string? CannotWrite(string path, string user, bool append = false)

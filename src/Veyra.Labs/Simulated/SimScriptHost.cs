@@ -105,7 +105,9 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 : _stop.IsCancellationRequested ? "it ran too long. Look for a loop that never ends"
                 : fault is MemoryBudgetExceededException ? "it used too much memory"
                 : "the simulated server cannot run something in it";
-            return new SimScriptRun(_output.ToString(), _errors + $"The script was stopped: {why}.\n", 1);
+            var stopped = $"The script was stopped: {why}.\n";
+            _both.Append(stopped);
+            return new SimScriptRun(_output.ToString(), _errors + stopped, 1);
         }
         finally
         {

@@ -140,6 +140,7 @@ public sealed partial class SimCommands(SimMachine start)
         {
             if (i < tokens.Count && tokens[i] is not { Operator: true, Text: "|" }) continue;
             result = Stage(tokens.GetRange(start, i - start), stdin, user, piped: i < tokens.Count);
+            if (result.Mixed is { } mixed) result = result with { Mixed = errors + mixed };
             errors += result.Error;
             stdin = result.Output;
             start = i + 1;
@@ -369,7 +370,7 @@ public sealed partial class SimCommands(SimMachine start)
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
         "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
-        "lastlog", "mtr", "nohup", "openssl", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
+        "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
         "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
     };
 
