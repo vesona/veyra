@@ -210,12 +210,13 @@ public static partial class CheckCatalog
             {
                 var (data, unit) = (Data(), Unit());
                 var (source, copy, held) = (BackupJob.Source(data), ProjectNames.Copy(data), "/tmp/veyra-export.held");
-                var earlier = ProjectNames.EarlierCopy(data);
+                var (earlier, aside) = (ProjectNames.EarlierCopy(data), "/tmp/veyra-earlier.held");
                 return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && sudo cp {source} {held} && sudo truncate -s 0 {source}; "
                     // The older copy is marked, so that a job which moves the good one over it before looking is caught.
-                    + $"echo older | sudo tee {earlier} >/dev/null; "
+                    + $"sudo cp {earlier} {aside} 2>/dev/null; echo older | sudo tee {earlier} >/dev/null; "
                     + $"sudo systemctl start {unit} || echo refused; sudo cmp -s {held} {copy} && echo kept; sudo grep -qx older {earlier} && echo untouched; "
-                    + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; sudo systemctl reset-failed {unit}",
+                    + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; "
+                    + $"sudo test -e {aside} && sudo cp {aside} {earlier} || sudo rm -f {earlier}; sudo rm -f {aside}; sudo systemctl reset-failed {unit}",
                     o => Words(o) is var said && said.Contains("refused") && said.Contains("kept") && said.Contains("untouched"));
             }
             case "export_copy_private":
