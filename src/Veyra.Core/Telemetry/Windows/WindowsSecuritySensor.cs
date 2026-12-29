@@ -184,7 +184,7 @@ internal sealed class WindowsSecuritySensor : WindowsChannelSensor, ISensor
                     "TicketOptions", "0x40810010",
                     "Status", "0x0",
                     "TicketEncryptionType", "0x12",
-                    "PreAuthType", "2",
+                    "PreAuthType", "15",
                     "IpAddress", ip,
                     "IpPort", a.SourcePort.ToString(CultureInfo.InvariantCulture),
                     "CertIssuerName", string.Empty,
