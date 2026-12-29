@@ -95,8 +95,6 @@ public static partial class RhcsaCatalog
                 return $"getent group {A("group")} >/dev/null && {{ id {probe} >/dev/null 2>&1 || useradd -M -G {A("group")} {probe}; "
                     + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
             }
-            case "rhcsa_accounts_sudo_group":
-                return $"grep -rhE \"^%{A("group")}[[:space:]]\" /etc/sudoers /etc/sudoers.d | grep -qF {A("command")}";
             case "rhcsa_accounts_sudoers":
                 return "visudo -c >/dev/null 2>&1" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
             case "rhcsa_accounts_umask":

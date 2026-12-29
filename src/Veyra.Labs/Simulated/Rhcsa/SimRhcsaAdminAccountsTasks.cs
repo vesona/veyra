@@ -100,9 +100,6 @@ public sealed partial class SimMachine
                 SaveGroup(shared);
                 return decided is { Denied: false, NoPassword: true };
             }
-            case "rhcsa_accounts_sudo_group":
-                return SudoFiles().SelectMany(p => Files[p].Content.Split('\n')).Any(l => l.TrimStart().StartsWith("%" + A("group"), StringComparison.Ordinal)
-                    && l.TrimStart()[(A("group").Length + 1)..] is [' ' or '\t', ..] && l.Contains(A("command"), StringComparison.Ordinal));
             case "rhcsa_accounts_sudoers":
                 if (Or("main") == "unchanged" && Text(SudoersPath) != ShippedSudoers) return false;
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
