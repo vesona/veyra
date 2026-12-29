@@ -143,7 +143,7 @@ public sealed partial class SimCommands
         // "chcon CONTEXT FILE" without an option gives the whole context first.
         if (type is null && names.Count > 1 && names[0].Split(':') is [_, _, var named, ..]) (type, names) = (named, names[1..]);
         if (type is null || names.Count == 0) return Fail("chcon: missing operand", 1);
-        if (!IsFileType(type)) return Fail($"chcon: failed to change context of '{names[0]}' to ‘unconfined_u:object_r:{type}:s0’: Invalid argument", 1);
+        if (!SimMachine.IsFileType(type)) return Fail($"chcon: failed to change context of '{names[0]}' to ‘unconfined_u:object_r:{type}:s0’: Invalid argument", 1);
         var said = new StringBuilder();
         foreach (var name in names)
         {
@@ -164,21 +164,18 @@ public sealed partial class SimCommands
         var names = args.Where(a => !a.StartsWith('-')).ToList();
         if (names.Count == 0) return Fail("usage:  matchpathcon [-V] path...", 1);
         var said = new StringBuilder();
+        var wrong = false;
         foreach (var name in names)
         {
             var path = Full(name);
             var want = $"system_u:object_r:{machine.ExpectedType(path)}:s0";
+            wrong |= args.Contains("-V") && machine.Files.ContainsKey(path) && machine.TypeOf(path) != machine.ExpectedType(path);
             said.Append(args.Contains("-V") && machine.Files.ContainsKey(path)
                 ? machine.TypeOf(path) == machine.ExpectedType(path) ? $"{path} verified.\n" : $"{path} has context {machine.ContextOf(path)}, should be {want}\n"
                 : $"{path}\t{want}\n");
         }
-        return new Result(said.ToString());
+        return new Result(said.ToString(), wrong ? 1 : 0);
     }
-
-    // A type some file here has, or one that shares, containers and virtual machines use.
-    private static bool IsFileType(string type) => SimMachine.PolicyUses(type)
-        || type is "bin_t" or "container_file_t" or "nfs_t" or "public_content_t" or "public_content_rw_t" or "samba_share_t" or "virt_image_t"
-        || type.StartsWith("httpd_", StringComparison.Ordinal) && type.EndsWith("_t", StringComparison.Ordinal) && type != "httpd_t";
 
     private static bool IsPortType(string type) => SimMachine.ShippedPorts().Any(p => p.Type == type);
 
@@ -254,7 +251,7 @@ public sealed partial class SimCommands
             return new Result(text.ToString());
         }
         if (w.Verb == 'D') { machine.SaveContextRules([]); machine.Files.Remove(SimMachine.LocalEquivalences); return new Result(""); }
-        if (w.Rest is not [var target]) return Fail("semanage fcontext: error: the following arguments are required: file_spec", 2);
+        if (w.Rest is not [var target]) return Fail("file_spec option is needed for add", 2);
         if (w.Equal is { } like)
         {
             var same = machine.Equivalences().Where(e => e.Path != target).ToList();
@@ -269,8 +266,8 @@ public sealed partial class SimCommands
             machine.SaveContextRules(rules.Where(r => r.Spec != target));
             return new Result("");
         }
-        if (w.Type is null) return Fail("ValueError: Type is required", 1);
-        if (!IsFileType(w.Type)) return Fail($"ValueError: Type {w.Type} is invalid, must be a file or device type", 1);
+        if (w.Type is null) return w.Verb == 'a' ? Fail("type option is needed for add", 2) : Fail("ValueError: SELinux Type is required", 1);
+        if (!SimMachine.IsFileType(w.Type)) return Fail($"ValueError: Type {w.Type} is invalid, must be a file or device type", 1);
         if (w.Verb == 'm' && !exists) return Fail($"ValueError: File context for {target} is not defined", 1);
         machine.SaveContextRules(rules.Where(r => r.Spec != target).Append((target, w.Type)));
         return new Result(w.Verb == 'a' && exists ? $"File context for {target} already defined, modifying instead\n" : "");
@@ -289,8 +286,9 @@ public sealed partial class SimCommands
             return new Result($"{"SELinux Port Type",-30} {"Proto",-8} Port Number\n\n{string.Concat(rows)}");
         }
         if (w.Verb == 'D') { machine.SavePortRules([]); return new Result(""); }
-        if (w.Protocol is not ("tcp" or "udp")) return Fail("ValueError: Protocol udp or tcp is required", 1);
+        if (w.Protocol is not ("tcp" or "udp")) return w.Protocol is null ? Fail($"proto option is needed for {(w.Verb switch { 'a' => "add", 'd' => "delete", _ => "modify" })}", 2) : Fail("ValueError: Protocol has to be one of udp, tcp, dccp or sctp", 1);
         if (w.Rest is not [var port] || !Regex.IsMatch(port, @"\A\d{1,5}(-\d{1,5})?\z")) return Fail("ValueError: Port is required", 1);
+        if (port.Split('-').Any(p => int.Parse(p, CultureInfo.InvariantCulture) is < 1 or > 65535)) return Fail("ValueError: Invalid Port", 1);
         var mine = local.Any(r => r.Protocol == w.Protocol && r.Ports == port);
         var shipped = int.TryParse(port, out var number) && SimMachine.ShippedPorts()
             .Any(r => r.Protocol == w.Protocol && r.Ports.Split(", ").Contains(port));
@@ -302,7 +300,7 @@ public sealed partial class SimCommands
             return new Result("");
         }
         if (w.Type is null) return Fail("ValueError: Type is required", 1);
-        if (!IsPortType(w.Type)) return Fail($"ValueError: Type {w.Type} is invalid, must be a port type", 1);
+        if (!IsPortType(w.Type)) return Fail($"{(w.Verb == 'a' && (mine || shipped) ? $"Port {w.Protocol}/{port} already defined, modifying instead\n" : "")}ValueError: Type {w.Type} is invalid, must be a port type", 1);
         if (w.Verb == 'm' && !mine && !shipped)
             return Fail($"ValueError: Port {w.Protocol}/{port} is not defined", 1);
         machine.SavePortRules(local.Where(r => !(r.Protocol == w.Protocol && r.Ports == port)).Append((w.Type, w.Protocol, port)));

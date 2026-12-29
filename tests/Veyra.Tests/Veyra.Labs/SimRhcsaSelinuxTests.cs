@@ -108,7 +108,7 @@ public sealed class SimRhcsaSelinuxTests
         (SimulatedLab _, SimCommands shell) = Root();
         shell.Run("id -Z").Output.Should().StartWith("unconfined_u:");
         shell.Run("ps -eZ").Output.Should().Contain("sshd_t");
-        shell.Run("stat -c %C /etc/hosts").Output.Should().Be("system_u:object_r:etc_t:s0\n");
+        shell.Run("stat -c %C /etc/hosts").Output.Should().Be("system_u:object_r:net_conf_t:s0\n");
         shell.Run("getenforce").Output.Should().Be("Enforcing\n");
     }
 

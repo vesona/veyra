@@ -24,7 +24,7 @@ public sealed partial class SimMachine
                 foreach (var (_, file) in Under(Arg("path"))) file.Label = Arg("type");
                 break;
             case "rhcsa_selinux_mode":
-                Put(SelinuxConfig, $"SELINUX={Arg("boot")}\nSELINUXTYPE=targeted\n");
+                Put(SelinuxConfig, SelinuxConfigText(Arg("boot")));
                 if (Arg("now") == "permissive") Put(Permissive, "");
                 else Files.Remove(Permissive);
                 break;
