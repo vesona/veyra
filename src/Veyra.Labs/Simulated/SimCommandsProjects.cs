@@ -278,9 +278,9 @@ public sealed partial class SimCommands
         if (given is null) return null;
         var name = WithSuffix(given);
         if (!SimMachine.IsOwnUnitName(name)) return null;
+        machine.LoadNewUnit(name);
         if (!machine.Units.TryGetValue(name, out var unit))
         {
-            var written = machine.Files.ContainsKey(SimMachine.UnitFolder + name);
             return verb switch
             {
                 "is-active" => new Result("inactive\n", 4),
@@ -289,7 +289,7 @@ public sealed partial class SimCommands
                 "show" when property >= 0 && property + 1 < args.Count => new Result(Join(args[property + 1].Split(',').Select(MissingProperty).OfType<string>())),
                 "kill" => Fail($"Failed to kill unit {name}: Unit {name} not loaded."),
                 "reset-failed" => Fail($"Failed to reset failed state of unit {name}: Unit {name} not loaded."),
-                _ => Fail($"Unit {name} could not be found." + (written ? " Run: systemctl daemon-reload" : ""), 4),
+                _ => Fail($"Unit {name} could not be found.", 4),
             };
         }
         if (verb is "start" or "stop" or "restart" or "enable" or "disable" && user != "root")
@@ -411,6 +411,9 @@ public sealed partial class SimCommands
         return minutes == 0 ? rest : seconds == 0 ? $"{minutes}min" : $"{minutes}min {rest}";
     }
 
+    // systemd refuses the start, but does not count the unit as failed.
+    private const string AssertFailed = "Starting requested but asserts failed.";
+
     private static bool BadSetting(SimUnit unit, string name) => name.EndsWith(".service", StringComparison.Ordinal)
         && SimMachine.Setting(unit, "Type") != "oneshot" && SimMachine.ExecStarts(unit).Count > 1;
 
@@ -428,7 +431,7 @@ public sealed partial class SimCommands
             return false;
         }
         var fault = name == Collector.Unit ? null : name.EndsWith(".timer") ? TimerFault(name, unit) : ServiceFault(unit, oneShot);
-        machine.Units[name] = unit with { Active = fault is null && !oneShot, Failed = fault is not null };
+        machine.Units[name] = unit with { Active = fault is null && !oneShot, Failed = fault is not null and not AssertFailed };
         var label = name.Split('.')[0];
         if (fault is null) machine.Log("systemd[1]", $"{(oneShot ? "Finished" : "Started")} {name}.");
         else
@@ -451,6 +454,7 @@ public sealed partial class SimCommands
         if (whens.All(key => SimMachine.Setting(timer, key) is null))
             return $"{name}: Timer unit lacks value setting. Refusing.";
         var service = SimMachine.Setting(timer, "Unit") ?? name[..^".timer".Length] + ".service";
+        machine.LoadNewUnit(service);
         return machine.Units.ContainsKey(service) ? null : $"{name}: Refusing to start, unit {service} to trigger not loaded.";
     }
 
@@ -476,7 +480,13 @@ public sealed partial class SimCommands
         var commands = SimMachine.ExecStarts(unit);
         if (commands.Count == 0) return "Service lacks an ExecStart= setting.";
 
+        // An Assert...= that is not so makes the start fail.
+        if (SimMachine.Setting(unit, "AssertFileNotEmpty") is { Length: > 0 } filled && machine.Files.GetValueOrDefault(filled)?.Content is not { Length: > 0 })
+            return AssertFailed;
         MakeUnitFolders(unit, user);
+        var printed = new StringBuilder();
+        // What has to go well before the program itself starts.
+        if (RunProtected(unit, SimMachine.ExecStarts(unit, "ExecStartPre"), user, printed) is { } early) return early;
         if (SimMachine.WebServerOf(unit) is { } server)
         {
             if (oneShot) return "A web server never finishes, so Type=oneshot would wait for it for ever.";
@@ -487,30 +497,84 @@ public sealed partial class SimCommands
                 && machine.CanReach(server.Directory + "/", user) ? null : $"FileNotFoundError or PermissionError: {server.Directory}";
         }
 
-        // Several ExecStart= lines run in order, and the first that fails ends the run. A "-" lets a line fail.
+        var failure = RunProtected(unit, commands, user, printed);
+        KeepOutput(unit, printed.ToString());
+        return failure;
+    }
+
+    /// <summary>Runs command lines in order. The first that fails ends the run, but a "-" in front lets a line fail.</summary>
+    private string? RunLines(List<string> commands, string user, StringBuilder printed)
+    {
         foreach (var line in commands)
         {
             var mayFail = line.StartsWith('-');
-            if (ExecFault(line.TrimStart('-'), user) is { } fault && !mayFail) return fault;
+            if (ExecFault(line.TrimStart('-'), user, printed) is { } fault && !mayFail) return fault;
         }
         return null;
     }
 
-    private string? ExecFault(string command, string user)
+    /// <summary>
+    /// DynamicUser=yes and ProtectSystem=strict show the service a read-only disk, apart from its own folders and what
+    /// ReadWritePaths= names. What it wrote anywhere else is put back, and counts as a failed write.
+    /// </summary>
+    private string? RunProtected(SimUnit unit, List<string> commands, string user, StringBuilder printed)
+    {
+        var protectedDisk = SimMachine.IsOn(SimMachine.Setting(unit, "DynamicUser")) || SimMachine.Setting(unit, "ProtectSystem") == "strict";
+        if (!protectedDisk) return RunLines(commands, user, printed);
+
+        string[] open = ["/tmp", "/var/tmp", .. Named("ReadWritePaths", ""), .. Named("LogsDirectory", "/var/log/"), .. Named("StateDirectory", "/var/lib/")];
+        var before = machine.Files.ToDictionary(f => f.Key, f => (File: f.Value, f.Value.Content), StringComparer.Ordinal);
+        var failure = RunLines(commands, user, printed);
+        string? refused = null;
+        foreach (var (path, file) in machine.Files.ToArray())
+            if (!Writable(path) && (!before.TryGetValue(path, out var was) || was.File != file || was.Content != file.Content))
+            {
+                refused ??= path;
+                machine.Files.Remove(path);
+            }
+        foreach (var (path, was) in before)
+            if (!Writable(path) && !machine.Files.ContainsKey(path))
+            {
+                refused ??= path;
+                was.File.Content = was.Content;
+                machine.Files[path] = was.File;
+            }
+        return refused is null ? failure : $"{refused}: Read-only file system";
+
+        bool Writable(string path) => open.Any(o => path == o || path.StartsWith(o + "/", StringComparison.Ordinal));
+        IEnumerable<string> Named(string key, string root) => (SimMachine.Setting(unit, key) ?? "")
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => root + p.TrimStart('-', '+').TrimEnd('/'));
+    }
+
+    // StandardOutput= can send what a service prints to a file, which systemd opens as root.
+    private void KeepOutput(SimUnit unit, string printed)
+    {
+        if (SimMachine.Setting(unit, "StandardOutput")?.Split(':', 2) is not ["append" or "truncate" or "file", var path]) return;
+        var before = SimMachine.Setting(unit, "StandardOutput")!.StartsWith("append", StringComparison.Ordinal) ? machine.Files.GetValueOrDefault(path)?.Content ?? "" : "";
+        if (machine.Files.TryGetValue(path, out var file)) file.Content = before + printed;
+        else if (machine.Files.TryGetValue(path[..Math.Max(1, path.LastIndexOf('/'))], out var folder) && folder.IsDirectory) machine.Put(path, printed);
+    }
+
+    // systemd starts a program itself, so >, | and && are words like any other to it.
+    private static string WithoutShell(string arguments) =>
+        Regex.Replace(arguments, @"(?<=\A|\s)[^\s'""]*[<>|;&*?`]+[^\s'""]*(?=\s|\z)", m => $"'{m.Value}'");
+
+    private string? ExecFault(string command, string user, StringBuilder printed)
     {
         if (command.Contains(Runaway.Loop, StringComparison.Ordinal)) return null;
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var interpreter = words[0] is "/bin/sh" or "/bin/bash" or "/usr/bin/bash";
         if (interpreter && words.Length < 2) return "Nothing for the shell to run.";
         if (interpreter && words[1] == "-c") return words.Length < 3 ? "-c: option requires an argument"
-            : RunAs($"sh -c {command[(command.IndexOf(" -c ", StringComparison.Ordinal) + 4)..]}", user);
+            : RunAs($"sh -c {command[(command.IndexOf(" -c ", StringComparison.Ordinal) + 4)..]}", user, printed);
         if (!interpreter && !words[0].StartsWith('/')) return $"{words[0]}: ExecStart= needs a full path.";
         // The everyday programs, run as the commands they are.
         var program = words[0].StartsWith("/usr/bin/", StringComparison.Ordinal) ? words[0][9..] : words[0].StartsWith("/bin/", StringComparison.Ordinal) ? words[0][5..] : "";
         if (program == "true") return null;
         if (program == "false") return $"{words[0]}: exit status 1";
-        if (program is "cp" or "mv" or "rm" or "touch" or "mkdir" or "chmod" or "chown" or "echo" or "sleep" or "rsync" or "install" or "ln")
-            return RunAs($"{program} {command[words[0].Length..].Trim()}", user);
+        if (program is "cp" or "mv" or "rm" or "touch" or "mkdir" or "chmod" or "chown" or "echo" or "sleep" or "rsync" or "install" or "ln"
+            or "test" or "curl" or "cat" or "tee" or "tar" or "gzip" or "find" or "date" or "logger")
+            return RunAs($"{program} {WithoutShell(command[words[0].Length..].Trim())}", user, printed);
 
         var path = interpreter ? words[1] : words[0];
         if (!machine.Files.TryGetValue(path, out var script) || script.IsDirectory) return $"Failed at step EXEC spawning {path}: No such file or directory";
@@ -523,6 +587,7 @@ public sealed partial class SimCommands
         var shell = Child(user);
         if (machine.IsRhcsa) shell.Cwd = "/";
         var ran = new SimScriptHost(machine, shell, user, "", Spent).Run(script.Content);
+        printed.Append(ran.Output);
         return ran.Code == 0 ? null : ran.Error.Trim().Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
     }
 
@@ -540,9 +605,10 @@ public sealed partial class SimCommands
             }
     }
 
-    private string? RunAs(string line, string user)
+    private string? RunAs(string line, string user, StringBuilder printed)
     {
         var result = new SimCommands(machine).Run(line, user);
+        printed.Append(result.Output);
         return result.Code == 0 ? null : result.Error.Length > 0 ? result.Error.Trim() : $"{line}: exit status {result.Code}";
     }
 

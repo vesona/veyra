@@ -8,7 +8,7 @@ public sealed partial class SimCommands
 {
     private static int Number(string name, SimMachine? machine) => name switch
     {
-        "root" => 0, "sudo" => 27, "nobody" or "nogroup" => 65534, LabService.User => 998, BackupJob.User => 997, SimMachine.Learner => 1000,
+        "root" => 0, "sudo" => 27, "www-data" => 33, "nobody" or "nogroup" => 65534, LabService.User => 998, BackupJob.User => 997, SimMachine.Learner => 1000,
         TeamShare.Group => 1100, "labuser" => 1001, "labops" => 1002,
         _ when Array.IndexOf(TeamShare.People, name) is >= 0 and var at => 1001 + at,
         // Every other account or group gets a number of its own.

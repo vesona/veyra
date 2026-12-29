@@ -40,29 +40,63 @@ public sealed partial class SimMachine
         }
         foreach (var name in Units.Keys.Where(n => !written.ContainsKey(n) && !(Files.TryGetValue(UnitFolder + n, out var file) && file.Link == "/dev/null")).ToArray())
             Units.Remove(name);
-        foreach (var (name, file) in written)
-        {
-            // Drop-ins come after the unit, so a later setting wins.
-            var text = file + string.Concat(new[] { UnitFolder + name + ".d/", ControlFolder + name + ".d/" }.SelectMany(folder => Files
-                    .Where(f => !f.Value.IsDirectory && f.Key.StartsWith(folder, StringComparison.Ordinal) && f.Key.EndsWith(".conf", StringComparison.Ordinal))
-                    .OrderBy(f => f.Key, StringComparer.Ordinal))
-                .Select(f => $"\n# {f.Key}\n{f.Value.Content}"));
-            Units[name] = (Units.TryGetValue(name, out var unit) ? unit with { Text = text } : new SimUnit(text)) with { Read = file };
-        }
+        foreach (var (name, file) in written) Load(name, file);
+    }
+
+    /// <summary>
+    /// Reads a unit that was written since the last daemon-reload, as systemd does when it is first asked about it. One
+    /// that it has already read stays as it was.
+    /// </summary>
+    public void LoadNewUnit(string name)
+    {
+        if (!Units.ContainsKey(name) && Files.TryGetValue(UnitFolder + name, out var file) && file is { IsDirectory: false, Link: null }) Load(name, file.Content);
+    }
+
+    private void Load(string name, string file)
+    {
+        // Drop-ins come after the unit, so a later setting wins.
+        var text = file + string.Concat(new[] { UnitFolder + name + ".d/", ControlFolder + name + ".d/" }.SelectMany(folder => Files
+                .Where(f => !f.Value.IsDirectory && f.Key.StartsWith(folder, StringComparison.Ordinal) && f.Key.EndsWith(".conf", StringComparison.Ordinal))
+                .OrderBy(f => f.Key, StringComparer.Ordinal))
+            .Select(f => $"\n# {f.Key}\n{f.Value.Content}"));
+        Units[name] = (Units.TryGetValue(name, out var unit) ? unit with { Text = text } : new SimUnit(text)) with { Read = file };
     }
 
     /// <summary>Every ExecStart= line in order. An empty one clears those before it, as in a drop-in.</summary>
-    internal static List<string> ExecStarts(SimUnit unit)
+    internal static List<string> ExecStarts(SimUnit unit, string key = "ExecStart")
     {
         var lines = new List<string>();
-        foreach (var line in unit.Text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("ExecStart=", StringComparison.Ordinal)))
-            if (line["ExecStart=".Length..].Trim() is { Length: > 0 } command) lines.Add(command);
-            else lines.Clear();
+        foreach (var command in Values(unit, key))
+            if (command.Length == 0) lines.Clear();
+            // %% is how a unit writes a plain %. An unknown one such as %{ is passed on as it is.
+            else lines.Add(command.Replace("%%", "%"));
         return lines;
     }
 
-    public static string? Setting(SimUnit unit, string key) => unit.Text.Split('\n').Select(l => l.Trim())
-        .LastOrDefault(l => l.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..].Trim();
+    public static string? Setting(SimUnit unit, string key) => Values(unit, key).LastOrDefault();
+
+    /// <summary>Every value a key is given, in order. As systemd does, a key under the wrong heading is passed over.</summary>
+    private static IEnumerable<string> Values(SimUnit unit, string key)
+    {
+        var (section, home) = ("", HomeOf(key));
+        foreach (var line in unit.Text.Split('\n').Select(l => l.Trim()))
+        {
+            // The text of each drop-in starts with its path, and has headings of its own.
+            if (line.StartsWith("# /", StringComparison.Ordinal) && line.EndsWith(".conf", StringComparison.Ordinal)) section = "";
+            else if (line.StartsWith('[') && line.EndsWith(']')) section = line[1..^1];
+            else if (line.StartsWith(key + "=", StringComparison.Ordinal) && (home is null || section == home)) yield return line[(key.Length + 1)..].Trim();
+        }
+    }
+
+    /// <summary>The heading a key belongs under, for those that are easily put under another.</summary>
+    private static string? HomeOf(string key) => key switch
+    {
+        "ExecStart" or "ExecStartPre" or "User" or "Group" or "Type" or "Restart" or "RestartSec" or "WorkingDirectory" => "Service",
+        "WantedBy" => "Install",
+        "OnCalendar" or "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec" => "Timer",
+        _ => null,
+    };
+
 
     /// <summary>What a running web server of the learner's serves, from where.</summary>
     public sealed record WebServer(string Address, int Port, string Directory, string User);
@@ -71,19 +105,26 @@ public sealed partial class SimMachine
 
     /// <summary>The account a service runs as. DynamicUser=yes makes one up, which has no more rights than nobody.</summary>
     public static string RunsAs(SimUnit unit) => Setting(unit, "User") is { Length: > 0 } user ? user
-        : Setting(unit, "DynamicUser") is "yes" or "true" or "1" or "on" ? "nobody" : "root";
+        : IsOn(Setting(unit, "DynamicUser")) ? "nobody" : "root";
+
+    internal static bool IsOn(string? setting) => setting is "yes" or "true" or "1" or "on";
 
     /// <summary>Reads "python3 -m http.server [--bind A] [--directory D] [PORT]", or returns null for any other command.</summary>
     public static WebServer? WebServerOf(SimUnit unit)
     {
         var command = Setting(unit, "ExecStart") ?? "";
-        // "sh -c '...'" and "env python3" start the same server.
-        if (ShellLine().Match(command) is { Success: true } shell) command = shell.Groups["line"].Value;
+        var home = Setting(unit, "WorkingDirectory") ?? "/";
+        // "sh -c '...'" and "env python3" start the same server, and "cd DIR &&" before it only says where.
+        if (ShellLine().Match(command) is { Success: true } shell)
+        {
+            command = shell.Groups["line"].Value;
+            if (shell.Groups["home"].Success) home = shell.Groups["home"].Value;
+        }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words is ["exec" or "/usr/bin/env" or "/bin/env", ..]) words = words[1..];
         words = [.. words.SelectMany(w => w.StartsWith("--bind=", StringComparison.Ordinal) || w.StartsWith("--directory=", StringComparison.Ordinal) ? w.Split('=', 2) : [w])];
         if (words is not [var python, "-m", "http.server", ..] || python is not ("/usr/bin/python3" or "/bin/python3" or "python3")) return null;
-        var (address, port, directory) = ("0.0.0.0", 8000, Setting(unit, "WorkingDirectory") ?? "/");
+        var (address, port, directory) = ("0.0.0.0", 8000, home);
         for (var i = 3; i < words.Length; i++)
         {
             var next = i + 1 < words.Length ? words[i + 1] : "";
@@ -108,7 +149,7 @@ public sealed partial class SimMachine
             ? (200, found.Content) : (404, "File not found\n");
     }
 
-    [GeneratedRegex(@"\A(/usr)?/bin/(ba)?sh\s+-c\s+(['""])(?<line>[^'"";&|<>$]*)\3\z")]
+    [GeneratedRegex(@"\A(/usr)?/bin/(ba)?sh\s+-c\s+(['""])(?:cd (?<home>/[^\s'"";&|<>$]*) && )?(?<line>[^'"";&|<>$]*)\3\z")]
     private static partial Regex ShellLine();
 
     public bool CanReach(string path, string user)

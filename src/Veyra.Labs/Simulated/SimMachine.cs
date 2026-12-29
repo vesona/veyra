@@ -107,9 +107,9 @@ public sealed partial class SimMachine
     {
         Clock = clock ?? TimeProvider.System;
         CronRanTo = Now;
-        foreach (var dir in new[] { "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/opt", "/home", "/var", "/var/log", "/var/backups", "/srv", "/usr", "/usr/local", "/usr/local/bin", "/tmp", "/root" })
+        foreach (var dir in new[] { "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/opt", "/home", "/var", "/var/log", "/var/backups", "/srv", "/usr", "/usr/local", "/usr/local/bin", "/tmp", "/var/tmp", "/root" })
             Files[dir] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
-        Files["/tmp"].Mode = Octal("1777");
+        Files["/tmp"].Mode = Files["/var/tmp"].Mode = Octal("1777");
         Files["/root"].Mode = Octal("700");
         Files[$"/home/{Learner}"] = new SimFile { IsDirectory = true, Owner = Learner, Group = Learner, Mode = Octal("750"), Modified = Now };
         Put("/etc/hostname", HostName + "\n");

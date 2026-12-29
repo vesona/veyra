@@ -170,20 +170,21 @@ public static partial class CheckCatalog
             {
                 var team = Team();
                 var notes = ProjectNames.TeamNotes(team);
-                return new($"bash -c 'grep -qx \"{ProjectNames.Notes(team).TrimEnd('\n')}\" {notes} && {Members($"[ -w {notes} ]")} && echo yes'", Yes);
+                return new($"bash -c 'grep -qx \"{ProjectNames.Notes(team).TrimEnd('\n')}\" {notes} && {Members($"[ -r {notes} ] && [ -w {notes} ]")} && echo yes'", Yes);
             }
             case "team_notes_private":
             {
                 var team = Team();
-                return new($"bash -c '{Outsider($"[ -r {ProjectNames.TeamNotesSource(team)} ]")}; {Outsider($"[ -r {ProjectNames.TeamNotes(team)} ]")}; echo checked'",
-                    o => Words(o) is var said && said.Contains("checked") && !said.Contains("open"));
+                // Searched as the outsider, in the places a copy is made: whatever it finds is a copy they can read.
+                return new($"sudo -u {Leaver.Name} grep -rlsx \"{ProjectNames.Notes(team).TrimEnd('\n')}\" /srv /tmp /var/tmp; echo checked",
+                    o => o.Trim() == "checked");
             }
             // The team writes it, everyone else only reads it and cannot put anything beside it.
             case "team_published":
             {
                 var file = ProjectNames.Published(Team());
                 var folder = file[..file.LastIndexOf('/')];
-                return new($"bash -c '{Members($"[ -w {file} ]")} && sudo -u {Leaver.Name} bash -c \"[ -r {file} ]\" && echo yes; "
+                return new($"bash -c '{Members($"[ -w {file} ] && [ -w {folder} ]")} && sudo -u {Leaver.Name} bash -c \"[ -r {file} ]\" && echo yes; "
                     + $"{Outsider($"[ -w {file} ]")}; {Outsider($"[ -w {folder} ]")}'",
                     o => Words(o) is var said && said.Contains("yes") && !said.Contains("open"));
             }
@@ -211,13 +212,14 @@ public static partial class CheckCatalog
                 var (data, unit) = (Data(), Unit());
                 var (source, copy, held) = (BackupJob.Source(data), ProjectNames.Copy(data), "/tmp/veyra-export.held");
                 var (earlier, aside) = (ProjectNames.EarlierCopy(data), "/tmp/veyra-earlier.held");
-                return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && sudo cp {source} {held} && sudo truncate -s 0 {source}; "
-                    // The older copy is marked, so that a job which moves the good one over it before looking is caught.
+                return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && sudo systemctl start {unit} && sudo cp {source} {held} && sudo truncate -s 0 {source}; "
+                    // Two good runs come first, so the older copy exists and belongs to the job, not to this check. It is then
+                    // marked, so that a job which moves the good one over it before looking is caught, and put back afterwards.
                     + $"sudo cp {earlier} {aside} 2>/dev/null; echo older | sudo tee {earlier} >/dev/null; "
-                    + $"sudo systemctl start {unit} || echo refused; sudo cmp -s {held} {copy} && echo kept; sudo grep -qx older {earlier} && echo untouched; "
+                    + $"sudo systemctl start {unit} || echo refused; systemctl is-active {unit}; sudo cmp -s {held} {copy} && echo kept; sudo grep -qx older {earlier} && echo untouched; "
                     + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; "
                     + $"sudo test -e {aside} && sudo cp {aside} {earlier} || sudo rm -f {earlier}; sudo rm -f {aside}; sudo systemctl reset-failed {unit}",
-                    o => Words(o) is var said && said.Contains("refused") && said.Contains("kept") && said.Contains("untouched"));
+                    o => Words(o) is var said && said.Contains("refused") && !said.Contains("inactive") && said.Contains("kept") && said.Contains("untouched"));
             }
             case "export_copy_private":
                 return new($"stat -c %a /var/backups/{Data()}", o => o.Trim() is { Length: >= 3 } m && m[^1] == '0');
@@ -228,12 +230,10 @@ public static partial class CheckCatalog
             }
             case "page_from_folder":
             {
-                const string held = "/tmp/veyra-page.held";
-                const string mark = "<!-- veyra-check -->";
                 var page = ProjectNames.LivePage;
-                return new($"sudo cp {page} {held} && echo '{mark}' | sudo tee -a {page} >/dev/null; "
-                    + $"curl -s --max-time 5 http://127.0.0.1:{PortArg()}/index.html; sudo test -s {held} && sudo cp {held} {page}; sudo rm -f {held}",
-                    o => o.Contains(mark, StringComparison.Ordinal));
+                return new($"sudo cp {page} {HeldPage} && echo '{PageMark}' | sudo tee -a {page} >/dev/null; "
+                    + $"curl -s --max-time 5 http://127.0.0.1:{PortArg()}/index.html; sudo test -s {HeldPage} && sudo cp {HeldPage} {page}; sudo rm -f {HeldPage}",
+                    o => o.Contains(PageMark, StringComparison.Ordinal));
             }
             // Every listener on the port is on 127.0.0.1, so no other computer can reach it.
             case "listens_locally":
@@ -286,9 +286,16 @@ public static partial class CheckCatalog
                     && named.Trim() is var user && (user.Length > 0 ? user is not ("root" or "0") : made.Trim() is "yes" or "true" or "1" or "on"));
             // An old copy is overwritten, not removed, so it keeps the owner the job gave it. Later commands say sudo
             // themselves, because a whole VM runs only the first one as root.
+            // The live page gets one more line for a moment, so that a job which copies the page from anywhere else is caught.
             case "site_copy_runs":
-                return new($"systemctl reset-failed {Unit()}; sudo test -f {ProjectNames.PageCopy} && echo stale | sudo tee {ProjectNames.PageCopy} >/dev/null; "
-                    + $"sudo systemctl start {Unit()} && sudo cmp -s {ProjectNames.LivePage} {ProjectNames.PageCopy} && echo yes", LastYes);
+            {
+                var (page, copy) = (ProjectNames.LivePage, ProjectNames.PageCopy);
+                return new($"systemctl reset-failed {Unit()}; sudo test -f {copy} && echo stale | sudo tee {copy} >/dev/null; "
+                    + $"sudo cp {page} {HeldPage} && echo '{PageMark}' | sudo tee -a {page} >/dev/null; "
+                    + $"sudo systemctl start {Unit()} && sudo cmp -s {page} {copy} && echo copied; "
+                    + $"sudo test -s {HeldPage} && sudo cp {HeldPage} {page}; sudo rm -f {HeldPage}",
+                    o => Words(o).Contains("copied"));
+            }
             // A marked copy stands for the night before. The last run leaves real pages in both places again.
             case "site_copy_previous":
                 return KeepsPrevious(Unit(), ProjectNames.LivePage, ProjectNames.PageCopy, ProjectNames.PagePrevious);
@@ -316,14 +323,18 @@ public static partial class CheckCatalog
             case "unit_copies":
             {
                 var data = Data();
-                // The copy is removed first, so only what the service does now can pass.
-                return new($"rm -f {ProjectNames.Copy(data)} && systemctl start {Unit()} && cmp -s {BackupJob.Source(data)} {ProjectNames.Copy(data)} && echo yes", Yes);
+                // An old copy is overwritten, not removed, so that one the job may not replace is noticed here.
+                return new($"systemctl reset-failed {Unit()}; sudo test -f {ProjectNames.Copy(data)} && echo stale | sudo tee {ProjectNames.Copy(data)} >/dev/null; "
+                    + $"sudo systemctl start {Unit()} && sudo cmp -s {BackupJob.Source(data)} {ProjectNames.Copy(data)} && echo yes", LastYes);
             }
             default: return StorageProbe(check);
         }
     }
 
     private const string EarlierCopy = "earlier-copy";
+    // Where a check keeps the served page while a marked line is in it.
+    private const string HeldPage = "/tmp/veyra-page.held";
+    private const string PageMark = "<!-- veyra-check -->";
     private static readonly string EmptyHealthLog = $"sudo test -f {ProjectNames.HealthLog} && echo stale | sudo tee {ProjectNames.HealthLog} >/dev/null";
 
     private static bool LastYes(string output) => output.TrimEnd().Split('\n')[^1].Trim() == "yes";
