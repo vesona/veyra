@@ -103,9 +103,9 @@ public sealed partial class SimCommands
     // Nobody takes away a file marked i or a, anything in such a folder, or a swap file that is in use.
     private bool Stuck(string path, string user)
     {
-        if (!machine.IsRhcsa) return false;
         machine.Files.TryGetValue(path, out var file);
         machine.Files.TryGetValue(Parent(path), out var folder);
+        // chattr and swap are the practice server's; the sticky bit, as on /tmp, works everywhere.
         if (file?.Attributes.AsSpan().ContainsAny('i', 'a') == true || folder?.Attributes.AsSpan().ContainsAny('i', 'a') == true) return true;
         if (machine.ActiveSwap().Contains(path)) return true;
         return user != "root" && folder is not null && file is not null && (folder.Mode & Sticky) != 0 && folder.Owner != user && file.Owner != user;

@@ -29,6 +29,9 @@ public sealed partial class SimMachine
     {
         var rule = allowed.Split(' ', 2);
         var asked = command.Split(' ', 2);
+        // /bin is a link to /usr/bin on Ubuntu, so either spelling names the same program.
+        static string Full(string path) => path.StartsWith("/bin/", StringComparison.Ordinal) ? "/usr" + path : path;
+        (rule[0], asked[0]) = (Full(rule[0]), Full(asked[0]));
         static bool Like(string pattern, string text, string any) => Regex.IsMatch(text,
             @"\A" + Regex.Escape(pattern).Replace(@"\*", any).Replace(@"\?", ".") + @"\z", RegexOptions.None, TimeSpan.FromSeconds(1));
         return Like(rule[0], asked[0], "[^/]*") && (rule.Length == 1 || asked.Length == 2 && Like(rule[1], asked[1], ".*"));
@@ -84,6 +87,8 @@ public sealed partial class SimCommands
                 .Where(l => l.Split(' ', '\t') is [var who, _, ..] && (who == target
                     || who.StartsWith('%') && machine.GroupsOf(target).Contains(who[1..]))).ToList();
             if (machine.GroupsOf(target).Contains("sudo")) rules.Add("%sudo ALL=(ALL:ALL) ALL");
+            // As sudo prints them: the part after the "=", with "(ALL:ALL)" spread out.
+            rules = rules.Select(r => r[(r.IndexOf('=') + 1)..].Trim().Replace("(ALL:ALL)", "(ALL : ALL)", StringComparison.Ordinal)).ToList();
             return new Result(rules.Count == 0 ? $"User {target} is not allowed to run sudo on {machine.Name}.\n"
                 : $"User {target} may run the following commands on {machine.Name}:\n" + Join(rules.Select(r => "    " + r)));
         }
