@@ -233,6 +233,8 @@ public sealed partial class SimCommands
             else if (args[i] is "-L" && i + 1 < args.Count) rest.Add("LABEL=" + args[++i]);
             else rest.Add(args[i]);
 
+        // Said after something was mounted from a table that systemd has not read yet.
+        string FstabHint() => machine.FstabChangedSinceRead() ? "mount: (hint) your fstab has been modified, but systemd still uses\n       the old version; use 'systemctl daemon-reload' to reload.\n" : "";
         if (all)
         {
             var errors = new StringBuilder(string.Concat(UnreadableLines(listed).Select(n => $"mount: {table}: parse error at line {n} -- ignored\n")));
@@ -250,7 +252,8 @@ public sealed partial class SimCommands
             var full = one.Contains('=') ? one : Full(one);
             var entry = SimMachine.ReadFstab(listed).LastOrDefault(e => e.Folder == full || e.Spec == one || (disks.Resolve(e.Spec) is { Length: > 0 } d && d == disks.Resolve(full)));
             if (entry is null) return Fail($"mount: {one}: can't find in /etc/fstab.");
-            return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32) : new Result("");
+            var there = machine.Mounted().Count;
+            return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32) : new Result("", 0, machine.Mounted().Count > there ? FstabHint() : "");
         }
         if (rest is not [var source, var target]) return Fail("mount: bad usage\nTry 'mount --help' for more information.");
         var folder = Full(target);

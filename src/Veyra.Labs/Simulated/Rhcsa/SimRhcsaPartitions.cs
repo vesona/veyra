@@ -179,7 +179,7 @@ public sealed partial class SimCommands
         var others = disk.Parts.Where(p => p != self).ToList();
         if (!others.Any(p => first <= p.End && last >= p.Start)) return (first, last);
         if (self is not null) { output.Append("Error: Can't have overlapping partitions.\n"); return null; }
-        string Shown(long sector) => $"{sector * 512 / 1e6:0}MB";
+        string Shown(long sector) => PartedSize(sector * 512, "");
         // The nearest free place: the part of the asked stretch that is free, or else one sector next to it.
         var free = new List<(long From, long To)>();
         var next = 2048L;
@@ -392,7 +392,7 @@ public sealed partial class SimCommands
                     if (type.Length == 0) return $"Failed to parse type '{code}'\n\n";
                     var was = TypeName(p.Type);
                     p.Type = type;
-                    return $"\nChanged type of partition '{was}' to '{TypeName(type)}'.\n\n";
+                    return $"{(Chosen.Parts.Count > 1 ? "\n" : "")}Changed type of partition '{was}' to '{TypeName(type)}'.\n\n";
                 }));
                 case "w": return WriteOut();
                 case "q":

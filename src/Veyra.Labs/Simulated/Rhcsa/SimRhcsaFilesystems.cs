@@ -204,7 +204,7 @@ public sealed partial class SimCommands
         long perGroup = sig.SmallBlocks ? 8192 : 32768;
         var groups = Math.Max(1, (blocks + perGroup - 1) / perGroup);
         // One inode for every 16 KiB, or every 4 KiB on a small filesystem, in whole blocks of the inode table.
-        var each = Math.Ceiling((double)bytes / (sig.SmallBlocks ? 4096 : 16384) / groups);
+        var each = Math.Ceiling((double)(blocks * sig.BlockKiB * 1024 / (sig.SmallBlocks ? 4096 : 16384)) / groups);
         var step = sig.SmallBlocks ? 8 : 16;
         return (blocks, (long)Math.Ceiling(each / step) * step * groups, perGroup);
     }

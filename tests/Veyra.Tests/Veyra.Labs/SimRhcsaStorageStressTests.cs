@@ -96,6 +96,15 @@ public sealed class SimRhcsaStorageStressTests
     }
 
     [Fact]
+    public void Swap_keeps_its_size_when_its_volume_grows_until_it_is_made_again()
+    {
+        SimulatedLab lab = Server(GroupOnBoth, "lvcreate -L 500M -n swap data", "mkswap /dev/data/swap", "lvextend -L 1G data/swap", "swapon /dev/data/swap");
+        Said(lab, "swapon --show").Should().Contain("/dev/dm-0 partition 500M");
+        AsRoot(lab, "swapoff /dev/data/swap", "mkswap /dev/data/swap", "swapon /dev/data/swap");
+        Said(lab, "swapon --show").Should().Contain("/dev/dm-0 partition 1G");
+    }
+
+    [Fact]
     public void Lvremove_takes_several_names()
     {
         SimulatedLab lab = Server(GroupOnBoth, "lvcreate -L 100M -n one data", "lvcreate -L 100M -n two data", "lvremove -y data/one data/two");
@@ -256,6 +265,14 @@ public sealed class SimRhcsaStorageStressTests
         Said(lab, "cat /two/note").Should().Contain("kept");
         AsRoot(lab, "echo new > /two/more", "umount /two");
         Said(lab, "cat /one/more /one/note").Should().Contain("new").And.Contain("kept");
+    }
+
+    [Fact]
+    public void Mount_reminds_of_daemon_reload_after_fstab_was_changed()
+    {
+        SimulatedLab lab = Server("mkfs.xfs /dev/vdb", "echo '/dev/vdb /mnt xfs defaults 0 0' >> /etc/fstab");
+        Said(lab, "mount /mnt").Should().Contain("mount: (hint) your fstab has been modified, but systemd still uses");
+        Said(lab, "umount /mnt; systemctl daemon-reload; mount /mnt").Should().NotContain("(hint)");
     }
 
     [Fact]

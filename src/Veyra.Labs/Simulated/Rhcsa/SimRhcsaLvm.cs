@@ -132,6 +132,7 @@ public sealed partial class SimCommands
         if (disks.GroupOfPv(device) is { } owner)
             return Fail(joining is null ? $"  Can't initialize physical volume \"{named}\" of volume group \"{owner.Name}\" without -ff\n  {named}: physical volume not initialized."
                 : $"  Physical volume '{named}' is already in volume group '{owner.Name}'\n  Unable to add physical volume '{named}' to volume group '{joining}'\n  {named}: physical volume not initialized.", 5);
+        if (disks.FindLv(device) is not null) return Fail($"  Cannot use {named}: device is an LV", 5);
         if (disks.FindDisk(device) is { Table: not "none" }) return Fail($"  Cannot use {named}: device is partitioned", 5);
         if (Held(disks, device)) return Fail($"  Can't open {named} exclusively.  Mounted filesystem?\n  Can't open {named} exclusively.  Mounted filesystem?\n  Error opening device {named} for reading at 0 length 4096.\n  Cannot use {named}: device has a signature", 5);
         return null;
@@ -583,8 +584,13 @@ public sealed partial class SimCommands
         var extents = Extents(disks, vg, o, 0, rounding, out var relative, out _);
         if (extents < 0 || relative) return Fail("  Invalid argument for --size: " + (o.Values.GetValueOrDefault('L') ?? o.Values.GetValueOrDefault('l')) + "\n  Error during parsing of command line.", 3);
         // More than all of the free space means all of it, when it was asked for as a share.
-        if (o.Values.GetValueOrDefault('l')?.EndsWith("%FREE", StringComparison.OrdinalIgnoreCase) == true) extents = Math.Min(extents, disks.VgFree(vg));
-        if (extents == 0) return Fail("  Calculated size of logical volume is 0 extents. Needs to be larger.", 5);
+        if (o.Values.GetValueOrDefault('l') is { } share && share.Contains('%') && extents > disks.VgFree(vg))
+        {
+            extents = disks.VgFree(vg);
+            if (share.EndsWith("%VG", StringComparison.OrdinalIgnoreCase))
+                rounding.Append($"  Reducing {share} to remaining free space {LvmSize(extents * vg.ExtentMiB * DiskSet.MiB, true).Trim()} in VG.\n");
+        }
+        if (extents == 0) return Fail(rounding + "  Calculated size of logical volume is 0 extents. Needs to be larger.", 5);
         if (extents > disks.VgFree(vg)) return Fail($"{rounding}  Volume group \"{vg.Name}\" has insufficient free space ({disks.VgFree(vg)} extents): {extents} required.", 5);
         var made = new DiskSet.Lv { Name = name };
         vg.Lvs.Add(made);
@@ -690,8 +696,6 @@ public sealed partial class SimCommands
             said.Append($"  New size ({target} extents) matches existing size ({lv.Extents} extents).\n");
             if (!resize) return Fail(said + "  No size change.", 5);
         }
-        if (target - lv.Extents > disks.VgFree(vg))
-            return Fail($"{said}  Insufficient free space: {target - lv.Extents} extents needed, but only {disks.VgFree(vg)} available", 5);
         return target >= lv.Extents ? Grow(disks, vg, lv, sig, resize, target, said, o, stdin) : Shrink(disks, vg, lv, sig, resize, target, said, o, stdin);
     }
 
@@ -713,8 +717,12 @@ public sealed partial class SimCommands
             }
             else if (mounted is null) said.Append("  File system fsck will be run before extend.\n");
         }
+        // LVM looks at the filesystem first, and only then for room.
+        if (target - lv.Extents > disks.VgFree(vg) && questions.Count == 0)
+            return Fail($"{said}  Insufficient free space: {target - lv.Extents} extents needed, but only {disks.VgFree(vg)} available", 5);
         return AskAll(questions, o.Flags.Contains('y'), stdin, asked =>
         {
+            if (target - lv.Extents > disks.VgFree(vg)) return Fail($"{asked}  Insufficient free space: {target - lv.Extents} extents needed, but only {disks.VgFree(vg)} available", 5);
             var size = LvmSize(target * extent, true);
             said.Insert(0, asked).Append(target == lv.Extents ? $"  Size of logical volume {device} unchanged from {size} ({target} extents).\n"
                 : $"  Size of logical volume {device} changed from {LvmSize(lv.Extents * extent, true)} ({lv.Extents} extents) to {size} ({target} extents).\n");
