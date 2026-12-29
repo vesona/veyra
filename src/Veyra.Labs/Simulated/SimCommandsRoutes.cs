@@ -67,23 +67,33 @@ public sealed partial class SimCommands
         };
     }
 
-    private Result Netplan(List<string> args, string user)
+    private Result RunNetplan(List<string> args, string user)
     {
-        if (!machine.HasRoutes || args is not ["apply"]) return Fail("The simulated server has netplan apply only.");
-        if (user != "root") return Fail("ERROR: netplan apply needs to be run as root.");
+        if (!machine.HasRoutes || args is not (["apply"] or ["generate"]))
+            return Fail("The simulated server has netplan generate and netplan apply only.");
+        if (user != "root") return Fail($"ERROR: netplan {args[0]} needs to be run as root.");
         var files = machine.Files.Where(f => f.Key.StartsWith("/etc/netplan/", StringComparison.Ordinal) && f.Key.EndsWith(".yaml", StringComparison.Ordinal))
             .OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
         var routes = new List<RouteLab.Route>();
         foreach (var (path, file) in files)
         {
-            var (read, error) = RouteLab.Read(file.Content);
-            if (error is not null) return Fail($"{path}: {error}", 78);
+            var (read, problem) = Environments.Netplan.Routes(file.Content);
+            if (problem is not null) return Fail(Shown(path, file.Content, problem));
             routes.AddRange(read);
         }
+        if (args[0] == "generate") return new Result("");
         if (routes.FirstOrDefault(r => RouteLab.NextHop([], r.Via) != "") is { } far)
             return Fail($"RTNETLINK answers: Nexthop has invalid gateway ({far.Via})");
         machine.Routes = [.. routes.DistinctBy(r => RouteLab.Prefix(r.To))];
         return new Result("");
+    }
+
+    // As netplan shows it: the place, then the line with a mark under the column.
+    private static string Shown(string path, string content, Yaml.Problem problem)
+    {
+        var lines = content.Split('\n');
+        var line = problem.Line <= lines.Length ? lines[problem.Line - 1] : "";
+        return $"{path}:{problem.Line}:{problem.Column}: {problem.Message}:\n{line}\n{new string(' ', problem.Column - 1)}^";
     }
 
     private Result RoutedPing(string name, string address, int count, string header)

@@ -23,9 +23,17 @@ public sealed partial class SimMachine
         {
             "missing" => [internet],
             "default" => [new("default", RouteLab.Office), office],
+            "indent" => [internet, office],
             _ => [internet, office, new(RouteLab.FileServer + "/32", RouteLab.Internet)],
         };
-        Put(RouteLab.Netplan, RouteLab.Yaml(routes), "root", "root", "600");
+        var file = RouteLab.Yaml(routes);
+        if (step.Args["fault"] == "indent")
+        {
+            // The office route was added by hand with one line too deep, so netplan refused the file and nothing changed.
+            file = file.Replace($"          via: {RouteLab.Office}", $"            via: {RouteLab.Office}", StringComparison.Ordinal);
+            routes = [internet];
+        }
+        Put(RouteLab.NetplanFile, file, "root", "root", "600");
         Routes = routes;
     }
 }
