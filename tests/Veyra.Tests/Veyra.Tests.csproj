@@ -14,6 +14,9 @@
     <ProjectReference Include="../../src/Veyra.Cli/Veyra.Cli.csproj" />
     <ProjectReference Include="../../src/Veyra.Gui/Veyra.Gui.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Veyra.Labs/RealShellCases.txt" LogicalName="RealShellCases.txt" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />

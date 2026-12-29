@@ -68,11 +68,6 @@ public sealed class SimScriptingLimitTests
     [InlineData("if [[ a == a ]]; then echo yes; else echo no; fi")]
     [InlineData("for f in a.txt; do echo ${f%.txt}; done")]
     [InlineData("for i in 1; do echo $i; done | wc -l")]
-    [InlineData("echo a | awk '{match($0,\"a\"); print}'")]
-    [InlineData("echo a | awk '{NF=0; print}'")]
-    [InlineData("echo a | awk 'BEGIN {ORS=\";\"} {print}'")]
-    [InlineData("echo a | awk '{printf \"%x\", 10}'")]
-    [InlineData("echo a | awk '{print FNR}'")]
     public void Line_ThatIsNotSupported_SaysSoAndPrintsNothing(string line)
     {
         SimCommands.Result result = Shell().Run(line);
@@ -90,6 +85,11 @@ public sealed class SimScriptingLimitTests
     [Theory]
     [InlineData("if true; then exit 3; fi; echo after", "")]
     [InlineData("sh -c 'echo a; false || exit 1; echo b'", "a\n")]
+    [InlineData("echo a | awk '{match($0,\"a\"); print RSTART}'", "1\n")]
+    [InlineData("echo a | awk '{NF=0; print}'", "\n")]
+    [InlineData("echo a | awk 'BEGIN {ORS=\";\"} {print}'", "a;")]
+    [InlineData("echo a | awk '{printf \"%x\", 10}'", "a")]
+    [InlineData("echo a | awk '{print FNR}'", "1\n")]
     [InlineData("echo 'x' | awk 'z == 0 {print \"blank\"}'", "blank\n")]
     [InlineData("echo | awk '$1 == 0 {print \"blank\"}'", "")]
     [InlineData("if ! grep -q zzz /etc/hostname; then echo missing; fi", "missing\n")]
