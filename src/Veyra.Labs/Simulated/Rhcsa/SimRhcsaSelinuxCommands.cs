@@ -8,7 +8,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimCommands
 {
     internal static readonly string[] RhcsaSelinuxNames =
-        ["ausearch", "chcon", "fixfiles", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "sestatus", "setenforce", "setsebool"];
+        ["ausearch", "chcon", "fixfiles", "getenforce", "getsebool", "matchpathcon", "restorecon", "semanage", "semodule", "sestatus", "setenforce", "setsebool"];
 
     private Result? RhcsaSelinux(string command, List<string> args, string stdin, string user) => command switch
     {
@@ -24,6 +24,7 @@ public sealed partial class SimCommands
         "chcon" => Chcon(args, user),
         "matchpathcon" => MatchPathCon(args),
         "semanage" => Semanage(args, user),
+        "semodule" => Semodule(args, user),
         "ausearch" => AuSearch(args, user),
         "id" when args is ["-Z"] => new Result("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n"),
         "ps" when args.Any(a => a.Contains('Z')) => PsContexts(),

@@ -434,4 +434,50 @@ public sealed class SimRhcsaCompareTests
         shell.Run("ls -Z /etc/hosts /etc/shadow").Output.Should().Be("system_u:object_r:net_conf_t:s0 /etc/hosts\n  system_u:object_r:shadow_t:s0 /etc/shadow\n");
         shell.Run("ls -lZ /etc/hosts /etc/shadow").Output.Should().Contain("system_u:object_r:shadow_t:s0   ");
     }
+
+    [Fact]
+    public void Rsyslog_follows_rules_in_the_old_and_the_new_form()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("grep -v '^#' /etc/rsyslog.conf | grep -c /var/log").Output.Should().Be("6\n");
+        shell.Run("echo 'local3.* /var/log/old.log' > /etc/rsyslog.d/a.conf; echo 'local4.err action(type=\"omfile\" file=\"/var/log/new.log\")' > /etc/rsyslog.d/b.conf; systemctl restart rsyslog");
+        shell.Run("logger -p local3.info one; logger -p local4.err two; logger -p local4.info three; logger -p cron.info four");
+        shell.Run("true");
+        shell.Run("cat /var/log/old.log").Output.Should().EndWith("one\n");
+        shell.Run("cat /var/log/new.log").Output.Should().EndWith("two\n").And.NotContain("three");
+        shell.Run("cat /var/log/cron").Output.Should().Contain("four\n");
+    }
+
+    [Theory]
+    [InlineData("tree t", "t\n├── a\n│   ├── lx -> x\n│   └── x\n└── c\n    └── y\n\n3 directories, 3 files\n")]
+    [InlineData("tree -L 1 t", "t\n├── a\n└── c\n\n3 directories, 0 files\n")]
+    [InlineData("tree -pug --noreport t/c", "[drwxr-xr-x root     root    ]  t/c\n└── [-rw-r--r-- root     root    ]  y\n")]
+    [InlineData("tree -P 'x*' -f t", "t\n├── t/a\n│   └── t/a/x\n└── t/c\n\n3 directories, 1 file\n")]
+    [InlineData("tree -d t", "t\n├── a\n└── c\n\n3 directories\n")]
+    public void Tree_draws_what_the_real_one_draws(string line, string drawn)
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("dnf -y -q install tree; cd /tmp; mkdir -p t/a t/c; touch t/a/x t/c/y; ln -s x t/a/lx");
+        shell.Run(line).Output.Should().Be(drawn);
+    }
+
+    [Fact]
+    public void Shared_memory_is_empty_after_a_restart()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("echo a > /dev/shm/x; ls /dev/shm").Output.Should().Be("x\n");
+        lab.Machine.Reboot();
+        shell.Run("ls -ld /dev/shm; ls /dev/shm").Output.Should().StartWith("drwxrwxrwt").And.NotContain("x\n");
+    }
+
+    [Fact]
+    public void Semodule_lists_the_modules_of_the_policy()
+    {
+        SimCommands shell = OnPracticeServer();
+        shell.Run("semodule -l | wc -l").Output.Should().Be("365\n");
+        shell.Run("semodule -l | head -2").Output.Should().Be("abrt\naccountsd\n");
+        shell.Run("semodule -r nosuch").Code.Should().Be(1);
+    }
 }

@@ -78,7 +78,7 @@ public sealed partial class SimMachine
         SetUpDocuments();
         SetUpEveryday();
         // Anyone may make files there, and only takes away their own.
-        foreach (var folder in (string[])["/tmp", "/var/tmp"])
+        foreach (var folder in (string[])["/tmp", "/var/tmp", "/dev/shm"])
         {
             if (!Files.ContainsKey(folder)) Put(folder + "/.keep", "");
             Files.Remove(folder + "/.keep");
@@ -122,7 +122,8 @@ public sealed partial class SimMachine
         var boots = Boots + 1;
         RememberMounts();
         UnmountAllNetwork();
-        foreach (var path in Files.Keys.Where(p => p.StartsWith("/run/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
+        // Both are kept in memory only.
+        foreach (var path in Files.Keys.Where(p => p.StartsWith("/run/", StringComparison.Ordinal) || p.StartsWith("/dev/shm/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
         SetBootStage("");
         Put("/var/lib/veyralab/boots", $"{boots}\n");
         var config = Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "";
