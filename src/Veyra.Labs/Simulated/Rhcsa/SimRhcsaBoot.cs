@@ -189,7 +189,7 @@ public sealed partial class SimCommands
         var at = args.IndexOf("-o");
         var output = at >= 0 && at + 1 < args.Count ? Full(args[at + 1]) : null;
         if (output is null) return new Result($"set timeout={machine.GrubValue("GRUB_TIMEOUT")}\nblscfg\n");
-        if (output != SimMachine.GrubConfig)
+        if (output is not (SimMachine.GrubConfig or "/etc/grub2.cfg"))
             return Fail($"Running `grub2-mkconfig -o {output}' will not change how this server starts. Its menu is {SimMachine.GrubConfig}.");
         machine.WriteGrubConfig(args.Contains("--update-bls-cmdline"));
         return new Result("", 0, "Generating grub configuration file ...\nAdding boot menu entry for UEFI Firmware Settings ...\ndone\n");
@@ -260,7 +260,12 @@ public sealed partial class SimCommands
                         if (!Has("chroot")) return new Result("", 1, "sh: passwd: command not found\n");
                         return !Has("rw") ? new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1)
                             : At("New password: \n", "pw1");
-                    case "touch" when args is ["/.autorelabel"] && Has("chroot") || args is ["/sysroot/.autorelabel"]:
+                    case "cd":
+                        if (args is ["/"] or ["/sysroot"]) stage.Remove("away");
+                        else if (!stage.Contains("away")) stage.Add("away");
+                        return At("");
+                    case "touch" when args is ["/.autorelabel"] && Has("chroot") || args is [".autorelabel"] && Has("chroot") && !Has("away")
+                        || args is ["/sysroot/.autorelabel"]:
                         return Has("rw") ? At("", "relabel") : new Result("", 1, "touch: cannot touch '/.autorelabel': Read-only file system\n");
                     case "getenforce": return new Result("", 127, "sh: getenforce: command not found\n");
                     case "exit" or "logout":

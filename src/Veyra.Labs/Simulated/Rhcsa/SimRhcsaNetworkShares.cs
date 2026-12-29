@@ -55,6 +55,9 @@ public sealed partial class SimMachine
         var (host, path) = (source[..colon], source[(colon + 1)..].TrimEnd('/'));
         if (!Files.TryGetValue(target, out var folder) || !folder.IsDirectory) return $"mount.nfs: mount point {target} does not exist";
         if (NetworkMounts().Any(m => m.Target == target)) return $"mount.nfs: {target} is busy or already mounted";
+        // A word mount does not know stops the whole line, as on a real server.
+        if (options.Split(',', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(o => !NfsOption(o)) is { } unknown)
+            return $"mount.nfs: an incorrect mount option was specified: {unknown}";
         if (Lookup(host) is not { } found) return $"mount.nfs: Failed to resolve server {host}: Name or service not known";
         if (PeerAt(found.Address) is not { } server) return $"mount.nfs: No route to host for {source} on {target}";
         if (!server.IsUnitActive("nfs-server.service")) return $"mount.nfs: Connection refused for {source} on {target}";
@@ -117,12 +120,38 @@ public sealed partial class SimMachine
         .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         .Where(w => w.Length >= 3 && w[2] is "nfs" or "nfs4").Select(w => (w[0], w[1].TrimEnd('/'), w.Length > 3 ? w[3] : "defaults"));
 
+    private static bool NfsOption(string option) => option.Split('=')[0] is "defaults" or "ro" or "rw" or "noexec" or "exec" or "nosuid" or "suid"
+        or "nodev" or "dev" or "noatime" or "atime" or "relatime" or "nodiratime" or "sync" or "async" or "nofail" or "noauto" or "auto" or "_netdev"
+        or "user" or "users" or "nouser" or "vers" or "nfsvers" or "minorversion" or "sec" or "soft" or "softerr" or "hard" or "rsize" or "wsize"
+        or "timeo" or "retrans" or "retry" or "proto" or "tcp" or "port" or "intr" or "nointr" or "ac" or "noac" or "acregmin" or "acregmax"
+        or "lookupcache" or "nosharecache" or "fsc" or "bg" or "fg" or "lock" or "nolock" or "context"
+        || option.StartsWith("x-", StringComparison.Ordinal);
+
+    // The NFS shares that systemd mount units name. A unit is called after the folder it mounts.
+    private IEnumerable<(string Unit, string Source, string Target, string Options)> NfsUnits()
+    {
+        foreach (var unit in UnitNamesOnDisk().Where(u => u.EndsWith(".mount", StringComparison.Ordinal)))
+        {
+            var lines = (Files.GetValueOrDefault(UnitFileOf(unit) ?? "")?.Content ?? "").Split('\n').Select(l => l.Trim().Split('=', 2))
+                .Where(w => w.Length == 2).GroupBy(w => w[0].Trim()).ToDictionary(g => g.Key, g => g.Last()[1].Trim());
+            var target = lines.GetValueOrDefault("Where", "").TrimEnd('/');
+            if (lines.GetValueOrDefault("Type") is "nfs" or "nfs4" && unit == target.TrimStart('/').Replace('/', '-') + ".mount")
+                yield return (unit, lines.GetValueOrDefault("What", ""), target, lines.GetValueOrDefault("Options", "defaults"));
+        }
+    }
+
     // What a start does with shares: the ones in /etc/fstab, once the network is up.
     private void BootRemoteMounts()
     {
         foreach (var (source, target, options) in NfsFstab().ToList())
             if (!options.Split(',').Contains("noauto") && NetworkMounts().All(m => m.Target != target) && MountNfs(source, target, options) is { } why)
                 Log("mount", why);
+        foreach (var (unit, source, target, options) in NfsUnits().Where(u => IsUnitEnabled(u.Unit)).ToList())
+        {
+            // systemd makes the folder a mount unit names.
+            if (!Files.ContainsKey(target)) Files[target] = new SimFile { IsDirectory = true, Owner = "root", Group = "root", Mode = Octal("755"), Modified = Now };
+            if (NetworkMounts().All(m => m.Target != target) && MountNfs(source, target, options) is { } why) Log("mount", why);
+        }
         // autofs started before the network; its mount points are made now.
         if (IsUnitActive("autofs.service")) StartAutofs();
     }
@@ -254,7 +283,8 @@ public sealed partial class SimMachine
         var target = args["target"];
         bool From(string source) => SameShare(source, args["source"]);
         if (type == "rhcsa_network_mounted")
-            return NetworkMounts().Any(m => m.Target == target && From(m.Source)) && NfsFstab().Any(f => f.Target == target && From(f.Source));
+            return NetworkMounts().Any(m => m.Target == target && From(m.Source))
+                && (NfsFstab().Any(f => f.Target == target && From(f.Source)) || NfsUnits().Any(u => u.Target == target && From(u.Source) && IsUnitEnabled(u.Unit)));
         // After a restart nothing is mounted until it is used.
         if (!IsUnitEnabled("autofs.service") || NfsFstab().Any(f => f.Target == target) || NetworkMounts().Any(m => m.Target == target)) return false;
         Automount(target + "/.");

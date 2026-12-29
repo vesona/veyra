@@ -369,6 +369,9 @@ public sealed partial class SimCommands
                 return Fail($"Error: invalid <setting>.<property> '{property}'.", 2);
             var (setting, key) = (parts[0], parts[1]);
             var known = setting == "connection" ? ["id", "interface-name", "autoconnect", "autoconnect-priority"] : IpKeys;
+            // nmcli takes any beginning of a name that fits one property only.
+            if (!known.Contains(key) && known.Where(k => k.StartsWith(key, StringComparison.Ordinal)).ToList() is [var whole])
+                (key, property) = (whole, $"{setting}.{whole}");
             if (!known.Contains(key)) return Fail($"Error: invalid property '{key}': '{key}' not among [{string.Join(", ", known)}].", 2);
             var six = setting == "ipv6";
             string Bad(string what) => $"Error: failed to modify {property}: {what}.";

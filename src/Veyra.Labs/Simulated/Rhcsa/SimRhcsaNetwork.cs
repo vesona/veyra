@@ -66,6 +66,7 @@ public sealed partial class SimMachine
             foreach (var device in Interfaces)
                 if (Profiles().Where(p => Fits(p, device) && p.GetValueOrDefault("connection.autoconnect") != "no")
                     .OrderByDescending(p => int.TryParse(p.GetValueOrDefault("connection.autoconnect-priority"), out var n) ? n : 0)
+                    .ThenByDescending(p => Uses().IndexOf(p.GetValueOrDefault("connection.uuid") ?? ""))
                     .FirstOrDefault(p => ProfileError(p) is null) is { } chosen)
                     Activate(chosen, device);
         WriteResolvConf();
@@ -176,9 +177,18 @@ public sealed partial class SimMachine
         var snapshot = new StringBuilder();
         foreach (var (key, value) in profile) snapshot.Append($"{key}={value}\n");
         Put(ActiveLinks + device, snapshot.ToString());
+        RememberUse(profile.GetValueOrDefault("connection.uuid") ?? "");
         Log("NetworkManager", $"<info>  device ({device}): Activation: successful, device activated.");
         WriteResolvConf();
     }
+
+    private const string ProfileUses = "/var/lib/NetworkManager/timestamps";
+
+    // The profiles in the order they were last connected, the latest last. At a start the latest one wins.
+    private void RememberUse(string uuid) =>
+        Put(ProfileUses, string.Concat(Uses().Where(u => u != uuid).Append(uuid).Select(u => u + "\n")), mode: "600");
+
+    private List<string> Uses() => (Files.GetValueOrDefault(ProfileUses)?.Content ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
 
     internal void Deactivate(string device)
     {
