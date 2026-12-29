@@ -484,7 +484,7 @@ public sealed partial class SimCommands
         MakeUnitFolders(unit, user);
         var printed = new StringBuilder();
         // What has to go well before the program itself starts.
-        if (RunLines(SimMachine.ExecStarts(unit, "ExecStartPre"), user, printed) is { } early) return early;
+        if (RunProtected(unit, SimMachine.ExecStarts(unit, "ExecStartPre"), user, printed) is { } early) return early;
         if (SimMachine.WebServerOf(unit) is { } server)
         {
             if (oneShot) return "A web server never finishes, so Type=oneshot would wait for it for ever.";
@@ -495,7 +495,7 @@ public sealed partial class SimCommands
                 && machine.CanReach(server.Directory + "/", user) ? null : $"FileNotFoundError or PermissionError: {server.Directory}";
         }
 
-        var failure = RunLines(commands, user, printed);
+        var failure = RunProtected(unit, commands, user, printed);
         KeepOutput(unit, printed.ToString());
         return failure;
     }
@@ -509,6 +509,39 @@ public sealed partial class SimCommands
             if (ExecFault(line.TrimStart('-'), user, printed) is { } fault && !mayFail) return fault;
         }
         return null;
+    }
+
+    /// <summary>
+    /// DynamicUser=yes and ProtectSystem=strict show the service a read-only disk, apart from its own folders and what
+    /// ReadWritePaths= names. What it wrote anywhere else is put back, and counts as a failed write.
+    /// </summary>
+    private string? RunProtected(SimUnit unit, List<string> commands, string user, StringBuilder printed)
+    {
+        var protectedDisk = SimMachine.IsOn(SimMachine.Setting(unit, "DynamicUser")) || SimMachine.Setting(unit, "ProtectSystem") == "strict";
+        if (!protectedDisk) return RunLines(commands, user, printed);
+
+        string[] open = ["/tmp", "/var/tmp", .. Named("ReadWritePaths", ""), .. Named("LogsDirectory", "/var/log/"), .. Named("StateDirectory", "/var/lib/")];
+        var before = machine.Files.ToDictionary(f => f.Key, f => (File: f.Value, f.Value.Content), StringComparer.Ordinal);
+        var failure = RunLines(commands, user, printed);
+        string? refused = null;
+        foreach (var (path, file) in machine.Files.ToArray())
+            if (!Writable(path) && (!before.TryGetValue(path, out var was) || was.File != file || was.Content != file.Content))
+            {
+                refused ??= path;
+                machine.Files.Remove(path);
+            }
+        foreach (var (path, was) in before)
+            if (!Writable(path) && !machine.Files.ContainsKey(path))
+            {
+                refused ??= path;
+                was.File.Content = was.Content;
+                machine.Files[path] = was.File;
+            }
+        return refused is null ? failure : $"{refused}: Read-only file system";
+
+        bool Writable(string path) => open.Any(o => path == o || path.StartsWith(o + "/", StringComparison.Ordinal));
+        IEnumerable<string> Named(string key, string root) => (SimMachine.Setting(unit, key) ?? "")
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => root + p.TrimStart('-', '+').TrimEnd('/'));
     }
 
     // StandardOutput= can send what a service prints to a file, which systemd opens as root.

@@ -105,7 +105,9 @@ public sealed partial class SimMachine
 
     /// <summary>The account a service runs as. DynamicUser=yes makes one up, which has no more rights than nobody.</summary>
     public static string RunsAs(SimUnit unit) => Setting(unit, "User") is { Length: > 0 } user ? user
-        : Setting(unit, "DynamicUser") is "yes" or "true" or "1" or "on" ? "nobody" : "root";
+        : IsOn(Setting(unit, "DynamicUser")) ? "nobody" : "root";
+
+    internal static bool IsOn(string? setting) => setting is "yes" or "true" or "1" or "on";
 
     /// <summary>Reads "python3 -m http.server [--bind A] [--directory D] [PORT]", or returns null for any other command.</summary>
     public static WebServer? WebServerOf(SimUnit unit)

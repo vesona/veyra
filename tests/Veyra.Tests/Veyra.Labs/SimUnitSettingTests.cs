@@ -67,6 +67,17 @@ public sealed class SimUnitSettingTests
         shell.Run("sudo cat /tmp/log").Output.Should().Be("hello\nhello\n");
     }
 
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("ReadWritePaths=/srv/out\n", true)]
+    public void A_made_up_account_sees_a_read_only_disk(string setting, bool written)
+    {
+        SimCommands shell = Shell($"[Service]\nType=oneshot\nDynamicUser=yes\n{setting}ExecStart=/usr/bin/touch /srv/out/made\n");
+        shell.Run("sudo mkdir -m 777 /srv/out").Code.Should().Be(0);
+        (shell.Run("sudo systemctl start job").Code == 0).Should().Be(written);
+        (shell.Run("ls /srv/out/made").Code == 0).Should().Be(written);
+    }
+
     [Fact]
     public void Nft_checks_a_file_without_loading_it_and_changes_a_policy()
     {
