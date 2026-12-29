@@ -301,12 +301,7 @@ public sealed partial class SimMachine
             + "GID_MIN                  1000\nGID_MAX                 60000\nSYS_GID_MIN               201\nSYS_GID_MAX               999\n\nENCRYPT_METHOD YESCRYPT\nUSERGROUPS_ENAB yes\nCREATE_HOME\tyes\n");
         Put(UseraddDefaultsPath, "# useradd defaults file\nGROUP=100\nHOME=/home\nINACTIVE=-1\nEXPIRE=\nSHELL=/bin/bash\nSKEL=/etc/skel\nCREATE_MAIL_SPOOL=yes\n");
         Put("/etc/shells", "/bin/sh\n/bin/bash\n/usr/bin/sh\n/usr/bin/bash\n");
-        Put("/etc/skel/.bash_logout", "# ~/.bash_logout\n");
-        Put("/etc/skel/.bash_profile", "# .bash_profile\n\n# Get the aliases and functions\nif [ -f ~/.bashrc ]; then\n    . ~/.bashrc\nfi\n\n# User specific environment and startup programs\n");
-        Put("/etc/skel/.bashrc", "# .bashrc\n\n# Source global definitions\nif [ -f /etc/bashrc ]; then\n    . /etc/bashrc\nfi\n\n# User specific environment\nPATH=\"$HOME/.local/bin:$HOME/bin:$PATH\"\nexport PATH\n\n# User specific aliases and functions\n");
-        Put("/etc/profile", "# /etc/profile\n\n# System wide environment and startup programs, for login setup\n# Functions and aliases go in /etc/bashrc\n\nfor i in /etc/profile.d/*.sh /etc/profile.d/sh.local ; do\n    if [ -r \"$i\" ]; then\n        . \"$i\"\n    fi\ndone\n");
-        Put("/etc/bashrc", "# /etc/bashrc\n\n# System wide functions and aliases\n# Environment stuff goes in /etc/profile\n\n# Set default umask for non-login shell only if it is set to 0\n[ `umask` -eq 0 ] && umask 022\n");
-        Put("/etc/profile.d/sh.local", "#Add any required envvar overrides to this file, it is sourced from /etc/profile\n");
+        PutLoginFiles();
         SetUpSudoers();
         MakeFolders("/var/spool/mail");
         MakeMailSpool(Learner);

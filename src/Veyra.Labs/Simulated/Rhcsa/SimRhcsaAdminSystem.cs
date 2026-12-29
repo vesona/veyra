@@ -176,5 +176,5 @@ public sealed partial class SimCommands
     }
 
     // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
-    internal SimCommands Unattended(string user) => new(machine) { Interactive = false, Cwd = HomeOf(user) };
+    internal SimCommands Unattended(string user, string? path = null) => new(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };
 }

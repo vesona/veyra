@@ -173,7 +173,7 @@ public sealed partial class SimMachine
         {
             var (before, running) = (RunningUnit, Scheduling);
             (RunningUnit, Scheduling) = (unit, true);
-            var shell = new SimCommands(this).Unattended(user);
+            var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
             // /usr/bin/echo and echo are the same program here.
             var line = SystemPath().Replace(command, "");
             var result = shell.Run(line, user);

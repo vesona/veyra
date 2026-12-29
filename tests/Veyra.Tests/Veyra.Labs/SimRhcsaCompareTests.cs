@@ -59,4 +59,54 @@ public sealed class SimRhcsaCompareTests
     [Fact]
     public void A_mistake_in_a_harder_line_is_told_as_at_a_prompt() =>
         AsRoot("{ nosuch; echo ${missing:?not set}; }").Should().Contain("bash: nosuch: command not found\r\nbash: missing: not set");
+
+    [Fact]
+    public void Root_is_asked_before_a_file_is_removed_or_replaced()
+    {
+        string shown = AsRoot("cd /tmp; echo one > a; echo two > b", "cp a b", "n", "cat b", "rm a", "y", "ls a", "\\cp b c; \\cp b c", "rm -f b; ls b");
+        shown.Should().Contain("cp: overwrite 'b'? ").And.Contain("\r\ntwo").And.Contain("rm: remove regular file 'a'? ")
+            .And.Contain("ls: cannot access 'a': No such file or directory").And.Contain("ls: cannot access 'b': No such file or directory");
+    }
+
+    [Fact]
+    public void A_new_login_reads_the_login_files_and_an_old_one_does_not()
+    {
+        string shown = AsRoot("echo \"alias k='echo from-alias'\" >> ~/.bashrc; echo 'export SITE=lab' > /etc/profile.d/site.sh", "k", "echo \"[$SITE]\"", "su -", "k", "echo \"[$SITE]\"");
+        shown.Should().Contain("bash: k: command not found").And.Contain("[]").And.Contain("\r\nfrom-alias").And.Contain("[lab]");
+    }
+
+    [Fact]
+    public void What_is_set_in_one_shell_is_not_there_in_the_next()
+    {
+        string shown = AsRoot("X=1; export Y=2; alias z='echo z'", "su - student", "echo \"[$X$Y]\"; z", "exit", "echo \"[$X$Y]\"; z", "su student", "echo \"<$X$Y>\"");
+        shown.Should().Contain("\r\n[]").And.Contain("bash: z: command not found").And.Contain("\r\n[12]").And.Contain("\r\nz\r\n").And.Contain("\r\n<2>");
+    }
+
+    [Fact]
+    public void A_script_is_run_by_name_only_from_a_folder_on_the_path()
+    {
+        string shown = AsRoot("printf '#!/bin/bash\\necho ran\\n' > /usr/local/bin/tool; chmod +x /usr/local/bin/tool", "su - student", "tool", "sudo tool", "sudo /usr/local/bin/tool",
+            "PATH=/opt", "tool", "ls");
+        shown.Should().Contain("\r\nran\r\n").And.Contain("sudo: tool: command not found").And.Contain("bash: tool: command not found").And.Contain("bash: ls: command not found");
+    }
+
+    [Fact]
+    public void A_program_can_be_named_with_its_folder()
+    {
+        string shown = AsRoot("/usr/bin/id -u", "/usr/sbin/useradd pat; /bin/id -un pat", "/usr/bin/useradd kim");
+        shown.Should().Contain("\r\n0\r\n").And.Contain("\r\npat\r\n").And.Contain("bash: /usr/bin/useradd: No such file or directory");
+    }
+
+    [Fact]
+    public void Cron_looks_for_programs_in_two_folders_unless_the_table_says_more()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands root = new(lab.Machine);
+        root.Run("printf '#!/bin/bash\\necho ran\\n' > /usr/local/bin/tool; chmod +x /usr/local/bin/tool", "root");
+        root.Run("printf '@reboot tool > /tmp/short 2>&1\\nPATH=/usr/local/bin:/usr/bin\\n@reboot tool > /tmp/long 2>&1\\n' | crontab -", "root");
+        lab.Machine.Reboot();
+        root.Run("cat /tmp/short", "root").Output.Should().Contain("tool: command not found");
+        root.Run("cat /tmp/long", "root").Output.Should().Be("ran\n");
+    }
 }

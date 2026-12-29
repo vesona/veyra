@@ -604,6 +604,7 @@ public sealed partial class SimCommands
 
     private Result Which(List<string> args, string user)
     {
+        if (machine.IsRhcsa) return PracticeWhich([.. args.Where(a => !a.StartsWith('-'))], user);
         var found = args.Where(a => !a.StartsWith('-')).Select(a => Program(a, user)).ToList();
         return new Result(Join(found.OfType<string>()), found.Count == 0 || found.Any(p => p is null) ? 1 : 0);
     }

@@ -32,13 +32,15 @@ public sealed partial class SimCommands
     internal void EndWait() => (ProgramPrompt, _program) = (null, null);
 
     /// <summary>Starts a session for another user, on this machine or on a peer. "exit" ends it.</summary>
-    internal void Enter(SimMachine on, string user)
+    internal Result? Enter(SimMachine on, string user, string kind = "login")
     {
+        PushShell();
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
         _masks.Remove(_logins.Count);
         Cwd = Home;
+        return StartShell(user, kind);
     }
 
     /// <summary>Ends the innermost session. False when only the first one is left.</summary>
@@ -48,6 +50,7 @@ public sealed partial class SimCommands
         NoteLeaving();
         (machine, _loginUser, var cwd) = _logins.Pop();
         Cwd = cwd;
+        PopShell();
         return true;
     }
 

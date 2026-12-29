@@ -107,7 +107,8 @@ public sealed partial class SimCommands
         if (Nesting == 0)
         {
             var here = Cwd;
-            Enter(machine, account.Name);
+            var hello = Enter(machine, account.Name, login ? "login" : "su");
+            (said, warning) = (said + hello?.Output, warning + hello?.Error);
             if (!login) Cwd = here;
             else if (!homeThere) Cwd = "/";
             KeepMask(account.Name, mask);
@@ -212,13 +213,17 @@ public sealed partial class SimCommands
                 if (Nesting == 0)
                 {
                     var (here, mask) = (Cwd, Umask(user) | SimMachine.Octal("022"));
-                    Enter(machine, target);
+                    var hello = Enter(machine, target, "sudo");
                     Cwd = here;
                     KeepMask(target, mask);
+                    return hello ?? new Result("");
                 }
                 return new Result("");
             }
-            return Execute(rest, given, target);
+            var before = _underSudo;
+            _underSudo = true;
+            try { return Execute(rest, given, target); }
+            finally { _underSudo = before; }
         }
 
         var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }

@@ -288,9 +288,9 @@ public sealed partial class SimCommands
         {
             if (command.Length > 0) return On(target, remoteUser).Run(command, remoteUser, stdin);
             if (!CanAsk) return Fail("Pseudo-terminal will not be allocated because stdin is not a terminal.\nssh: inside a script, give ssh a command to run: ssh HOST COMMAND", 255);
-            Enter(target, remoteUser);
+            var hello = Enter(target, remoteUser);
             _sshLogins[_logins.Count] = named;
-            return new Result("");
+            return hello ?? new Result("");
         });
     }
 

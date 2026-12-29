@@ -73,7 +73,8 @@ public sealed partial class SimCommands
             else if (op.StartsWith('2')) error = target;
             else output = target;
         }
-        if (machine.IsRhcsa) ExpandAlias(args);
+        // "\\cp" and "'cp'" mean the program itself, not its alias.
+        if (machine.IsRhcsa && !tokens.FirstOrDefault(t => !t.Operator && Assigned(t.Text) is null).Quoted) ExpandAlias(args);
         // Every file named is made, or emptied unless it is appended to, before the command runs.
         foreach (var (path, append) in opened)
             if (path == "/dev/null") continue;
@@ -148,12 +149,31 @@ public sealed partial class SimCommands
     internal bool PrefersNano => (_variables.GetValueOrDefault("VISUAL") ?? _variables.GetValueOrDefault("EDITOR"))?.EndsWith("nano", StringComparison.Ordinal) == true;
 
     /// <summary>The environment of a login shell on the simulated server.</summary>
-    private List<(string Name, string Value)> Environment(string user) =>
+    private List<(string Name, string Value)> Environment(string user) => machine.IsRhcsa ? PracticeEnvironment(user) :
     [
         ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
         ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
         .. _exported.Where(_variables.ContainsKey).Order(StringComparer.Ordinal).Select(n => (n, _variables[n])),
     ];
+
+    // As above for the practice server, where a variable the learner exported takes the place of the login's own.
+    private List<(string Name, string Value)> PracticeEnvironment(string user)
+    {
+        var home = HomeOf(user);
+        var path = JobPath ?? (_underSudo ? SudoPath
+            : $"{home}/.local/bin:{home}/bin:" + (user == "root" ? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin" : "/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin"));
+        List<(string Name, string Value)> login =
+        [
+            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
+        ];
+        if (_underSudo)
+            return [.. login, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];
+        return
+        [
+            .. login.Select(v => (v.Name, _variables.GetValueOrDefault(v.Name) ?? v.Value)),
+            .. _exported.Where(n => _variables.ContainsKey(n) && login.All(v => v.Name != n)).Order(StringComparer.Ordinal).Select(n => (n, _variables[n])),
+        ];
+    }
 
     private string Value(string name, string user) => name switch
     {

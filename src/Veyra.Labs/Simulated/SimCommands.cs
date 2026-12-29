@@ -84,6 +84,7 @@ public sealed partial class SimCommands(SimMachine start)
                 if (Nesting == 0 && user == SimMachine.Learner) user = User;
                 if (Nesting == 0 && _program is { } waiting) return waiting(line);
                 SyncAccountFiles();
+                if (Nesting == 0 && machine.IsRhcsa && Interactive && FirstShell() is { } hello) return After(hello, Answering(line) ?? Interpret(line, User, input));
                 return Answering(line) ?? Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
@@ -95,6 +96,10 @@ public sealed partial class SimCommands(SimMachine start)
             }
         }
     }
+
+    // What the login files printed comes before the answer to the first line.
+    private static Result After(Result first, Result then) => new(first.Output + then.Output, then.Code, first.Error + then.Error)
+        { Mixed = first.Output + first.Error + (then.Mixed ?? then.Output + then.Error) };
 
     private static string Explain(string command, Exception fault) => fault switch
     {
@@ -168,12 +173,16 @@ public sealed partial class SimCommands(SimMachine start)
     private Result Execute(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
-        var command = args[0];
+        var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
         var rest = args.Skip(1).ToList();
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         // The practice server, and Rocky Linux, answer some commands their own way.
-        if (machine.IsRhcsa) { if (Rhcsa(command, rest, stdin, user) is { } practice) return practice; }
+        if (machine.IsRhcsa)
+        {
+            if (command == args[0] && OffPath(command, user)) return Fail($"{command}: command not found", 127);
+            if (Rhcsa(command, rest, stdin, user) is { } practice) return practice;
+        }
         else if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
         if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
@@ -527,7 +536,7 @@ public sealed partial class SimCommands(SimMachine start)
     }
 
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+        .Where(k => k != directory && Parent(k) == directory).Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
 
     // ---- errors and lines --------------------------------------------------------------------
 
