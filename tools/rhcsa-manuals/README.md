@@ -21,4 +21,9 @@ On Linux, as root, with `brotli` installed:
    `dnf reinstall` those the image already had (they came without their pages).
 3. `python3 -I build.py rocky manuals.br rhcsa-man-sources.tar.xz rhcsa-manuals-licenses.txt`
 
-It prints what it could not find. `dnf.8` is a link to another package's page and needs `python3-dnf` installed.
+`ROCKY_ROOT` may also be `/`, when it runs inside a Rocky container. It prints what it could not find.
+
+Every page in the index names its package. The practice server hides the pages of the packages in `BringTheirPages`
+(`SimRhcsaManuals.cs`) until they are installed. A new page of a package that is not there at first belongs in that list.
+When a package keeps its license text in another one, add it to `LICENSE_IN` in `build.py`.
+ `dnf.8` is a link to another package's page and needs `python3-dnf` installed.

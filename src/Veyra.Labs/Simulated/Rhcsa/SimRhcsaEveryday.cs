@@ -145,7 +145,7 @@ public sealed partial class SimCommands
             output.Append(name).Append(':');
             if (Has(machine, name)) output.Append(" /usr/bin/").Append(name);
             if (machine.Files.ContainsKey("/etc/" + name)) output.Append(" /etc/").Append(name);
-            foreach (var section in RhcsaManualPages.Names.Where(p => p.Word == name).Select(p => p.Section).Distinct())
+            foreach (var section in InstalledNames().Where(p => p.Word == name).Select(p => p.Section).Distinct())
                 output.Append(CultureInfo.InvariantCulture, $" /usr/share/man/man{section[0]}/{name}.{section}.gz");
             output.Append('\n');
         }

@@ -26,7 +26,14 @@ public sealed class SimRhcsaManualsTests
     [InlineData("man passwd.5", "passwd - password file")]
     [InlineData("man firewalld.richlanguage", "rich")]
     [InlineData("man systemd.timer", "OnCalendar=")]
-    [InlineData("man 5 autofs", "autofs - Format of the automounter maps")]
+    [InlineData("man dracut.cmdline", "rd.break")]
+    [InlineData("man cd", "cd [-L|")]
+    [InlineData("man xfs_repair", "xfs_repair - repair an XFS filesystem")]
+    [InlineData("man chpasswd", "chpasswd - update passwords in batch mode")]
+    [InlineData("chpasswd --help", "Usage: chpasswd [options]")]
+    [InlineData("dnf install --help", "install")]
+    [InlineData("help test", "test: test [expr]")]
+    [InlineData("cat /usr/share/doc/sudo/examples/sudoers", "Sample /etc/sudoers file")]
     [InlineData("man namei", "follow a pathname until a terminal point is found")]
     [InlineData("useradd --help", "Usage: useradd [options] LOGIN")]
     [InlineData("semanage fcontext --help", "usage: semanage fcontext")]
@@ -64,6 +71,68 @@ public sealed class SimRhcsaManualsTests
         shell.Run("man -f passwd").Output.Should().Contain("passwd (1)").And.Contain("passwd (5)");
         shell.Run("man -w 5 fstab").Output.Should().Be("/usr/share/man/man5/fstab.5.gz\n");
         shell.Run("ls /usr/share/doc").Output.Should().Contain("chrony").And.Contain("autofs");
+    }
+
+    [Theory]
+    [InlineData("apropos -s 5 passwd", "passwd (5)           - password file\n")]
+    [InlineData("man -k -s5 passwd", "passwd (5)           - password file\n")]
+    [InlineData("man -s 5 -k passwd", "passwd (5)           - password file\n")]
+    [InlineData("whatis -s 5 passwd", "passwd (5)           - password file\n")]
+    public void A_search_can_keep_to_one_section(string command, string expected)
+    {
+        Shell().Run(command).Output.Should().Contain(expected).And.NotContain("(1)").And.NotContain("(8)");
+    }
+
+    [Theory]
+    [InlineData("sudo reboot --help", "Reboot the system.")]
+    [InlineData("sudo shutdown --help", "Shut down the system.")]
+    [InlineData("su --help", "su [options] [-]")]
+    [InlineData("sudo --help", "sudo - execute a command as another user")]
+    [InlineData("sudo useradd --help", "Usage: useradd [options] LOGIN")]
+    [InlineData("grubby --help", "--update-kernel")]
+    [InlineData("vipw --help", "Usage: vipw [options]")]
+    [InlineData("cd --help", "Change the shell working directory.")]
+    [InlineData("echo --help", "--help\n")]
+    public void Asking_for_help_only_prints_help(string command, string expected)
+    {
+        SimMachine machine = Server();
+        int boots = machine.Boots;
+        SimCommands shell = new(machine) { Interactive = false };
+        shell.Run(command).Output.Should().Contain(expected);
+        machine.Boots.Should().Be(boots);
+        shell.Run("whoami").Output.Should().Be("student\n");
+    }
+
+    [Fact]
+    public void Help_waits_for_the_package()
+    {
+        SimCommands shell = Shell();
+        shell.Run("flatpak --help").Code.Should().Be(127);
+        shell.Run("sudo dnf install -y flatpak").Code.Should().Be(0);
+        shell.Run("flatpak --help").Output.Should().Contain("Builtin Commands:");
+    }
+
+    [Fact]
+    public void Every_word_can_be_asked_for()
+    {
+        string either = Shell().Run("apropos logical extend").Output;
+        string both = Shell().Run("apropos -a logical space").Output;
+        either.Should().Contain("lvcreate (8)");
+        both.Should().Contain("lvextend (8)").And.NotContain("lvcreate (8)");
+    }
+
+    [Fact]
+    public void The_pages_of_a_package_come_with_it()
+    {
+        SimMachine machine = Server();
+        SimCommands shell = new(machine) { Interactive = false };
+        shell.Run("man httpd.conf").Error.Should().Be("No manual entry for httpd.conf\n");
+        shell.Run("man -k autofs").Code.Should().Be(16);
+        shell.Run("sudo dnf install -y autofs httpd").Code.Should().Be(0);
+        shell.Run("man auto.master").Output.Should().Contain("Master Map for automounter");
+        shell.Run("man httpd.conf").Output.Should().Contain("Configuration files for httpd");
+        shell.Run("sudo dnf remove -y httpd").Code.Should().Be(0);
+        shell.Run("man httpd.conf").Code.Should().Be(16);
     }
 
     [Fact]

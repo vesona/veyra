@@ -10,8 +10,8 @@ namespace Veyra.Labs.Simulated;
 /// </summary>
 internal static class RhcsaManualPages
 {
-    /// <summary>One line of "man -k": a name, its section, the page it opens and its one-line summary.</summary>
-    internal sealed record Name(string Word, string Section, string Page, string Summary);
+    /// <summary>One line of "man -k": a name, its section, the page it opens, its one-line summary and the package it comes with.</summary>
+    internal sealed record Name(string Word, string Section, string Page, string Summary, string Package);
 
     private const char EntryMark = '\x1e';
 
@@ -19,8 +19,8 @@ internal static class RhcsaManualPages
 
     private static readonly Lazy<List<Name>> Index = new(() => Lines(Entry("whatis") ?? "")
         .Select(l => l.Split('\t'))
-        .Where(f => f.Length == 4)
-        .Select(f => new Name(f[0], f[1], f[2], f[3]))
+        .Where(f => f.Length == 5)
+        .Select(f => new Name(f[0], f[1], f[2], f[3], f[4]))
         .ToList());
 
     internal static IReadOnlyList<Name> Names => Index.Value;

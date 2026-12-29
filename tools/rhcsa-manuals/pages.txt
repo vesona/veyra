@@ -17,3 +17,17 @@ selinux.8 selinux_config.5 sestatus.8 getenforce.8 setenforce.8 getsebool.8 sets
 # more that candidates look up
 namei.1 vi.1 ssh-agent.1
 regex.7 signal.7 hier.7 file-hierarchy.7 glob.7 ssh-agent.1 ssh-add.1 sysctl.8 sysctl.conf.5 modprobe.8 localectl.1 loginctl.1 free.1 uptime.1 w.1 who.1 last.1 watch.1 sleep.1 printenv.1 which.1 locate.1 updatedb.8
+# small everyday programs
+dd.1 basename.1 dirname.1 groups.1 install.1 readlink.1 realpath.1 rmdir.1 seq.1 sha256sum.1 md5sum.1 sync.1 timeout.1 tty.1 uname.1 whoami.1 nproc.1 nohup.1 split.1 comm.1 true.1 false.1 link.1 paste.1 nl.1 mktemp.1 truncate.1 fallocate.1 users.1 column.1 cal.1 whereis.1 script.1 logger.1 tree.1 bc.1 cpio.1 more.1 write.1 builtins.1 chattr.1 fuser.1 killall.1 pidof.1 pstree.1 ionice.1 lscpu.1 dmesg.1 vmstat.8 mountpoint.1 vimtutor.1 symlink.7 inode.7 units.7 getfacl.1 setfacl.1 acl.5
+# starting, stopping and recovering a server
+dracut.cmdline.7 dracut.conf.5 lsinitrd.1 sulogin.8 systemd.target.5 systemd.kill.5 systemd.syntax.7 systemd.preset.5 systemd.path.5 systemd-run.1 systemd-cat.1 systemd-delta.1 telinit.8 runlevel.8 grub2-set-default.8 grub2-editenv.1 grub2-install.8 lsmod.8 sysctl.d.5 modprobe.d.5 modules-load.d.5 tuned.conf.5 tuned-main.conf.5 logrotate.8 service.8 os-release.5 locale.conf.5 localtime.5 issue.5 motd.5
+# more storage
+lvresize.8 lvchange.8 lvrename.8 lvscan.8 vgchange.8 vgrename.8 vgscan.8 pvresize.8 pvmove.8 pvscan.8 fsck.8 e2fsck.8 fsck.fat.8 xfs_repair.8 xfs_info.8 xfs.5 ext4.5 fatlabel.8 dumpe2fs.8 partprobe.8 systemd.swap.5 systemd.automount.5 nfs.conf.5 nfsstat.8 rpcinfo.8 filesystems.5
+# more software and schedules
+yum.8 dnf-needs-restarting.8 dnf-config-manager.8 rpmkeys.8 createrepo_c.8 flatpak-remote-info.1 flatpak-remote-modify.1 flatpak-history.1 flatpak-repair.1 flatpak-override.1 flatpak-mask.1 flatpak-installation.5 flatpak-flatpakrepo.5 flatpak-flatpakref.5 anacron.8 crontabs.4 at.allow.5
+# more networking
+nm-online.1 nm-settings-keyfile.5 firewall-offline-cmd.1 firewalld.conf.5 firewalld.zones.5 firewalld.service.5 services.5 host.conf.5 ip-neighbour.8 tracepath.8 dig.1 host.1 nslookup.1 ssh-keyscan.1 httpd.8 httpd.conf.5 httpd.service.8
+# more accounts
+chpasswd.8 newusers.8 groupmems.8 pwck.8 grpck.8 vipw.8 chsh.1 chfn.1 nologin.8 nologin.5 gshadow.5 shells.5 lastlog.8 lslogins.1 runuser.1 login.1 faillock.8 faillock.conf.5 pam_faillock.8 pam_umask.8 pwhistory.conf.5 sudo.conf.5
+# more SELinux
+semanage-permissive.8 semanage-user.8 semanage-module.8 semanage-import.8 semanage-export.8 semodule.8 booleans.8 file_contexts.5 setfiles.8 secon.1 auditctl.8 aureport.8
