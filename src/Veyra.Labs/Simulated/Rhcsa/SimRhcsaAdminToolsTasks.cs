@@ -31,8 +31,8 @@ public sealed partial class SimMachine
                 Put("/etc/orders/orders.conf", "# Orders service\n\nqueue=main\nworkers=4\n# workers=16\n\ncurrency=EUR\ntag=#priority\n# end of file\n");
                 return true;
             case RhcsaCatalog.ToolsFind:
-                Account("mlopez");
-                Account("kchen");
+                AddRhcsaUser("mlopez");
+                AddRhcsaUser("kchen");
                 Folder("/srv/projects/atlas/build");
                 Folder("/srv/projects/borealis/data");
                 Folder("/srv/projects/borealis/tmp");
@@ -70,11 +70,11 @@ public sealed partial class SimMachine
                 Files["/opt/shop/current"] = new SimFile { Link = "/srv/data/releases/2026.11", Mode = Octal("777"), Modified = Now };
                 return true;
             case RhcsaCatalog.ToolsTeam:
-                Account("amira");
-                Account("bogdan");
+                AddRhcsaUser("amira");
+                AddRhcsaUser("bogdan");
                 return true;
             case RhcsaCatalog.ToolsBrokenReport:
-                Account("reporter");
+                AddRhcsaUser("reporter");
                 Folder("/opt/reports", mode: "700");
                 Folder("/etc/reports");
                 Folder("/var/lib/reports");
@@ -136,13 +136,6 @@ public sealed partial class SimMachine
     {
         Put(path, content, owner, owner, mode);
         Files[path].Modified = Now.AddDays(-days);
-    }
-
-    private void Account(string name)
-    {
-        Groups.TryAdd(name, []);
-        UserShells[name] = "/bin/bash";
-        Folder("/home/" + name, name, "700");
     }
 
     // ---- grading -------------------------------------------------------------------------------

@@ -14,8 +14,7 @@ public sealed partial class SimMachine
         switch (step.Op)
         {
             case "rhcsa_system_user":
-                Groups.TryAdd(Arg("name"), []);
-                MakeFolder("/home/" + Arg("name"), Arg("name"), Arg("name"), "700");
+                AddRhcsaUser(Arg("name"));
                 return true;
             case "rhcsa_system_program":
                 InstallProgram(Arg("name"), Arg("kind"), Arg("start", "service"), Arg("user", "root"));
