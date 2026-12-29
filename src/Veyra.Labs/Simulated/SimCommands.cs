@@ -154,8 +154,10 @@ public sealed partial class SimCommands(SimMachine start)
         return new Result(output.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? inOrder.ToString() : null };
     }
 
+    /// <summary>These never read their input, so the next command of the line gets it, as in "mkdir -p x; cat > x/key".</summary>
     private static bool LeavesInput(List<Token> command) =>
-        command.FirstOrDefault(t => t is { Operator: false } && t.Text != "sudo").Text is "mkdir" or "cd" or "chmod" or "chown" or "touch" or "test" or "[" or "true" or "rm" or "umask" or "restorecon"
+        command.FirstOrDefault(t => t is { Operator: false } && t.Text != "sudo").Text is "[" or "cd" or "chgrp" or "chmod" or "chown" or "echo" or "export" or "false"
+            or "install" or "ln" or "mkdir" or "printf" or "restorecon" or "rm" or "set" or "sleep" or "test" or "touch" or "true" or "umask"
         && !command.Any(t => t is { Operator: true, Text: "|" });
 
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
