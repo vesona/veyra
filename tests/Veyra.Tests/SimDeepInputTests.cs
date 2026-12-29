@@ -51,6 +51,47 @@ public class SimDeepInputTests
         shell.Run(fine).Code.Should().Be(0);
     }
 
+    // The same for what sed, awk, grep and the shell read as one long piece of text.
+    [Theory]
+    [InlineData("echo x | sed \"$w\"", "{", "echo x | sed '{ { p } }'")]
+    [InlineData("echo x | awk \"BEGIN { print $w 1 }\"", "-", "awk 'BEGIN { print - - 1 }'")]
+    [InlineData("echo x | awk \"BEGIN $w\"", "{", "awk 'BEGIN { { print 1 } }'")]
+    [InlineData("echo x | awk \"BEGIN { $w }\"", "if(1)", "awk 'BEGIN { if(1) if(1) print 1 }'")]
+    [InlineData("echo x | grep -E \"$w\"", "(", "echo x | grep -E '((x))'")]
+    [InlineData("[ $w x", "!", "[ ! ! x ]")]
+    [InlineData("[ $w x", "(", "[ '(' '(' x ')' ')' ]")]
+    [InlineData("echo x | $w echo", "xargs", "echo x | xargs xargs echo")]
+    [InlineData("$w nothing-here", "env", "env env whoami")]
+    [InlineData("$w nothing-here", "time", "time whoami")]
+    [InlineData("expr $w", "length", "expr length length")]
+    [InlineData("bash -c \"$w\"", "{", "bash -c 'echo x'")]
+    public void Text_nested_thousands_deep_is_refused_and_the_shell_goes_on(string line, string word, string fine)
+    {
+        foreach (bool practiceServer in new[] { false, true })
+        {
+            SimMachine machine = new();
+            if (practiceServer)
+            {
+                machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+            }
+
+            SimCommands shell = new(machine) { Interactive = false };
+            shell.Run($"w='{word} {word} {word} {word}'").Code.Should().Be(0);
+            for (int i = 0; i < 11; i++)
+            {
+                shell.Run("w=\"$w $w\"").Code.Should().Be(0);
+            }
+
+            shell.Run(line).Code.Should().NotBe(0, "{0} (practice server: {1})", line, practiceServer);
+            shell.Run("echo still here").Output.Should().Be("still here\n");
+            // The other simulated servers lack some of these commands.
+            if (practiceServer)
+            {
+                shell.Run(fine).Code.Should().Be(0, fine);
+            }
+        }
+    }
+
     [Fact]
     public void Very_deep_folders_do_not_use_up_the_stack_or_the_memory()
     {

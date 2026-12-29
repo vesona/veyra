@@ -587,12 +587,12 @@ public sealed partial class SimCommands(SimMachine start)
 
     private static Result Missing(string command, string what, int code = 1) => Fail($"{command}: {what}\nTry '{command} --help' for more information.", code);
 
-    /// <summary>The options GNU coreutils would refuse, for the commands that read their options loosely here.</summary>
     private static readonly string[] LsLongOptions = ["all", "almost-all", "author", "block-size", "classify", "color", "context", "dereference", "directory", "dired",
         "escape", "file-type", "format", "full-time", "group-directories-first", "help", "hide", "human-readable", "hyperlink", "ignore", "ignore-backups", "indicator-style",
         "inode", "kibibytes", "literal", "no-group", "numeric-uid-gid", "quote-name", "quoting-style", "recursive", "reverse", "show-control-chars", "si", "size", "sort",
         "tabsize", "time", "time-style", "version", "width", "zero"];
 
+    /// <summary>The options GNU coreutils would refuse, for the commands that read their options loosely here.</summary>
     private static Result? UnknownOptions(string command, List<string> flags)
     {
         var known = command switch
