@@ -219,7 +219,10 @@ public sealed partial class SimCommands
             output.Append($"Error: Can't have the end before the start! (start sector={start} length={end - start + 1})\n");
             return null;
         }
-        var (first, last) = (Math.Max(2048, start), Math.Min(end, LastAligned));
+        // On an msdos disk a partition may go on to the last sector. A gpt disk keeps its second table there.
+        var limit = disk.Table == "dos" ? DiskSet.DiskSectors - 1 : LastAligned;
+        if (to == "100%") end = limit;
+        var (first, last) = (Math.Max(2048, start), Math.Min(end, limit));
         var others = disk.Parts.Where(p => p != self).ToList();
         if (!others.Any(p => first <= p.End && last >= p.Start)) return (first, last);
         if (self is not null) { output.Append("Error: Can't have overlapping partitions.\n"); return null; }

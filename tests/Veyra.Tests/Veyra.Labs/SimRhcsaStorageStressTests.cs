@@ -312,6 +312,15 @@ public sealed class SimRhcsaStorageStressTests
         Said(lab, "lvremove -y data/one; ls /dev/mapper; readlink -f /dev/data/two").Should().NotContain("data-one").And.Contain("/dev/dm-0");
     }
 
+    [Theory]
+    [InlineData("gpt", "10483711s")]
+    [InlineData("msdos", "10485759s")]
+    public void A_partition_to_the_end_of_the_disk_ends_where_its_table_allows(string table, string end)
+    {
+        SimulatedLab lab = Server($"parted -s /dev/vdb mklabel {table}", "parted -s /dev/vdb mkpart primary 1MiB 100%");
+        Said(lab, "parted -s /dev/vdb unit s print").Should().Contain(end);
+    }
+
     [Fact]
     public void Parted_lists_every_disk_and_only_a_script_fails_on_an_empty_one()
     {
