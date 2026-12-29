@@ -241,6 +241,13 @@ public sealed partial class SimCommands
                 said.Append("success\n");
                 continue;
             }
+            if (name == "--info-service")
+            {
+                value ??= i + 1 < args.Count ? args[++i] : "";
+                if (!SimMachine.FirewallServices.TryGetValue(value, out var ports)) return Fail($"Error: INVALID_SERVICE: {value}", 101);
+                said.Append($"{value}\n  ports: {string.Join(' ', ports)}\n  protocols: \n  source-ports: \n  modules: \n  destination: \n  includes: \n  helpers: \n");
+                continue;
+            }
             if (name == "--get-zones") { said.Append(string.Join(' ', SimMachine.RhcsaZones) + "\n"); continue; }
             if (name == "--get-services") { said.Append(string.Join(' ', SimMachine.FirewallServices.Keys.Order()) + "\n"); continue; }
             if (name == "--get-active-zones")

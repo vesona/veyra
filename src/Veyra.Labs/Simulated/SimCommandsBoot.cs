@@ -171,6 +171,10 @@ public sealed partial class SimCommands
         // As systemd does, a name without a suffix is taken to be a target, and default.target stands for the chosen one.
         if (target.Length > 0 && !target.Contains('.')) target += ".target";
         if (target == "default.target") target = machine.DefaultTargetName;
+        // Some targets are only ever brought in by other units, and say so when asked for by name.
+        if (verb == "isolate" && target is "network.target" or "network-pre.target" or "local-fs-pre.target" or "remote-fs-pre.target")
+            return Fail($"Failed to start {target}: Operation refused, unit {target} may be requested by dependency only (it is configured to refuse manual start/stop).\n"
+                + $"See system logs and 'systemctl status {target}' for details.", 4);
         if (verb is "set-default" or "isolate" && !BootLab.Targets.Contains(target))
             return Fail($"Failed to {verb}: Unit {(target.Length > 0 ? target : "?")} could not be found.");
         if (verb == "set-default")

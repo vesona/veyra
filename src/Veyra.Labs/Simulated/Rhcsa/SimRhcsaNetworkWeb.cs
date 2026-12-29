@@ -103,11 +103,17 @@ public sealed partial class SimCommands
     private Result CurlCommand(List<string> args)
     {
         var head = false;
+        var verbose = false;
         string? output = null, url = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-o" or "--output" && i + 1 < args.Count) output = args[++i];
             else if (args[i] is "-m" or "--max-time" or "--connect-timeout" or "-w" && i + 1 < args.Count) i++;
-            else if (args[i].StartsWith('-')) head |= args[i] == "--head" || args[i].Length > 1 && args[i][1] != '-' && args[i].Contains('I');
+            else if (args[i].StartsWith('-'))
+            {
+                var letters = args[i].Length > 1 && args[i][1] != '-' ? args[i] : "";
+                head |= args[i] == "--head" || letters.Contains('I');
+                verbose |= args[i] == "--verbose" || letters.Contains('v');
+            }
             else url = args[i];
         if (url is null) return Fail("curl: try 'curl --help' for more information", 2);
         var address = url.Contains("://", StringComparison.Ordinal) ? url : "http://" + url;
@@ -117,12 +123,19 @@ public sealed partial class SimCommands
         var self = found.Address.StartsWith("127.", StringComparison.Ordinal) || found.Address == "::1" || machine.OwnAddresses().Contains(found.Address);
         var server = self ? machine : machine.PeerAt(found.Address);
         var no = $"curl: (7) Failed to connect to {host} port {uri.Port} after 1 ms: Could not connect to server";
-        if (server is null || !server.Listens("httpd", uri.Port)) return Fail(no, 7);
-        if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Fail(no, 7);
+        // What -v tells about the way there goes to the error side, as curl's does.
+        var trying = verbose ? $"*   Trying {found.Address}:{uri.Port}...\n" : "";
+        Result Refused() => new("", 7, (verbose ? $"{trying}* connect to {found.Address} port {uri.Port} failed: Connection refused\n" : "") + no + "\n");
+        if (server is null || !server.Listens("httpd", uri.Port)) return Refused();
+        if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
         var (status, body) = server.HttpPage(uri.AbsolutePath);
-        if (head) return new Result($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\nServer: Apache/2.4.63 (Rocky Linux)\nContent-Length: {body.Length}\nContent-Type: text/html; charset=UTF-8\n\n");
-        if (output is null) return new Result(body);
-        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result("");
+        var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
+            + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
+            + $"< HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\n< Server: Apache/2.4.63 (Rocky Linux)\n"
+            + $"< Content-Length: {body.Length}\n< Content-Type: text/html; charset=UTF-8\n< \n";
+        if (head) return new Result($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\nServer: Apache/2.4.63 (Rocky Linux)\nContent-Length: {body.Length}\nContent-Type: text/html; charset=UTF-8\n\n", 0, talk);
+        if (output is null) return new Result(body, 0, talk);
+        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result("", 0, talk);
     }
 
     private Result Sockets(List<string> args, string user)
