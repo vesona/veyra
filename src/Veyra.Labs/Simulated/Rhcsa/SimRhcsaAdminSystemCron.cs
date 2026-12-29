@@ -236,8 +236,8 @@ public sealed partial class SimCommands
     {
         var lines = table.TrimEnd('\n').Split('\n');
         for (var i = 0; i < lines.Length; i++)
-            if (CronFault(lines[i].Trim(), out var ranOut) is { } fault)
-                return $"\"{name}\":{(ranOut ? i + 1 : i + 1)}: {fault}\nInvalid crontab file, can't install.";
+            if (CronFault(lines[i].Trim(), out _) is { } fault)
+                return $"\"{name}\":{i + 1}: {fault}\nInvalid crontab file, can't install.";
         return null;
     }
 
