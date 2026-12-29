@@ -234,7 +234,7 @@ public sealed partial class SimCommands
             foreach (var s in steps)
                 text.Append($"  {s.Act switch { Act.Install => "Installing", Act.Remove => "Erasing", Act.Upgrade => "Upgrading", Act.Reinstall => "Reinstalling", _ => "Downgrading" },-17}: {Nvra(s),-50} {++n}/{steps.Count} \n");
         }
-        Perform(steps);
+        text.Append(Perform(steps));
         Record(string.Join(' ', _dnfLine), steps);
         var marked = MarkedGroups();
         marked.UnionWith(groups);
@@ -248,8 +248,10 @@ public sealed partial class SimCommands
         return new Result(text.ToString(), 0, errors);
     }
 
-    private void Perform(List<Step> steps)
+    // Does the work, and returns what rpm warns of on the way.
+    private string Perform(List<Step> steps)
     {
+        var warnings = "";
         var installed = machine.InstalledPackages();
         foreach (var s in steps)
         {
@@ -259,7 +261,7 @@ public sealed partial class SimCommands
             if (s.Act == Act.Remove)
             {
                 installed.RemoveAll(p => p.Name == s.Name && p.Evr == s.Evr);
-                if (package is not null && !installed.Any(p => p.Name == s.Name)) machine.RemoveFiles(package);
+                if (package is not null && !installed.Any(p => p.Name == s.Name)) warnings += machine.RemoveFiles(package);
                 continue;
             }
             if (s.Name != "kernel" || s.Act != Act.Upgrade) installed.RemoveAll(p => p.Name == s.Name);
@@ -269,6 +271,7 @@ public sealed partial class SimCommands
             if (s.Name is "httpd") machine.InstallHttpd();
         }
         machine.SavePackages(installed);
+        return warnings;
     }
 
     // ---- remove, upgrade, reinstall --------------------------------------------------------

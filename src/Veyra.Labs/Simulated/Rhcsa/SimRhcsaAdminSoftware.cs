@@ -102,10 +102,26 @@ public sealed partial class SimMachine
     // What stands in the settings files that the simulation reads. Every other file of a package only names its package.
     private static readonly Dictionary<string, string> PackageTexts = new(StringComparer.Ordinal)
     {
-        ["/etc/httpd/conf/httpd.conf"] = "ServerRoot \"/etc/httpd\"\nListen 80\nDocumentRoot \"/var/www/html\"\n",
+        [WebConf] = "ServerRoot \"/etc/httpd\"\n\nListen 80\n\nUser apache\nGroup apache\nServerAdmin root@localhost\n\nDocumentRoot \"/var/www/html\"\n\n"
+            + "<Directory \"/var/www/html\">\n    Options Indexes FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>\n\n"
+            + "ErrorLog \"logs/error_log\"\nIncludeOptional conf.d/*.conf\n",
+        ["/etc/httpd/conf.d/welcome.conf"] = "# The page shown while the web server has none of its own.\n",
         ["/etc/auto.master"] = "# The master map: a mount point, and the map that fills it.\n/misc\t/etc/auto.misc\n+dir:/etc/auto.master.d\n+auto.master\n",
         ["/etc/auto.misc"] = "# Entries here are relative to /misc.\ncd\t-fstype=iso9660,ro,nosuid,nodev\t:/dev/cdrom\n",
     };
+
+    /// <summary>What a file of a package holds when it is unpacked. rpm -V compares with this.</summary>
+    internal static string PackagedText(string package, string path)
+    {
+        if (path.StartsWith(VendorUnits, StringComparison.Ordinal))
+        {
+            var unit = path[VendorUnits.Length..];
+            return UnitText(UnitDescriptions.GetValueOrDefault(unit, unit));
+        }
+        return PackageTexts.GetValueOrDefault(path) ?? $"{Stub}{package}\n";
+    }
+
+    internal static bool IsProgramPath(string path) => path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal);
 
     /// <summary>Puts a package's files where they belong. A file that is already there is left as it is.</summary>
     internal void UnpackFiles(Package package)
@@ -115,27 +131,32 @@ public sealed partial class SimMachine
             // The repository files and keys are the setup's own: a package never brings them back.
             if (path.StartsWith("/usr/share/", StringComparison.Ordinal) || path.StartsWith("/etc/yum", StringComparison.Ordinal)
                 || path.StartsWith("/etc/pki/", StringComparison.Ordinal) || Files.ContainsKey(path)) continue;
-            var name = path[(path.LastIndexOf('/') + 1)..];
-            if (path.StartsWith(VendorUnits, StringComparison.Ordinal))
-            {
-                if (UnitFileOf(name) is null)
-                    DefineUnit(name, UnitDescriptions.GetValueOrDefault(name, name), body: $"# {Stub}{package.Name}\n");
-            }
-            else if (IsFolderIn(path, package.Files))
+            if (IsFolderIn(path, package.Files))
             {
                 Put(path + "/.keep", "");
                 Files.Remove(path + "/.keep");
             }
-            else if (PackageTexts.TryGetValue(path, out var text)) Put(path, $"# {Stub}{package.Name}\n{text}");
-            else Put(path, $"{Stub}{package.Name}\n", mode: path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal) ? "755" : "644");
+            else if (!path.StartsWith(VendorUnits, StringComparison.Ordinal) || UnitFileOf(path[VendorUnits.Length..]) is null)
+                Put(path, PackagedText(package.Name, path), mode: IsProgramPath(path) ? "755" : "644");
         }
     }
 
-    internal void RemoveFiles(Package package)
+    /// <summary>Takes a package's files away. An edited settings file is kept under another name, as rpm does, and named in the answer.</summary>
+    internal string RemoveFiles(Package package)
     {
-        foreach (var path in package.Files.Concat(ConfigFilesOf(package.Name)).Distinct())
+        var warnings = "";
+        var settings = ConfigFilesOf(package.Name);
+        foreach (var path in package.Files.Concat(settings).Distinct())
         {
-            if (!Files.TryGetValue(path, out var file) || !file.Content.Contains(Stub + package.Name + "\n", StringComparison.Ordinal)) continue;
+            if (!Files.TryGetValue(path, out var file) || file.IsDirectory) continue;
+            var edited = file.Content != PackagedText(package.Name, path);
+            // What a fresh server came with is its own setup, which other parts of it may still read.
+            if (edited && package.Base) continue;
+            if (edited && settings.Contains(path))
+            {
+                Files[path + ".rpmsave"] = file;
+                warnings += $"warning: {path} saved as {path}.rpmsave\n";
+            }
             var name = path[(path.LastIndexOf('/') + 1)..];
             if (path.StartsWith(VendorUnits, StringComparison.Ordinal))
             {
@@ -144,5 +165,6 @@ public sealed partial class SimMachine
             }
             Files.Remove(path);
         }
+        return warnings;
     }
 }

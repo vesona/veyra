@@ -147,9 +147,11 @@ public sealed partial class SimMachine
     // ---- services, sockets and the like --------------------------------------------------------
 
     /// <summary>A unit that comes with the system.</summary>
+    internal static string UnitText(string description, string body = "") => $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n";
+
     internal void DefineUnit(string name, string description, bool enabled = false, string body = "")
     {
-        Put(VendorUnits + name, $"[Unit]\nDescription={description}\n{body}\n[Install]\nWantedBy=multi-user.target\n");
+        Put(VendorUnits + name, UnitText(description, body));
         if (enabled) EnableUnit(name, true);
     }
 

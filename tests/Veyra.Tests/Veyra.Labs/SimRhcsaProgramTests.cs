@@ -49,4 +49,30 @@ public sealed class SimRhcsaProgramTests
         shell.Run("which tree").Output.Should().Be("/usr/bin/tree\n");
         shell.Run("tree /etc/dnf").Code.Should().Be(0);
     }
+
+    [Fact]
+    public void Rpm_names_the_files_that_were_changed_since_the_package_came()
+    {
+        SimCommands shell = Root();
+        shell.Run("dnf -y install httpd autofs");
+        shell.Run("rpm -Va").Output.Should().BeEmpty();
+
+        shell.Run("echo '# mine' >> /etc/auto.master; chmod 600 /etc/autofs.conf; rm -f /etc/auto.misc; sed -i 's/Listen 80/Listen 81/' /etc/httpd/conf/httpd.conf");
+        shell.Run("rpm -Va").Output.Should().Be(
+            "S.5....T.  c /etc/auto.master\n"
+            + "missing    c /etc/auto.misc\n"
+            + ".M.......  c /etc/autofs.conf\n"
+            + "..5....T.  c /etc/httpd/conf/httpd.conf\n");
+    }
+
+    [Fact]
+    public void Removing_a_package_takes_its_service_and_keeps_an_edited_settings_file()
+    {
+        SimCommands shell = Root();
+        shell.Run("dnf -y install httpd");
+        shell.Run("echo '# mine' >> /etc/httpd/conf/httpd.conf; systemctl enable --now httpd");
+        shell.Run("dnf -y remove httpd").Output.Should().Contain("httpd.conf saved as /etc/httpd/conf/httpd.conf.rpmsave");
+        shell.Run("systemctl status httpd").Code.Should().Be(4);
+        shell.Run("tail -1 /etc/httpd/conf/httpd.conf.rpmsave").Output.Should().Be("# mine\n");
+    }
 }
