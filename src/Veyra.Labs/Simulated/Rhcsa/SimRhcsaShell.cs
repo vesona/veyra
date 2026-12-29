@@ -13,7 +13,7 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? (machine.BootStage == "emergency" ? "root" : SimMachine.Learner);
+    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
@@ -83,6 +83,7 @@ public sealed partial class SimCommands
     {
         switch (command)
         {
+            case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue();
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
                 return new Result("logout\n" + LeftNote());
@@ -102,7 +103,8 @@ public sealed partial class SimCommands
         machine.Reboot();
         LeaveAll();
         EndWait();
-        var said = new StringBuilder($"Connection to {host} closed by remote host.\n");
+        if (machine.AtConsole && machine.BootStage.Length == 0) machine.SetBootStage("grub");
+        var said = new StringBuilder(machine.AtConsole ? "" : $"Connection to {host} closed by remote host.\n");
         if (command != "reboot") said.Append("A practice server cannot stay off, so it has started again.\n");
         said.Append($"... {host} is starting ...\n");
         if (machine.BootStage == "emergency")
@@ -132,6 +134,7 @@ public sealed partial class SimCommands
         }
         var verb = words[0];
         if (verb == "daemon-reload") return user == "root" ? new Result("") : Fail("Failed to reload daemon: Interactive authentication required.");
+        if (RescueVerb(words, user) is { } switched) return switched;
         if (verb is "get-default" or "set-default" or "isolate" or "default") return TargetVerb(words, user);
         if (verb == "status" && words.Count == 2 && int.TryParse(words[1], out var pid)) return RhcsaStatusOfProcess(pid, user);
         var names = words.Skip(1).Select(WithSuffix).ToList();

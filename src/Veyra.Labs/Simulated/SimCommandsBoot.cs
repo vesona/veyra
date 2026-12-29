@@ -164,7 +164,9 @@ public sealed partial class SimCommands
     private Result TargetVerb(List<string> operands, string user)
     {
         var verb = operands[0];
-        if (verb == "get-default") return new Result(machine.DefaultTargetName + "\n");
+        if (verb == "get-default")
+            return new Result(machine.DefaultTargetName + "\n", 0, machine.IsRhcsa && machine.Files["/proc/cmdline"].Content.Contains("systemd.unit=", StringComparison.Ordinal)
+                ? "Note: found \"systemd.unit\" on the kernel command line, which overrides the default unit.\n" : "");
         if (verb == "reboot") return Fail($"systemctl: {NoRestart}");
         if (user != "root") return Fail($"Failed to {verb}: Interactive authentication required.");
         var target = verb == "default" ? "default.target" : operands.ElementAtOrDefault(1) ?? "";

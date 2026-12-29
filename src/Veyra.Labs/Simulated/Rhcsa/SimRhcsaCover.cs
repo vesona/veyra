@@ -1,0 +1,150 @@
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+// The rhcsa_cover_* tasks on the simulated server, and starting it in the rescue target by hand. The screens follow a real Rocky Linux 10.3.
+public sealed partial class SimMachine
+{
+    private const string ConsoleFile = "/var/lib/veyralab/console";
+
+    /// <summary>The learner sits at the server's own screen, so a restart shows them the boot menu.</summary>
+    internal bool AtConsole => Files.ContainsKey(ConsoleFile);
+
+    /// <summary>In the shell of the rescue or emergency target. The stage is "rescue" and the target's name.</summary>
+    internal bool InRescue => BootStage.StartsWith("rescue ", StringComparison.Ordinal);
+
+    internal bool IsTargetActive(string name) => InRescue ? BootStage.EndsWith(" " + name, StringComparison.Ordinal) : name == DefaultTargetName;
+
+    // A repair target that was saved as the default, or on the kernel's saved line, is where every start ends.
+    private string? SavedRescue()
+    {
+        if (!AtConsole) return null;
+        var named = KernelArgs().Split(' ').FirstOrDefault(w => w.StartsWith("systemd.unit=", StringComparison.Ordinal))?["systemd.unit=".Length..] ?? DefaultTargetName;
+        return named is "rescue.target" or "emergency.target" ? named : null;
+    }
+
+    internal void StopAtRescue(string target)
+    {
+        SetBootStage("rescue-ask " + target);
+        StartUnit("systemd-journald.service");
+    }
+
+    /// <summary>What "systemctl isolate" does on the way down: everything the rescue target does not need is stopped.</summary>
+    internal void IsolateRescue(string target)
+    {
+        foreach (var unit in UnitNamesOnDisk().Where(IsUnitActive).ToList()) StopUnit(unit);
+        StopAtRescue(target);
+    }
+
+    internal void LeaveRescue()
+    {
+        SetBootStage("");
+        StartServices();
+    }
+
+    private bool ApplyCoverTask(StepSpec step)
+    {
+        string A(string name) => step.Args.GetValueOrDefault(name) ?? "";
+        switch (step.Op)
+        {
+            case "rhcsa_cover_console":
+                SetPassword("root", A("password"));
+                Put(ConsoleFile, "");
+                return true;
+            case "rhcsa_cover_job":
+                Put(ProgramFolder + A("name"), RhcsaCatalog.JobScript(A("name")), mode: "755");
+                Put($"{UnitFolder}{A("name")}.service", RhcsaCatalog.JobUnit(A("name")));
+                return true;
+            case "rhcsa_cover_file":
+                Put(A("path"), A("text").Replace('+', ' ') + "\n", A("owner"), A("group"), A("mode"));
+                return true;
+            default: return false;
+        }
+    }
+
+    private bool? CoverHolds(string type, IReadOnlyDictionary<string, string> args)
+    {
+        string A(string name) => args.GetValueOrDefault(name) ?? "";
+        switch (type)
+        {
+            case "rhcsa_cover_rescue_list":
+                var listed = (Files.GetValueOrDefault(A("path"))?.Content ?? "").Split('\n')
+                    .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w == "●").ToArray())
+                    .Where(w => w is [_, "loaded", "active", ..]).Select(w => w[0]).ToList();
+                return listed.Contains("rescue.target") && !listed.Contains("multi-user.target") && !listed.Contains("graphical.target");
+            case "rhcsa_cover_script":
+                return Runnable(A("path")) && RunAs($"{A("path")} {A("args").Replace('+', ' ')}", Learner) is { Code: 0 } said
+                    && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace(',', '\n');
+            case "rhcsa_cover_mode":
+                return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
+            default: return null;
+        }
+    }
+}
+
+public sealed partial class SimCommands
+{
+    /// <summary>The first shell of the rescue target, which "exit" ends by going on with the start.</summary>
+    internal bool AtRescueShell => _logins.Count == 0 && machine.InRescue;
+
+    private const string AskRoot = "Give root password for maintenance\n(or press Control-D to continue): \n";
+
+    private static string Welcome(string target) =>
+        $"You are in {target[..^".target".Length]} mode. After logging in, type \"journalctl -xb\" to view\nsystem logs, \"systemctl reboot\" to reboot, or \"exit\"\nto continue bootup.\n"
+        + (target == "emergency.target" ? "(On a real server / is read-only here until you run mount -o remount,rw /.)\n" : "") + AskRoot;
+
+    // The boot menu's line ended in words that ask for one of the two repair targets.
+    private Result StartRescue(string words)
+    {
+        var target = words.Split(' ').Any(w => w is "emergency" or "systemd.unit=emergency.target") ? "emergency.target" : "rescue.target";
+        machine.Reboot(target);
+        machine.Files["/proc/cmdline"].Content = $"{machine.Files["/proc/cmdline"].Content.TrimEnd()} {words}\n";
+        return new Result("... starting Linux ...\n" + BootMessage());
+    }
+
+    private Result RescuePassword(string typed)
+    {
+        if (typed.Trim().Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Trim().Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase)) return LeaveRescue();
+        if (!machine.PasswordMatches("root", typed)) return new Result("Login incorrect\n\n" + AskRoot);
+        machine.SetBootStage("rescue " + machine.BootStage.Split(' ')[1]);
+        Cwd = Home;
+        return new Result("");
+    }
+
+    // Leaving the repair shell goes on to the default target.
+    private Result LeaveRescue()
+    {
+        machine.LeaveRescue();
+        Cwd = Home;
+        return new Result($"... {machine.Name} goes on starting ...\nYou are logged in as {SimMachine.Learner}.\n");
+    }
+
+    /// <summary>Going to a repair target and back with systemctl. Null leaves the line to the other verbs.</summary>
+    private Result? RescueVerb(List<string> words, string user)
+    {
+        var target = words switch
+        {
+            ["rescue"] or ["isolate", "rescue" or "rescue.target"] => "rescue.target",
+            ["emergency"] or ["isolate", "emergency" or "emergency.target"] => "emergency.target",
+            ["default"] => machine.DefaultTargetName,
+            ["isolate", var named] => named.Contains('.') ? named == "default.target" ? machine.DefaultTargetName : named : named + ".target",
+            _ => "",
+        };
+        if (words is ["is-active", var asked] && asked.EndsWith(".target", StringComparison.Ordinal))
+            return machine.IsTargetActive(asked) || !machine.InRescue && TargetList().Output.Contains($" {asked} ", StringComparison.Ordinal) ? new Result("active\n") : new Result("inactive\n", 3);
+        if (user != "root" || target.Length == 0) return null;
+        if (machine.InRescue && target is "multi-user.target" or "graphical.target") return machine.InRescue ? LeaveRescue() : null;
+        if (!machine.AtConsole || target is not ("rescue.target" or "emergency.target")) return null;
+        LeaveAll();
+        machine.IsolateRescue(target);
+        return new Result(Welcome(target));
+    }
+
+    private string RescueTargets()
+    {
+        (string Name, string Description)[] targets = machine.IsTargetActive("emergency.target") ? [("emergency.target", "Emergency Mode")]
+            : [("local-fs-pre.target", "Preparation for Local File Systems"), ("local-fs.target", "Local File Systems"), ("rescue.target", "Rescue Mode"),
+                ("swap.target", "Swaps"), ("sysinit.target", "System Initialization")];
+        return "  UNIT                LOAD   ACTIVE SUB    DESCRIPTION\n" + string.Concat(targets.Select(t => $"  {t.Name,-19} loaded active active {t.Description}\n"));
+    }
+}

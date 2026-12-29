@@ -139,7 +139,7 @@ public sealed partial class SimCommands
         var name = units[0].Contains('.') ? units[0] : units[0] + ".service";
         var target = name.EndsWith(".target", StringComparison.Ordinal);
         var there = target ? BootLab.Targets.Contains(name) : machine.UnitFileOf(name) is not null;
-        var active = target ? name == machine.DefaultTargetName : there && machine.IsUnitActive(name);
+        var active = target ? machine.IsTargetActive(name) : there && machine.IsUnitActive(name);
         var description = machine.Files.GetValueOrDefault(machine.UnitFileOf(name) ?? "")?.Content.Split('\n')
             .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? name;
         var known = new (string Name, string Value)[]
@@ -159,6 +159,7 @@ public sealed partial class SimCommands
 
     private Result TargetList()
     {
+        if (machine.InRescue) return new Result(RescueTargets());
         var targets = new List<(string Name, string Description)>
         {
             ("basic.target", "Basic System"), ("getty.target", "Login Prompts"), ("local-fs.target", "Local File Systems"),
