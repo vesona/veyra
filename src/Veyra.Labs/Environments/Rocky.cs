@@ -40,6 +40,7 @@ public sealed partial class RockyCatalog : ILabCatalog
 
     public string ToScript(StepSpec step)
     {
+        if (step.Op.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal)) return RhcsaCatalog.ToScript(step);
         string Port() => PortOf(step.Args, step.Op);
         return step.Op switch
         {
@@ -123,6 +124,7 @@ public sealed partial class RockyCatalog : ILabCatalog
 
     public CheckProbe Probe(ConditionSpec check)
     {
+        if (check.Type.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal)) return RhcsaCatalog.Probe(check);
         string Port() => PortOf(check.Args, check.Type);
         string Path() => check.Args.GetValueOrDefault("path", "") is { } path && SafePath().IsMatch(path) && !path.Contains("..")
             ? path : throw new InvalidDataException($"{check.Type} needs a path under /var or /srv.");

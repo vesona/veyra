@@ -6,8 +6,10 @@ using Veyra.Labs.Environments;
 namespace Veyra.Labs.Simulated;
 
 /// <summary>Interprets the subset of shell and Linux tools the simulated server supports.</summary>
-public sealed partial class SimCommands(SimMachine machine)
+public sealed partial class SimCommands(SimMachine start)
 {
+    private SimMachine machine = start;
+
     public static readonly string[] Names =
     [
         "cat", "cd", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
@@ -19,7 +21,8 @@ public sealed partial class SimCommands(SimMachine machine)
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
     // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames)
+        .Concat(RhcsaStorageNames).Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Distinct().Order(StringComparer.Ordinal)];
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 
@@ -52,6 +55,8 @@ public sealed partial class SimCommands(SimMachine machine)
                 Spent[0] = 0;
             }
             _exiting = false;
+            // After "sudo -i", "su -" or ssh, what is typed is run by that user.
+            if (Nesting == 0 && _loginUser is { } login && user == SimMachine.Learner) user = login;
             try
             {
                 SyncAccountFiles();
@@ -137,8 +142,9 @@ public sealed partial class SimCommands(SimMachine machine)
         var rest = args.Skip(1).ToList();
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
-        // Rocky Linux answers some commands its own way.
-        if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
+        // The practice server, and Rocky Linux, answer some commands their own way.
+        if (machine.IsRhcsa) { if (Rhcsa(command, rest, stdin, user) is { } practice) return practice; }
+        else if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
         if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
 
@@ -348,7 +354,7 @@ public sealed partial class SimCommands(SimMachine machine)
     /// <summary>A typed path as an absolute one: ~ and names relative to the current folder are filled in.</summary>
     public string Full(string path)
     {
-        if (path == "~" || path.StartsWith("~/")) path = $"/home/{SimMachine.Learner}" + path[1..];
+        if (path == "~" || path.StartsWith("~/")) path = Home + path[1..];
         if (!path.StartsWith('/')) path = Cwd.TrimEnd('/') + "/" + path;
         return Resolve(path, followLast: false);
     }

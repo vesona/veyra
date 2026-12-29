@@ -24,7 +24,12 @@ public sealed record SimState(Dictionary<string, SimFileState> Files, string[] J
     Dictionary<string, string[]>? Groups = null, bool TimerEnabled = false, bool TimerActive = false, bool BackupFailed = false,
     Dictionary<string, SimUnit>? Units = null, string[]? NamedGroups = null,
     Dictionary<string, bool>? LockedUsers = null, Dictionary<string, bool>? ExpiredUsers = null, Dictionary<string, string>? UserShells = null,
-    Dictionary<string, int>? AccountExpiry = null);
+    Dictionary<string, int>? AccountExpiry = null)
+{
+    /// <summary>The other machines on the practice network.</summary>
+    public Dictionary<string, SimState>? Peers { get; init; }
+    public string? MachineName { get; init; }
+}
 
 /// <summary>
 /// A small in-memory model of an Ubuntu server: files with owners and modes, one systemd service,
@@ -113,7 +118,11 @@ public sealed partial class SimMachine
         [.. Journal], Enabled, Active, Failed, ListeningPort, _dbHost,
         Groups.ToDictionary(g => g.Key, g => g.Value.ToArray()), TimerEnabled, TimerActive, BackupFailed,
         new(Units), [.. NamedGroups],
-        new(LockedUsers), new(ExpiredUsers), new(UserShells), new(AccountExpiry));
+        new(LockedUsers), new(ExpiredUsers), new(UserShells), new(AccountExpiry))
+    {
+        Peers = Peers.Count == 0 ? null : Peers.ToDictionary(p => p.Key, p => p.Value.Export()),
+        MachineName = IsRhcsa ? Name : null,
+    };
 
     public void Import(SimState state)
     {
@@ -125,6 +134,14 @@ public sealed partial class SimMachine
 
     private void Replace(SimState state)
     {
+        Peers.Clear();
+        foreach (var (name, saved) in state.Peers ?? [])
+        {
+            var peer = new SimMachine(Clock);
+            peer.Import(saved);
+            Peers[name] = peer;
+        }
+        if (state.MachineName is { } called) Name = called;
         Files.Clear();
         foreach (var (path, f) in state.Files)
             Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now };
@@ -176,6 +193,11 @@ public sealed partial class SimMachine
 
     public void Apply(StepSpec step)
     {
+        if (step.Op.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal))
+        {
+            ApplyRhcsa(step);
+            return;
+        }
         if (step.Op == Environments.RockyCatalog.WrongZone)
         {
             Environments.RockyCatalog.Instance.ValidateOperation(step);

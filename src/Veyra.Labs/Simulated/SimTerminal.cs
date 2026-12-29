@@ -23,11 +23,18 @@ public sealed class SimulatedLab : ILab
         Task.FromResult(commands.Select(c => Check(Copy(), c)).ToArray());
 
     // A Rocky check is a script for a real VM, which the simulated shell cannot run, so the machine is read instead.
-    private static string Check(SimMachine copy, string command) => copy.IsRocky
+    private static string Check(SimMachine copy, string command) => copy.IsRhcsa ? Graded(copy, command) : copy.IsRocky
         ? copy.RockyHolds(command) ? "ok\n" : ""
         // A check names the learner's home as it is on a real lab VM.
         : new SimCommands(copy) { Interactive = false }
             .Run(command.Replace(PracticeHome.VmHome + "/", $"/home/{SimMachine.Learner}/", StringComparison.Ordinal), "root").Output;
+
+    // As the exam does, the practice server is restarted before it is graded. The copy is thrown away afterwards.
+    private static string Graded(SimMachine copy, string command)
+    {
+        copy.Reboot();
+        return copy.RhcsaHolds(command) ? "ok\n" : "";
+    }
 
     // Checks look at a copy, so that running them leaves no trace for the learner to trip over.
     private SimMachine Copy()
@@ -75,14 +82,23 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private string ShortCwd()
     {
-        var home = $"/home/{SimMachine.Learner}";
+        var home = _commands.Home;
         return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
     }
 
-    private int PromptWidth() => $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
+    private int PromptWidth() => _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
+
+    // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
+    private string RhcsaPrompt()
+    {
+        var cwd = ShortCwd();
+        var here = cwd is "~" or "/" ? cwd : cwd[(cwd.LastIndexOf('/') + 1)..];
+        return $"[{_commands.User}@{_commands.Machine.Name} {here}]{(_commands.User == "root" ? '#' : '$')} ";
+    }
 
     private string Prompt()
     {
+        if (_commands.Machine.IsRhcsa) return RhcsaPrompt();
         var cwd = ShortCwd();
         return $"\x1b[1;32m{SimMachine.Learner}@{_machine.Name}\x1b[0m:\x1b[1;34m{cwd}\x1b[0m$ ";
     }
@@ -195,12 +211,12 @@ public sealed partial class SimTerminal : ITerminalSession
         var rest = words.Skip(sudo ? 1 : 0).ToArray();
         if (rest is ["crontab", "-e"])
         {
-            EditCrontab(sudo ? "root" : SimMachine.Learner);
+            EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
         if ((rest is ["nano", _] || (sudo && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
-            var user = sudo ? "root" : SimMachine.Learner;
+            var user = sudo ? "root" : _commands.User;
             var path = _commands.Full(file);
             var (content, error) = _commands.Read(path, user);
             if (error is not null and not "No such file or directory") { _output($"nano: {file}: {error}\r\n{Prompt()}"); return; }
@@ -210,6 +226,9 @@ public sealed partial class SimTerminal : ITerminalSession
         }
         switch (line)
         {
+            case "exit" or "logout" when _commands.Leave():
+                _output("logout\r\n" + Prompt());
+                return;
             case "exit" or "logout":
                 _done = true;
                 _output("logout\r\n");
