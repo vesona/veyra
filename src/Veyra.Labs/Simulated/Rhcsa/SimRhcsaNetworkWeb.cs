@@ -1,0 +1,141 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Veyra.Labs.Environments;
+
+namespace Veyra.Labs.Simulated;
+
+/// <summary>The web server, curl and ss.</summary>
+public sealed partial class SimMachine
+{
+    internal const string WebConf = "/etc/httpd/conf/httpd.conf";
+    private const string HttpdPorts = "/run/veyra/httpd-ports";
+    private const string HttpdRoot = "/var/www/html";
+
+    partial void SelinuxHttpRead(string path, ref bool denied);
+
+    /// <summary>Puts the httpd package on the machine. The unit is neither enabled nor started.</summary>
+    internal void InstallHttpd()
+    {
+        if (Files.ContainsKey(WebConf)) return;
+        Put(WebConf, "ServerRoot \"/etc/httpd\"\n\nListen 80\n\nUser apache\nGroup apache\nServerAdmin root@localhost\n\nDocumentRoot \"/var/www/html\"\n\n"
+            + "<Directory \"/var/www/html\">\n    Options Indexes FollowSymLinks\n    AllowOverride None\n    Require all granted\n</Directory>\n\n"
+            + "ErrorLog \"logs/error_log\"\nIncludeOptional conf.d/*.conf\n");
+        Put("/etc/httpd/conf.d/welcome.conf", "# The page shown while the web server has none of its own.\n");
+        Put("/var/www/html/.keep", "");
+        Files.Remove("/var/www/html/.keep");
+        DefineUnit("httpd.service", "The Apache HTTP Server");
+    }
+
+    private IEnumerable<string> HttpdSettings(string name) => Files.Keys
+        .Where(p => p == WebConf || p.StartsWith("/etc/httpd/conf.d/", StringComparison.Ordinal) && p.EndsWith(".conf", StringComparison.Ordinal))
+        .OrderBy(p => p == WebConf ? 0 : 1).ThenBy(p => p, StringComparer.Ordinal)
+        .SelectMany(p => Regex.Matches(Files[p].Content, $"^\\s*{name}\\s+\"?([^\"\\n]+?)\"?\\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        .Select(m => m.Groups[1].Value);
+
+    private string? StartingHttpd()
+    {
+        const string Failed = "Job for httpd.service failed because the control process exited with error code.\n"
+            + "See \"systemctl status httpd.service\" and \"journalctl -xeu httpd.service\" for details.";
+        if (!Files.ContainsKey(WebConf)) return Failed;
+        var ports = HttpdSettings("Listen").Select(v => int.TryParse(v[(v.LastIndexOf(':') + 1)..].Split(' ')[0], out var p) ? p : 0).Distinct().ToList();
+        if (ports.Count == 0 || ports.Contains(0))
+        {
+            Log("httpd", "no listening sockets available, shutting down");
+            return Failed;
+        }
+        foreach (var port in ports)
+        {
+            var denied = false;
+            SelinuxBind("httpd", port, ref denied);
+            if (!denied) continue;
+            Log("httpd", $"(13)Permission denied: AH00072: make_sock: could not bind to address [::]:{port}");
+            return Failed;
+        }
+        Put(HttpdPorts, string.Join('\n', ports) + "\n");
+        return null;
+    }
+
+    /// <summary>The status and text of a page, as httpd would answer.</summary>
+    internal (int Status, string Body) HttpPage(string path)
+    {
+        var root = HttpdSettings("DocumentRoot").LastOrDefault()?.TrimEnd('/') ?? HttpdRoot;
+        var file = root + (path.Contains("..", StringComparison.Ordinal) ? "/" : path.Split('?')[0]);
+        if (file.EndsWith('/')) file += "index.html";
+        var denied = false;
+        SelinuxHttpRead(file, ref denied);
+        if (denied) return (403, Error(403, "Forbidden", "You don't have permission to access this resource."));
+        // apache reads as others do, or as the owner or a member of the group.
+        for (var at = file; at.Length > 0; at = at[..at.LastIndexOf('/')])
+            if (Files.TryGetValue(at, out var item) && (item.Mode & (at == file ? 4 : 1)) == 0 && item.Owner != "apache" && item.Group != "apache")
+                return (403, Error(403, "Forbidden", "You don't have permission to access this resource."));
+        if (Files.TryGetValue(file, out var page) && !page.IsDirectory) return (200, page.Content);
+        return path is "/" or "" ? (403, Error(403, "Forbidden", "You don't have permission to access this resource."))
+            : (404, Error(404, "Not Found", "The requested URL was not found on this server."));
+
+        static string Error(int code, string title, string text) =>
+            $"<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">\n<html><head>\n<title>{code} {title}</title>\n</head><body>\n<h1>{title}</h1>\n<p>{text}</p>\n</body></html>\n";
+    }
+
+    private bool ApplyWebTask(StepSpec step)
+    {
+        if (step.Op != "rhcsa_network_web") return false;
+        InstallHttpd();
+        var port = step.Args.GetValueOrDefault("port", "80");
+        Files[WebConf].Content = Files[WebConf].Content.Replace("\nListen 80\n", $"\nListen {port}\n", StringComparison.Ordinal);
+        Put($"{HttpdRoot}/index.html", step.Args.GetValueOrDefault("page", "intranet") + "\n");
+        EnableUnit("httpd.service", true);
+        StartUnit("httpd.service");
+        return true;
+    }
+
+    private bool? WebHolds(string type, IReadOnlyDictionary<string, string> args)
+    {
+        if (type != "rhcsa_network_web") return null;
+        var port = int.Parse(args.GetValueOrDefault("port", "80"), CultureInfo.InvariantCulture);
+        var from = args.GetValueOrDefault("from", "172.25.250.11");
+        return Listens("httpd", port) && FirewallLets(from, port) && HttpPage("/") is (200, var body) && body.Contains(args.GetValueOrDefault("page", ""), StringComparison.Ordinal);
+    }
+}
+
+public sealed partial class SimCommands
+{
+    private Result CurlCommand(List<string> args)
+    {
+        var head = false;
+        string? output = null, url = null;
+        for (var i = 0; i < args.Count; i++)
+            if (args[i] is "-o" or "--output" && i + 1 < args.Count) output = args[++i];
+            else if (args[i] is "-m" or "--max-time" or "--connect-timeout" or "-w" && i + 1 < args.Count) i++;
+            else if (args[i].StartsWith('-')) head |= args[i] == "--head" || args[i].Length > 1 && args[i][1] != '-' && args[i].Contains('I');
+            else url = args[i];
+        if (url is null) return Fail("curl: try 'curl --help' for more information", 2);
+        var address = url.Contains("://", StringComparison.Ordinal) ? url : "http://" + url;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "http") return Fail($"curl: (3) URL rejected or protocol not on this practice server: {url}", 3);
+        var host = uri.Host.Trim('[', ']');
+        if (machine.Lookup(host) is not { } found) return Fail($"curl: (6) Could not resolve host: {host}", 6);
+        var self = found.Address.StartsWith("127.", StringComparison.Ordinal) || found.Address == "::1" || machine.OwnAddresses().Contains(found.Address);
+        var server = self ? machine : machine.PeerAt(found.Address);
+        var no = $"curl: (7) Failed to connect to {host} port {uri.Port} after 1 ms: Could not connect to server";
+        if (server is null || !server.Listens("httpd", uri.Port)) return Fail(no, 7);
+        if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Fail(no, 7);
+        var (status, body) = server.HttpPage(uri.AbsolutePath);
+        if (head) return new Result($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\nServer: Apache/2.4.63 (Rocky Linux)\nContent-Length: {body.Length}\nContent-Type: text/html; charset=UTF-8\n\n");
+        if (output is null) return new Result(body);
+        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result("");
+    }
+
+    private Result Sockets(List<string> args, string user)
+    {
+        var flags = string.Concat(args.Where(a => a.StartsWith('-')));
+        var process = flags.Contains('p') && user == "root";
+        var said = new StringBuilder($"State  Recv-Q Send-Q Local Address:Port  Peer Address:Port{(flags.Contains('p') ? "Process" : "")}\n");
+        foreach (var (unit, name) in new[] { ("sshd", "sshd"), ("httpd", "httpd") })
+        {
+            if (!machine.IsUnitActive(unit + ".service")) continue;
+            foreach (var port in machine.PortsOf(unit))
+                said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"{name}\",pid={800 + port % 97},fd=4))" : "")}\n");
+        }
+        return new Result(said.ToString());
+    }
+}

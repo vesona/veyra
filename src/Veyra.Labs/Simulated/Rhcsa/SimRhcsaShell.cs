@@ -98,7 +98,8 @@ public sealed partial class SimCommands
 
     private Result Restart(string command, string user)
     {
-        if (user != "root") return Fail($"Failed to {command}: Interactive authentication required.");
+        // Somebody at the console may restart it without being root, which is how a lost root password is dealt with.
+        if (user != "root" && !machine.Files.ContainsKey(SimMachine.RootLockedFile)) return Fail($"Failed to {command}: Interactive authentication required.");
         var host = machine.Name;
         machine.Reboot();
         LeaveAll();

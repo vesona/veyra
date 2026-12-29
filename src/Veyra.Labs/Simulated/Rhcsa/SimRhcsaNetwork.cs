@@ -1,20 +1,336 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
 
+/// <summary>
+/// The practice server's network. A connection profile is a keyfile under /etc, as NetworkManager keeps it, so it lasts.
+/// What is in force now is a copy of it under /run, one file for each interface.
+/// </summary>
 public sealed partial class SimMachine
 {
-    private void SetUpNetwork() { }
-    private void BootNetwork() { }
-    private string? StartingNetwork(string unit) => null;
-    private void StoppedNetwork(string unit) { }
-    private bool ApplyNetworkTask(StepSpec step) => false;
-    private bool? NetworkHolds(string type, IReadOnlyDictionary<string, string> args) => null;
-}
+    internal const string ProfileFolder = "/etc/NetworkManager/system-connections/";
+    private const string ActiveLinks = "/run/veyra/net/";
+    private const string LabDns = "/var/lib/veyralab/dns";
 
-public sealed partial class SimCommands
-{
-    internal static readonly string[] RhcsaNetworkNames = [];
+    /// <summary>The interfaces of the machine. The first one carries the management connection, the second is spare.</summary>
+    internal static readonly string[] Interfaces = ["enp1s0", "enp2s0"];
 
-    private Result? RhcsaNetwork(string command, List<string> args, string stdin, string user) => null;
+    internal const string PeerName = "serverb";
+
+    private void SetUpNetwork()
+    {
+        DefineUnit("NetworkManager.service", "Network Manager", enabled: true);
+        SaveProfile(new(StringComparer.Ordinal)
+        {
+            ["connection.id"] = "enp1s0", ["connection.interface-name"] = "enp1s0",
+            ["ipv4.method"] = "manual", ["ipv4.addresses"] = "172.25.250.10/24", ["ipv4.gateway"] = "172.25.250.254",
+            ["ipv4.dns"] = "172.25.250.254", ["ipv4.dns-search"] = "lab.example", ["ipv6.method"] = "auto",
+        });
+        Put(LabDns, "servera.lab.example 172.25.250.10\nserverb.lab.example 172.25.250.11\ngateway.lab.example 172.25.250.254\n");
+        Put("/etc/hostname", "servera.lab.example\n");
+        Put("/etc/hosts", "127.0.0.1   localhost localhost.localdomain\n::1         localhost localhost.localdomain\n");
+        Put("/etc/nsswitch.conf", "passwd:     files\ngroup:      files\nhosts:      files dns myhostname\n");
+        SetUpFirewall();
+        SetUpSsh();
+        Peers[PeerName] = MakePeer();
+    }
+
+    // serverb: the other machine, for SSH, file copies and shares. It runs, and its own settings do not change.
+    private SimMachine MakePeer()
+    {
+        var peer = new SimMachine(Clock);
+        peer.Rename(PeerName);
+        peer.Put(RhcsaMarker, "Simulated RHCSA practice server\n");
+        peer.Put("/etc/os-release", Files["/etc/os-release"].Content);
+        peer.Put("/etc/hostname", "serverb.lab.example\n");
+        peer.Put("/etc/hosts", Files["/etc/hosts"].Content);
+        peer.Put(LabDns, Files[LabDns].Content);
+        peer.DefineUnit("sshd.service", "OpenSSH server daemon", enabled: true);
+        peer.DefineUnit("NetworkManager.service", "Network Manager", enabled: true);
+        peer.SetUpFirewall();
+        peer.SetUpSsh();
+        peer.SaveProfile(new(StringComparer.Ordinal)
+        {
+            ["connection.id"] = "enp1s0", ["connection.interface-name"] = "enp1s0",
+            ["ipv4.method"] = "manual", ["ipv4.addresses"] = "172.25.250.11/24", ["ipv4.gateway"] = "172.25.250.254",
+            ["ipv4.dns"] = "172.25.250.254", ["ipv4.dns-search"] = "lab.example",
+        });
+        peer.Reboot();
+        return peer;
+    }
+
+    private void BootNetwork()
+    {
+        var name = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim().Split('.')[0].ToLowerInvariant() ?? "";
+        if (HostLabel(name)) Name = name;
+        if (IsUnitActive("NetworkManager.service"))
+            foreach (var device in Interfaces)
+                if (Profiles().Where(p => Fits(p, device) && p.GetValueOrDefault("connection.autoconnect") != "no")
+                    .OrderByDescending(p => int.TryParse(p.GetValueOrDefault("connection.autoconnect-priority"), out var n) ? n : 0)
+                    .FirstOrDefault(p => ProfileError(p) is null) is { } chosen)
+                    Activate(chosen, device);
+        WriteResolvConf();
+        BootRemoteMounts();
+    }
+
+    internal static bool HostLabel(string name) => System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[a-z][a-z0-9-]{0,30}\z");
+
+    private string? StartingNetwork(string unit) => unit switch
+    {
+        "firewalld.service" => LoadFirewall(),
+        "autofs.service" => StartAutofs(),
+        "httpd.service" => StartingHttpd(),
+        "sshd.service" => StartingSshd(),
+        _ => null,
+    };
+
+    private void StoppedNetwork(string unit)
+    {
+        if (unit == "firewalld.service") DropFirewall();
+        else if (unit == "autofs.service") StopAutofs();
+    }
+
+    // ---- connection profiles -------------------------------------------------------------------
+
+    /// <summary>The profile's settings, under names such as "ipv4.addresses". Lists are joined by commas.</summary>
+    internal IEnumerable<Dictionary<string, string>> Profiles() => Files.Keys
+        .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
+        .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
+
+    internal Dictionary<string, string>? Profile(string id) => Profiles().FirstOrDefault(p => p["connection.id"] == id || p.GetValueOrDefault("connection.uuid") == id);
+
+    private static Dictionary<string, string> ParseKeyfile(string text, string path)
+    {
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal) { ["file"] = path };
+        var section = "";
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith('['))
+            {
+                section = line.Trim('[', ']');
+                if (section == "ethernet") section = "802-3-ethernet";
+                continue;
+            }
+            if (line.StartsWith('#') || line.IndexOf('=') is var at && at <= 0) continue;
+            var (key, value) = (line[..at].Trim(), line[(at + 1)..].Trim());
+            if (key.StartsWith("address", StringComparison.Ordinal) && key[7..].All(char.IsDigit))
+            {
+                var had = settings.GetValueOrDefault($"{section}.addresses");
+                settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
+            }
+            else settings[$"{section}.{key}"] = key is "dns" or "dns-search" ? value.TrimEnd(';').Replace(';', ',') : value;
+        }
+        if (settings.GetValueOrDefault("connection.autoconnect") is "false" or "no") settings["connection.autoconnect"] = "no";
+        settings.TryAdd("connection.id", path[ProfileFolder.Length..^".nmconnection".Length]);
+        return settings;
+    }
+
+    internal void SaveProfile(Dictionary<string, string> settings)
+    {
+        var id = settings["connection.id"];
+        settings.TryAdd("connection.uuid", NameUuid(id));
+        var text = new StringBuilder($"[connection]\nid={id}\nuuid={settings["connection.uuid"]}\ntype=ethernet\n");
+        if (settings.GetValueOrDefault("connection.interface-name") is { Length: > 0 } device) text.Append($"interface-name={device}\n");
+        if (settings.GetValueOrDefault("connection.autoconnect") == "no") text.Append("autoconnect=false\n");
+        if (settings.GetValueOrDefault("connection.autoconnect-priority") is { Length: > 0 } priority) text.Append($"autoconnect-priority={priority}\n");
+        text.Append("\n[ethernet]\n");
+        foreach (var family in new[] { "ipv4", "ipv6" })
+        {
+            text.Append($"\n[{family}]\n");
+            var n = 0;
+            foreach (var address in Listed(settings.GetValueOrDefault($"{family}.addresses"))) text.Append($"address{++n}={address}\n");
+            foreach (var key in new[] { "dns", "dns-search" })
+                if (settings.GetValueOrDefault($"{family}.{key}") is { Length: > 0 } list) text.Append($"{key}={list.Replace(',', ';')};\n");
+            foreach (var key in new[] { "gateway", "ignore-auto-dns", "never-default" })
+                if (settings.GetValueOrDefault($"{family}.{key}") is { Length: > 0 } value) text.Append($"{key}={value}\n");
+            text.Append($"method={settings.GetValueOrDefault($"{family}.method", "auto")}\n");
+        }
+        var path = settings.GetValueOrDefault("file") ?? $"{ProfileFolder}{id}.nmconnection";
+        Put(path, text.ToString(), "root", "root", "600");
+        settings["file"] = path;
+    }
+
+    private static string NameUuid(string name)
+    {
+        var bytes = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(name));
+        return new Guid(bytes.AsSpan(0, 16)).ToString();
+    }
+
+    internal static IEnumerable<string> Listed(string? list) => (list ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+
+    internal static bool Fits(IReadOnlyDictionary<string, string> profile, string device) =>
+        !profile.TryGetValue("connection.interface-name", out var wanted) || wanted.Length == 0 || wanted == device;
+
+    /// <summary>Why the profile cannot be brought up, or null.</summary>
+    internal static string? ProfileError(IReadOnlyDictionary<string, string> profile) =>
+        profile.GetValueOrDefault("ipv4.method") == "manual" && !Listed(profile.GetValueOrDefault("ipv4.addresses")).Any()
+            ? "ipv4.addresses: this property cannot be empty for 'ipv4.method=manual'"
+        : profile.GetValueOrDefault("ipv6.method") == "manual" && !Listed(profile.GetValueOrDefault("ipv6.addresses")).Any()
+            ? "ipv6.addresses: this property cannot be empty for 'ipv6.method=manual'"
+        : null;
+
+    internal void Activate(Dictionary<string, string> profile, string device)
+    {
+        // One profile is on one interface at a time.
+        foreach (var other in Interfaces)
+            if (ActiveOn(other)?.GetValueOrDefault("connection.uuid") == profile.GetValueOrDefault("connection.uuid")) Files.Remove(ActiveLinks + other);
+        var snapshot = new StringBuilder();
+        foreach (var (key, value) in profile) snapshot.Append($"{key}={value}\n");
+        Put(ActiveLinks + device, snapshot.ToString());
+        Log("NetworkManager", $"<info>  device ({device}): Activation: successful, device activated.");
+        WriteResolvConf();
+    }
+
+    internal void Deactivate(string device)
+    {
+        Files.Remove(ActiveLinks + device);
+        WriteResolvConf();
+    }
+
+    /// <summary>The settings in force on an interface, or null when nothing is connected there.</summary>
+    internal Dictionary<string, string>? ActiveOn(string device) => Files.TryGetValue(ActiveLinks + device, out var file)
+        ? file.Content.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('=', 2)).ToDictionary(w => w[0], w => w[1], StringComparer.Ordinal)
+        : null;
+
+    /// <summary>The addresses an interface has now, each with its prefix length.</summary>
+    internal IEnumerable<string> AddressesOn(string device)
+    {
+        if (ActiveOn(device) is not { } active) yield break;
+        foreach (var family in new[] { "ipv4", "ipv6" })
+        {
+            var any = false;
+            foreach (var address in Listed(active.GetValueOrDefault($"{family}.addresses")))
+            {
+                any = true;
+                yield return address;
+            }
+            // With no address of its own, an interface set to "auto" gets one from the lab's DHCP on the first family.
+            if (!any && family == "ipv4" && active.GetValueOrDefault("ipv4.method", "auto") == "auto")
+                yield return device == "enp1s0" ? "172.25.250.10/24" : "192.168.50.100/24";
+        }
+    }
+
+    internal IEnumerable<string> OwnAddresses() => Interfaces.SelectMany(AddressesOn).Select(a => a.Split('/')[0]);
+
+    internal static bool SameSubnet(string address, string withPrefix)
+    {
+        var parts = withPrefix.Split('/');
+        if (!IPAddress.TryParse(address, out var a) || !IPAddress.TryParse(parts[0], out var b) || a.AddressFamily != b.AddressFamily) return false;
+        var bits = parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : a.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
+        var (x, y) = (a.GetAddressBytes(), b.GetAddressBytes());
+        for (var i = 0; i < x.Length && bits > 0; i++, bits -= 8)
+        {
+            var mask = bits >= 8 ? 0xFF : 0xFF << (8 - bits) & 0xFF;
+            if ((x[i] & mask) != (y[i] & mask)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>The address of this machine that would be used to reach another one, or null when there is no way.</summary>
+    internal string? SourceTo(string address) =>
+        Interfaces.SelectMany(AddressesOn).FirstOrDefault(own => SameSubnet(address, own))?.Split('/')[0];
+
+    /// <summary>The other machine at an address, when it can be reached from here.</summary>
+    internal SimMachine? PeerAt(string address) =>
+        Peers.Values.FirstOrDefault(p => p.OwnAddresses().Contains(address)) is { } peer && SourceTo(address) is not null ? peer : null;
+
+    // ---- names ---------------------------------------------------------------------------------
+
+    private void WriteResolvConf()
+    {
+        var servers = new List<string>();
+        var search = new List<string>();
+        foreach (var device in Interfaces)
+            if (ActiveOn(device) is { } active)
+                foreach (var family in new[] { "ipv4", "ipv6" })
+                {
+                    servers.AddRange(Listed(active.GetValueOrDefault($"{family}.dns")).Where(s => !servers.Contains(s)));
+                    search.AddRange(Listed(active.GetValueOrDefault($"{family}.dns-search")).Where(s => !search.Contains(s)));
+                }
+        Put("/etc/resolv.conf", "# Generated by NetworkManager\n" + (search.Count > 0 ? $"search {string.Join(' ', search)}\n" : "")
+            + string.Concat(servers.Select(s => $"nameserver {s}\n")));
+    }
+
+    private IEnumerable<string[]> Words(string path) => (Files.GetValueOrDefault(path)?.Content ?? "").Split('\n')
+        .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Where(w => w.Length > 1);
+
+    /// <summary>The address a name stands for: /etc/hosts first, then the DNS server, then the machine's own name.</summary>
+    internal (string Address, string Name)? Lookup(string name)
+    {
+        if (IPAddress.TryParse(name, out _)) return (name, name);
+        foreach (var words in Words("/etc/hosts"))
+            if (words.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)) return (words[0], words[1]);
+        var resolv = Words("/etc/resolv.conf").ToList();
+        // The lab has one DNS server, which answers only when the machine can reach it.
+        if (resolv.Any(w => w is ["nameserver", "172.25.250.254", ..]) && SourceTo("172.25.250.254") is not null)
+        {
+            var domains = resolv.Where(w => w[0] == "search").SelectMany(w => w.Skip(1)).ToList();
+            foreach (var full in name.Contains('.') ? [name] : domains.Select(d => $"{name}.{d}").ToList())
+                if (Words(LabDns).FirstOrDefault(w => w[0].Equals(full, StringComparison.OrdinalIgnoreCase)) is { } record) return (record[1], record[0]);
+        }
+        var own = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() ?? Name;
+        return name == own || name == Name ? (OwnAddresses().FirstOrDefault() ?? "127.0.0.2", own) : null;
+    }
+
+    // ---- tasks and checks ----------------------------------------------------------------------
+
+    private bool ApplyNetworkTask(StepSpec step)
+    {
+        var args = step.Args;
+        switch (step.Op)
+        {
+            case "rhcsa_network_profile":
+                var profile = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["connection.id"] = args["name"], ["connection.interface-name"] = args["device"],
+                    ["ipv4.method"] = args.GetValueOrDefault("method", "manual"), ["ipv4.addresses"] = args.GetValueOrDefault("address", ""),
+                    ["ipv4.gateway"] = args.GetValueOrDefault("gateway", ""), ["ipv6.method"] = "auto",
+                };
+                if (args.GetValueOrDefault("autoconnect") == "no") profile["connection.autoconnect"] = "no";
+                SaveProfile(profile);
+                if (args.GetValueOrDefault("up") == "yes") Activate(profile, args["device"]);
+                return true;
+            case "rhcsa_network_name":
+                Put("/etc/hostname", args["name"] + "\n");
+                if (HostLabel(args["name"].Split('.')[0])) Name = args["name"].Split('.')[0];
+                return true;
+            case "rhcsa_network_hosts":
+                Files["/etc/hosts"].Content += $"{args["address"]} {args["name"]}\n";
+                return true;
+            case "rhcsa_network_dns_record":
+                var peer = Peers[PeerName];
+                Files[LabDns].Content += $"{args["name"]} {args.GetValueOrDefault("address", "172.25.250.11")}\n";
+                peer.Files[LabDns].Content = Files[LabDns].Content;
+                return true;
+            default:
+                return ApplyFirewallTask(step) || ApplySshTask(step) || ApplyWebTask(step) || ApplyShareTask(step);
+        }
+    }
+
+    private bool? NetworkHolds(string type, IReadOnlyDictionary<string, string> args) => type switch
+    {
+        "rhcsa_network_address" => AddressesOn(args["device"]).Any(a => SameAddress(a, args["address"])),
+        "rhcsa_network_static" => ActiveOn(args["device"]) is { } a && a.GetValueOrDefault(args.GetValueOrDefault("family", "ipv4") + ".method") == "manual",
+        "rhcsa_network_gateway" => ActiveOn(args["device"]) is { } g
+            && (g.GetValueOrDefault("ipv4.gateway") == args["gateway"] || g.GetValueOrDefault("ipv6.gateway") == args["gateway"]),
+        "rhcsa_network_dns" => Words("/etc/resolv.conf").Any(w => w[0] == "nameserver" && w[1] == args["server"]),
+        "rhcsa_network_search" => Words("/etc/resolv.conf").Any(w => w[0] == "search" && w.Contains(args["domain"])),
+        "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
+        "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],
+        "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"],
+        "rhcsa_network_profile_untouched" => Profile(args["name"]) is { } p && Listed(p.GetValueOrDefault("ipv4.addresses")).Contains(args["address"]),
+        _ => FirewallHolds(type, args) ?? SshHolds(type, args) ?? WebHolds(type, args) ?? ShareHolds(type, args),
+    };
+
+    // The same address written another way, as IPv6 allows.
+    private static bool SameAddress(string one, string other)
+    {
+        var (a, b) = (one.Split('/'), other.Split('/'));
+        return a.Length == 2 && b.Length == 2 && a[1] == b[1] && IPAddress.TryParse(a[0], out var x) && IPAddress.TryParse(b[0], out var y) && x.Equals(y);
+    }
 }
