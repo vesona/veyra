@@ -76,4 +76,20 @@ public sealed class SimRhcsaServiceTests
         list.Error.Should().BeEmpty();
         list.Output.Should().Contain("sleep 500 first pid=7").And.Contain("systemd");
     }
+
+    [Fact]
+    public void A_background_command_writes_to_the_file_it_was_given()
+    {
+        SimCommands shell = Root("/usr/bin/true");
+        shell.Run("echo one > /tmp/quick &").Output.Should().Be("[1] 2990\n[1]+  Done                    echo one > /tmp/quick\n");
+        shell.Run("cat /tmp/quick").Output.Should().Be("one\n");
+
+        // A program that goes on for a while has its file from the start.
+        shell.Run("sleep 600 > /tmp/slow 2>&1 &").Error.Should().BeEmpty();
+        shell.Run("test -f /tmp/slow").Code.Should().Be(0);
+        shell.Run("sleep 600 > /missing/slow &").Error.Should().Contain("No such file or directory");
+
+        shell.Run("nohup echo two &").Error.Should().Contain("nohup.out");
+        shell.Run("cat nohup.out").Output.Should().Be("two\n");
+    }
 }
