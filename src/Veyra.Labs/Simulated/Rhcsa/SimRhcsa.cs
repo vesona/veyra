@@ -174,7 +174,9 @@ public sealed partial class SimMachine
     /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
     internal const string RuntimeUnits = "/run/systemd/system/";
 
-    internal bool IsUnitMasked(string name) => new[] { UnitFolder, RuntimeUnits }.Any(f => Files.TryGetValue(f + name, out var file) && file.Link == "/dev/null");
+    internal bool IsUnitMasked(string name) => IsUnitMaskedIn(UnitFolder, name) || IsUnitMaskedIn(RuntimeUnits, name);
+
+    internal bool IsUnitMaskedIn(string folder, string name) => Files.TryGetValue(folder + name, out var file) && file.Link == "/dev/null";
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
 

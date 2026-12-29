@@ -83,7 +83,7 @@ public sealed partial class SimCommands
                     : Fail($"Failed to start {target}: Operation refused, unit may not be isolated.\nSee system logs and 'systemctl status {target}' for details.", 4);
             case "daemon-reload": machine.ReadUnitsAgain(); return new Result("");
             case "daemon-reexec": return new Result("");
-            case "enable" or "disable" or "reenable" or "mask" or "unmask": return InstallUnits(verb, names, now);
+            case "enable" or "disable" or "reenable" or "mask" or "unmask": return InstallUnits(verb, names, now, args.Contains("--runtime"));
             case "start" or "stop" or "restart" or "try-restart" or "reload" or "reload-or-restart" or "try-reload-or-restart": return RunUnits(verb, names);
             case "kill": return KillUnits(names, Option("s", "signal"), user);
             case "reset-failed":
@@ -395,7 +395,7 @@ public sealed partial class SimCommands
         return new Result("", code, errors.ToString());
     }
 
-    private Result InstallUnits(string verb, List<string> names, bool now)
+    private Result InstallUnits(string verb, List<string> names, bool now, bool untilRestart)
     {
         var said = new StringBuilder();
         var acts = verb switch { "enable" or "reenable" => "enable", _ => verb };
@@ -425,12 +425,14 @@ public sealed partial class SimCommands
                     if (path == link) return new Result("", 1, said + $"Failed to mask unit: File '{link}' already exists\n");
                     if (path is null) said.Append($"Unit {name} does not exist, proceeding anyway.\n");
                     if (now) machine.StopUnit(name);
-                    machine.Put(link, "", "root", "root", "777");
-                    machine.Files[link].Link = "/dev/null";
-                    said.Append($"Created symlink '{link}' → '/dev/null'.\n");
+                    var mask = untilRestart ? SimMachine.RuntimeUnits + name : link;
+                    machine.Put(mask, "", "root", "root", "777");
+                    machine.Files[mask].Link = "/dev/null";
+                    said.Append($"Created symlink '{mask}' → '/dev/null'.\n");
                     break;
                 case "unmask":
-                    if (machine.IsUnitMasked(name)) { machine.Files.Remove(link); said.Append($"Removed '{link}'.\n"); }
+                    foreach (var folder in new[] { SimMachine.UnitFolder, SimMachine.RuntimeUnits })
+                        if (machine.IsUnitMaskedIn(folder, name)) { machine.Files.Remove(folder + name); said.Append($"Removed '{folder}{name}'.\n"); }
                     break;
             }
         }

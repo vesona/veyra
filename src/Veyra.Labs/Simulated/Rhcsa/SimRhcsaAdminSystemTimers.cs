@@ -145,7 +145,9 @@ public sealed partial class SimMachine
         var monotonic = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         var bad = new List<string>();
         foreach (var (key, value) in UnitLinesOf(timer, "[Timer]"))
-            if (key == "OnCalendar") { if (CalendarSpec.Parse(value) is { } spec) calendar.Add(spec); else bad.Add(value); }
+            // An empty one, as drop-ins use it, throws away every time given before it.
+            if (value.Length == 0 && key.StartsWith("On", StringComparison.Ordinal)) { calendar.Clear(); monotonic.Clear(); bad.Clear(); }
+            else if (key == "OnCalendar") { if (CalendarSpec.Parse(value) is { } spec) calendar.Add(spec); else bad.Add(value); }
             else if (key is "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec")
             {
                 if (Span(value) is { } span) monotonic[key] = span;
