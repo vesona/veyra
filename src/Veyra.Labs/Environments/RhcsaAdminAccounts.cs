@@ -1,8 +1,93 @@
 namespace Veyra.Labs.Environments;
 
+// The accounts area: users, groups, password aging, sudo and umask. Operations and checks named rhcsa_accounts_*, as
+// scripts for a real Rocky machine. A "+" in an argument stands for a space, which an argument may not hold.
 public static partial class RhcsaCatalog
 {
-    // Operations and checks named rhcsa_accounts_*, as scripts for a real Rocky machine.
-    private static string? AccountsScript(string op, IReadOnlyDictionary<string, string> args) => null;
-    private static string? AccountsCheck(string type, IReadOnlyDictionary<string, string> args) => null;
+    private static string Spaced(string value) => value.Replace('+', ' ');
+
+    private static string? AccountsScript(string op, IReadOnlyDictionary<string, string> args)
+    {
+        string A(string key) => args[key];
+        string? Or(string key) => args.GetValueOrDefault(key);
+        switch (op)
+        {
+            case "rhcsa_accounts_group":
+                return $"getent group {A("name")} >/dev/null || groupadd {(Or("gid") is { } gid ? $"-g {gid} " : "")}{A("name")}";
+            case "rhcsa_accounts_user":
+                return $"getent passwd {A("name")} >/dev/null || useradd {(Or("uid") is { } uid ? $"-u {uid} " : "")}"
+                    + $"{(Or("groups") is { } groups ? $"-G {groups} " : "")}{(Or("shell") is { } shell ? $"-s {shell} " : "")}"
+                    + $"{(Or("comment") is { } comment ? $"-c \"{Spaced(comment)}\" " : "")}{A("name")}"
+                    + (Or("password") is { } password ? $" && echo \"{A("name")}:{password}\" | chpasswd" : "");
+            case "rhcsa_accounts_homefile":
+                return $"install -o {A("user")} -g {A("user")} -m 644 /dev/null /home/{A("user")}/{A("file")}";
+            // An account nobody can get into: expired, locked and with no shell to work in.
+            case "rhcsa_accounts_broken":
+                return $"echo \"{A("user")}:{A("password")}\" | chpasswd && usermod -L -e 1 -s /sbin/nologin {A("user")}";
+            default:
+                return null;
+        }
+    }
+
+    // Whether the stored hash is that of the password, asked of the system's own crypt.
+    private static string HasPassword(string user, string password) =>
+        $"python3 -W ignore -c \"import crypt,spwd,sys; h=spwd.getspnam(sys.argv[1]).sp_pwdp; sys.exit(crypt.crypt(sys.argv[2],h)!=h)\" {user} {password}";
+
+    private static string? AccountsCheck(string type, IReadOnlyDictionary<string, string> args)
+    {
+        string A(string key) => args[key];
+        string? Or(string key) => args.GetValueOrDefault(key);
+        string Passwd(string user, int field) => $"\"$(getent passwd {user} | cut -d: -f{field})\"";
+        string Shadow(string user, int field) => $"\"$(getent shadow {user} | cut -d: -f{field})\"";
+        switch (type)
+        {
+            case "rhcsa_accounts_group":
+                return Or("gid") is { } gid ? $"test \"$(getent group {A("name")} | cut -d: -f3)\" = {gid}" : $"getent group {A("name")} >/dev/null";
+            case "rhcsa_accounts_account":
+            {
+                var tests = new List<string> { $"getent passwd {A("name")} >/dev/null" };
+                if (Or("uid") is { } uid) tests.Add($"test {Passwd(A("name"), 3)} = {uid}");
+                if (Or("comment") is { } comment) tests.Add($"test {Passwd(A("name"), 5)} = \"{Spaced(comment)}\"");
+                if (Or("home") is { } home) tests.Add($"test {Passwd(A("name"), 6)} = {home} && test \"$(stat -c %U {home})\" = {A("name")}");
+                if (Or("shell") == "nologin") tests.Add($"getent passwd {A("name")} | grep -Eq \":(/usr)?(/sbin/nologin|/bin/false)$\"");
+                else if (Or("shell") is { } shell) tests.Add($"test {Passwd(A("name"), 7)} = {shell}");
+                return string.Join(" && ", tests);
+            }
+            case "rhcsa_accounts_member":
+                return $"id {A("user")} >/dev/null && {(Or("member") == "no" ? "! " : "")}id -nG {A("user")} | tr \" \" \"\\n\" | grep -qx {A("group")}";
+            case "rhcsa_accounts_password":
+                return HasPassword(A("user"), A("password"));
+            case "rhcsa_accounts_absent":
+                return $"! getent passwd {A("user")} >/dev/null && test ! -e /home/{A("user")}";
+            case "rhcsa_accounts_aging":
+                return $"test {Shadow(A("user"), A("field") switch { "min" => 4, "max" => 5, "warn" => 6, _ => 7 })} = {A("value")}";
+            case "rhcsa_accounts_expires":
+                return $"test {Shadow(A("user"), 8)} = \"$(( $(date -u -d {A("date")} +%s) / 86400 ))\"";
+            case "rhcsa_accounts_mustchange":
+                return $"test {Shadow(A("user"), 3)} = 0";
+            case "rhcsa_accounts_locked":
+                return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || "
+                    + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
+            case "rhcsa_accounts_login":
+                return $"{HasPassword(A("user"), A("password"))} && getent passwd {A("user")} | cut -d: -f7 | grep -qxF -f /etc/shells && "
+                    + $"{{ test -z {Shadow(A("user"), 8)} || test {Shadow(A("user"), 8)} -gt \"$(( $(date +%s) / 86400 ))\" ; }}";
+            case "rhcsa_accounts_logindefs":
+                return $"test \"$(awk -v k={A("key")} \"\\$1==k{{v=\\$2}} END{{print v}}\" /etc/login.defs)\" = {A("value")}";
+            case "rhcsa_accounts_file":
+                return Or("owner") is { } owner ? $"test -f {A("path")} && test \"$(stat -c %U {A("path")})\" = {owner}" : $"test -f {A("path")}";
+            case "rhcsa_accounts_sudo":
+            {
+                var list = $"sudo -l -U {A("user")}";
+                var allowed = $"{list} {Spaced(A("command"))} >/dev/null 2>&1";
+                return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
+                    : allowed + Or("nopasswd") switch { "yes" => $" && {list} | grep -q NOPASSWD:", "no" => $" && ! {list} | grep -q NOPASSWD:", _ => "" };
+            }
+            case "rhcsa_accounts_sudoers":
+                return "visudo -c >/dev/null 2>&1";
+            case "rhcsa_accounts_umask":
+                return $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
+            default:
+                return null;
+        }
+    }
 }

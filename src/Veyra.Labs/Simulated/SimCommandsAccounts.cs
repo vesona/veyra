@@ -34,7 +34,8 @@ public sealed partial class SimCommands
         lock (machine.Gate)
         {
             // A machine with no /etc yet has nothing on it to list.
-            if (!machine.Files.ContainsKey("/etc")) return;
+            // On the practice server the files are the accounts, and nothing is written over them.
+            if (machine.IsRhcsa || !machine.Files.ContainsKey("/etc")) return;
             var passwd = new StringBuilder();
             var shadow = new StringBuilder();
             foreach (var name in AllAccounts())

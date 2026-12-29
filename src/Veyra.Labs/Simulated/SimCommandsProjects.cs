@@ -40,8 +40,8 @@ public sealed partial class SimCommands
                 machine.Files[next] = new SimFile
                 {
                     Modified = machine.Now,
-                    IsDirectory = true, Owner = user, Group = inherits != 0 ? above.Group : user,
-                    Mode = (next == path ? mode : SimMachine.Octal("755")) | inherits,
+                    IsDirectory = true, Owner = user, Group = inherits != 0 ? above.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user,
+                    Mode = (next == path && (m >= 0 || !machine.IsRhcsa) ? mode : machine.IsRhcsa ? NewMode(user, folder: true) : SimMachine.Octal("755")) | inherits,
                 };
             }
         }

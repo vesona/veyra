@@ -19,7 +19,7 @@ public sealed partial class SimCommands
     public SimMachine Machine => machine;
 
     /// <summary>The home folder of who is typing.</summary>
-    public string Home => User == "root" ? "/root" : $"/home/{User}";
+    public string Home => machine.IsRhcsa ? machine.HomeDirOf(User) : User == "root" ? "/root" : $"/home/{User}";
 
     /// <summary>Starts a session for another user, on this machine or on a peer. "exit" ends it.</summary>
     internal void Enter(SimMachine on, string user)
@@ -27,6 +27,7 @@ public sealed partial class SimCommands
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
+        _masks.Remove(_logins.Count);
         Cwd = Home;
     }
 
@@ -46,7 +47,8 @@ public sealed partial class SimCommands
 
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
-        Session(command, args, user)
+        RhcsaLogins(command, args, stdin, user)
+        ?? Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
         ?? RhcsaStorage(command, args, stdin, user)
         ?? RhcsaNetwork(command, args, stdin, user)

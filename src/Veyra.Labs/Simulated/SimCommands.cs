@@ -423,7 +423,7 @@ public sealed partial class SimCommands(SimMachine start)
         lock (machine.Gate)
         {
             path = Follow(path);
-            if (IsAccountFile(path))
+            if (!machine.IsRhcsa && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
@@ -439,8 +439,9 @@ public sealed partial class SimCommands(SimMachine start)
             if (!dir.IsDirectory) return "Not a directory";
             if (!Reachable(path, user) || !machine.Allows(dir, user, 2)) return "Permission denied";
             // A setgid folder hands its group to what is made inside it.
-            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : user;
+            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user;
             machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
+            if (machine.IsRhcsa) machine.Files[path].Mode = NewMode(user, folder: false);
             return null;
         }
     }

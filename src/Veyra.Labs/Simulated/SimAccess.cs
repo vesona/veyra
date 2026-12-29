@@ -40,6 +40,7 @@ public sealed partial class SimMachine
     /// </summary>
     public bool MaySudo(string user, string command)
     {
+        if (IsRhcsa) return RhcsaMaySudo(user, command);
         var groups = GroupsOf(user).ToHashSet(StringComparer.Ordinal);
         if (user == "root" || groups.Contains("sudo")) return true;
         foreach (var (path, file) in Files)
