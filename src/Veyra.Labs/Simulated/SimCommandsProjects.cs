@@ -517,7 +517,10 @@ public sealed partial class SimCommands
         if (!interpreter && !script.Content.StartsWith("#!")) return $"Failed at step EXEC spawning {path}: Exec format error";
 
         // The same interpreter as "bash FILE", so a script that works when typed works as a service.
-        var ran = new SimScriptHost(machine, Child(), user, "", Spent).Run(script.Content);
+        // systemd starts a service in /, whatever folder "systemctl start" was typed in.
+        var shell = Child(user);
+        if (machine.IsRhcsa) shell.Cwd = "/";
+        var ran = new SimScriptHost(machine, shell, user, "", Spent).Run(script.Content);
         return ran.Code == 0 ? null : ran.Error.Trim().Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
     }
 

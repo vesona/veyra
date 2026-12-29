@@ -48,6 +48,11 @@ public sealed class SimScriptFileTests
         (result.Output + result.Error).Should().Contain("The script was stopped: ").And.Contain(why);
     }
 
+    // The terminal shows both streams in order, and the reason a script was stopped must be among them.
+    [Fact]
+    public void Shows_why_it_stopped_a_script_at_the_terminal() =>
+        Run("echo start; nosuch; while true; do ls; done").Mixed.Should().StartWith("start\n").And.Contain("nosuch: command not found").And.Contain("too many commands");
+
     [Fact]
     public void Never_reaches_past_the_simulated_server()
     {

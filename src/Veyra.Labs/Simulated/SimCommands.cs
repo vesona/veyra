@@ -140,6 +140,7 @@ public sealed partial class SimCommands(SimMachine start)
         {
             if (i < tokens.Count && tokens[i] is not { Operator: true, Text: "|" }) continue;
             result = Stage(tokens.GetRange(start, i - start), stdin, user, piped: i < tokens.Count);
+            if (result.Mixed is { } mixed) result = result with { Mixed = errors + mixed };
             errors += result.Error;
             stdin = result.Output;
             start = i + 1;
@@ -171,7 +172,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
-                return Child().RunScript(inner, user);
+                return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);
             case "help": return Help(operands);
