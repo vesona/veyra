@@ -31,8 +31,9 @@ public sealed partial class SimCommands
         args.InsertRange(0, words);
     }
 
-    private Result? RhcsaEveryday(string command, List<string> args, string user) => command switch
+    private Result? RhcsaEveryday(string command, List<string> args, string stdin, string user) => command switch
     {
+        "rm" or "cp" or "mv" => AskFirst(command, args, stdin, user),
         "history" => HistoryCommand(args),
         "alias" => AliasCommand(args),
         "unalias" => Unalias(args),
