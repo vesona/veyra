@@ -31,6 +31,19 @@ public sealed partial class SimTerminal
         return true;
     }
 
+    // The editor visudo, vipw and crontab -e open: vi, as on Rocky Linux, or nano when EDITOR asks for it. "save" keeps the text.
+    private void OpenEditor(string path, string user, string? content, Func<string, string?> save, bool nano = false)
+    {
+        if (nano || _commands.PrefersNano)
+        {
+            _editor = new Editor(this, path, user, content ?? "", save);
+            _editor.Draw();
+            return;
+        }
+        _vim = new Vim(this, path, path, user, content, isNew: false, save);
+        _vim.Draw();
+    }
+
     /// <summary>The everyday part of vim: normal, insert and command-line modes.</summary>
     private sealed class Vim
     {
@@ -38,6 +51,8 @@ public sealed partial class SimTerminal
 
         private readonly SimTerminal _terminal;
         private readonly string _name, _path, _user;
+        // Set when a command waits for the text, such as visudo: it checks it and puts it in place.
+        private readonly Func<string, string?>? _save;
         private List<string> _lines;
         private int _row, _column, _top;
         private Mode _mode;
@@ -53,14 +68,15 @@ public sealed partial class SimTerminal
         private List<string> _last = [], _recording = [];
         private bool _changedNow, _replaying;
 
-        public Vim(SimTerminal terminal, string name, string path, string user, string? content, bool isNew)
+        public Vim(SimTerminal terminal, string name, string path, string user, string? content, bool isNew, Func<string, string?>? save = null)
         {
+            _save = save;
             (_terminal, _name, _path, _user) = (terminal, name, path, user);
             var text = content ?? "";
             _lines = [.. (text.EndsWith('\n') ? text[..^1] : text).Split('\n')];
             var machine = terminal._commands.Machine;
             var file = machine.Files.GetValueOrDefault(terminal._commands.Follow(path));
-            _readOnly = file is not null && !machine.Allows(file, user, 2);
+            _readOnly = save is null && file is not null && !machine.Allows(file, user, 2);
             _message = isNew ? $"\"{name}\" [New]" : $"\"{name}\"{(_readOnly ? " [readonly]" : "")} {(text.Length == 0 ? 0 : _lines.Count)}L, {Encoding.UTF8.GetByteCount(text)}B";
         }
 
@@ -577,9 +593,11 @@ public sealed partial class SimTerminal
             if (_readOnly && !forced && path == _path) { _message = "E45: 'readonly' option is set (add ! to override)"; return false; }
             var text = _lines is [""] ? "" : string.Join('\n', _lines) + "\n";
             string? error = null;
-            _terminal.Watch($"vim {path}", () => error = _terminal._commands.Write(path, text, _user));
+            var checkedByCommand = _save is not null && path == _path;
+            _terminal.Watch($"vim {path}", () => error = checkedByCommand ? _save!(text) : _terminal._commands.Write(path, text, _user));
             _terminal._changed?.Invoke();
-            if (error is not null) { _message = $"\"{_name}\" E212: Can't open file for writing ({error})"; return false; }
+            // A command that checks the text says why it will not have it.
+            if (error is not null) { _message = checkedByCommand ? error.Replace('\n', ' ') : $"\"{_name}\" E212: Can't open file for writing ({error})"; return false; }
             if (path == _path) _dirty = false;
             _message = $"\"{(path == _path ? _name : path)}\" {(text.Length == 0 ? 0 : _lines.Count)}L, {Encoding.UTF8.GetByteCount(text)}B written";
             return true;

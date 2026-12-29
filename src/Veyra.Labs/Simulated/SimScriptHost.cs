@@ -39,7 +39,10 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     private readonly BlockingCollection<Action> _work = [];
     private readonly ConcurrentDictionary<int, Handle> _handles = new();
     private readonly ConcurrentDictionary<string, FileDescriptor> _named = new(StringComparer.Ordinal);
-    private readonly StringBuilder _output = new(), _errors = new();
+    private readonly StringBuilder _output = new(), _errors = new(), _both = new();
+
+    /// <summary>What was printed on both streams, in the order it came, as a terminal shows it.</summary>
+    public string InOrder => _both.ToString();
     private readonly Lock _printed = new();
     private int _next = 10;
     private bool _flooded;
@@ -150,6 +153,20 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         : name is "bash" or "sh" || SimCommands.AllNames.Contains(name) || _machine.IsRhcsa && SimCommands.PracticeServerNames.Contains(name) ? new CommandLookupResult.Found("/usr/bin/" + name)
         : new CommandLookupResult.Missing();
 
+    /// <summary>The script's name and its lines, for the messages that name them as bash does.</summary>
+    public (string Name, string Body)? Script { get; init; }
+
+    // A command the server only lacks says so. Anything else is a mistake, and reads as bash's own with its line.
+    private string NotFound(string name)
+    {
+        if (Script is not { } script || SimCommands.Lacks(name)) return $"{name}: command not found on the simulated server\n";
+        var lines = script.Body.Split('\n');
+        var sought = name.Length > 1 && name[0] == '[' ? "[$" : name;
+        var found = Array.FindIndex(lines, l => l.Contains(name, StringComparison.Ordinal));
+        if (found < 0) found = Array.FindIndex(lines, l => l.Contains(sought, StringComparison.Ordinal));
+        return $"{script.Name}: {(found < 0 ? "" : $"line {found + 1}: ")}{name}: command not found\n";
+    }
+
     public async Task<CommandExecutionResult> RunCommandAsync(
         CommandInvocation command, CommandLaunchFailureReporting failureReporting, CancellationToken cancellationToken)
     {
@@ -165,7 +182,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             }
             if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing)
             {
-                await Say(command.StdErr, $"{name}: command not found on the simulated server\n", cancellationToken).ConfigureAwait(false);
+                await Say(command.StdErr, NotFound(name), cancellationToken).ConfigureAwait(false);
                 return new CommandExecutionResult.Completed(127);
             }
 
@@ -338,8 +355,9 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         lock (_printed)
         {
             var to = fileDescriptor.Id == 1 ? _output : _errors;
-            to.Append(Encoding.UTF8.GetString(content.Span));
-            if (_output.Length + _errors.Length <= MostOutput) return DescriptorWriteResult.Open;
+            var printed = Encoding.UTF8.GetString(content.Span);
+            to.Append(printed);
+            if (_output.Length + _errors.Length <= MostOutput) { _both.Append(printed); return DescriptorWriteResult.Open; }
             to.Length = Math.Max(0, to.Length - content.Length);
             _flooded = true;
         }

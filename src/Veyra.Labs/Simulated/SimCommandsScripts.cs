@@ -51,8 +51,9 @@ public sealed partial class SimCommands
         // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
         var home = HomeOf(user);
         var opening = $"BASH_ARGV0={Quote(file)}; export HOME={Quote(home)} USER={Quote(user)}; set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
-        var run = new SimScriptHost(machine, Child(), user, stdin, Spent).Run(opening + body);
-        return new Result(run.Output, run.Code, run.Error);
+        var host = new SimScriptHost(machine, Child(), user, stdin, Spent) { Script = (file, body!) };
+        var run = host.Run(opening + body);
+        return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
 
         static string Quote(string text) => "'" + text.Replace("'", "'\\''") + "'";
     }

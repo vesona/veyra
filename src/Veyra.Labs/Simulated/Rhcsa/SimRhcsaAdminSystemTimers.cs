@@ -260,14 +260,40 @@ public sealed partial class SimCommands
 
     private string SystemdTime(DateTime at) => at.ToString("ddd yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel();
 
+    // "systemctl edit": a drop-in beside the unit, written in nano as systemd does where it is installed.
+    private Result EditUnit(List<string> names, List<string> args, string user)
+    {
+        if (names is not [var name]) return Fail("Too few arguments.");
+        if (args.Any(a => a is "--full" or "--force" or "--user")) return Fail("systemctl edit: the practice server makes drop-ins only, without options.");
+        if (user != "root") return Fail($"Failed to edit {name}: Interactive authentication required.");
+        if (machine.UnitFileOf(name) is not { } unit) return Fail($"No files found for {name}.");
+        if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
+        const string Start = "### Anything between here and the comment below will become the contents of the drop-in file\n\n";
+        const string End = "\n\n### Edits below this comment will be discarded\n";
+        var path = $"{SimMachine.UnitFolder}{name}.d/override.conf";
+        var had = machine.Files.GetValueOrDefault(path)?.Content.TrimEnd('\n') ?? "";
+        var below = $"\n\n### {unit}\n" + string.Concat(machine.Files[unit].Content.TrimEnd('\n').Split('\n').Select(l => $"# {l}\n"));
+        PendingEdit = new(path, $"### Editing {path}\n{Start}{had}{End}{below}", text =>
+        {
+            var from = text.IndexOf(Start, StringComparison.Ordinal);
+            var kept = from < 0 ? text : text[(from + Start.Length)..];
+            var to = kept.IndexOf("### Edits below this comment", StringComparison.Ordinal);
+            if (to >= 0) kept = kept[..to];
+            if (kept.Trim().Length == 0) return $"Editing \"{path}\" canceled: temporary file is empty.";
+            machine.Put(path, kept.Trim('\n') + "\n");
+            machine.ReloadUnits();
+            return null;
+        }) { Nano = true };
+        return new Result("");
+    }
+
     /// <summary>The parts of systemctl about timers. Null leaves the line to the ordinary systemctl.</summary>
     private Result? SystemdExtras(List<string> args, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words.Count == 0) return null;
         var names = words.Skip(1).Select(n => n.Contains('.') ? n : n + ".service").ToList();
-        if (words[0] == "edit")
-            return Fail($"systemctl edit: the simulated server does not have it. Make {SimMachine.UnitFolder}NAME.service.d/override.conf with nano, then run systemctl daemon-reload and restart the unit.");
+        if (words[0] == "edit") return EditUnit(names, args, user);
         if (words[0] == "list-timers")
         {
             var all = args.Contains("--all");
