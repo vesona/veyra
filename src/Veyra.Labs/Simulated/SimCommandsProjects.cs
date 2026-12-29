@@ -144,6 +144,13 @@ public sealed partial class SimCommands
             var each = operands.Take(operands.Count - 1).Select(o => Copy([o, operands[^1]], user, how)).ToList();
             return new Result("", each.Max(r => r.Code), string.Concat(each.Select(r => r.Error)));
         }
+        // With -r and -a a link is copied as a link.
+        if (how.Recursive && !operands[0].EndsWith('/') && machine.Files.TryGetValue(Full(operands[0]), out var asLink) && asLink.Link is not null)
+        {
+            var place = Follow(Full(operands[1]));
+            var name = machine.Files.TryGetValue(place, out var within) && within.IsDirectory ? $"{operands[1].TrimEnd('/')}/{operands[0].Split('/')[^1]}" : operands[1];
+            return Execute(["ln", "-sfn", asLink.Link, name], "", user) is { Code: not 0 } unlinked ? unlinked with { Error = unlinked.Error.Replace("ln: ", "cp: ", StringComparison.Ordinal) } : new Result("");
+        }
         var source = Follow(Full(operands[0]));
         if (machine.Files.TryGetValue(source, out var folderSource) && folderSource.IsDirectory)
         {

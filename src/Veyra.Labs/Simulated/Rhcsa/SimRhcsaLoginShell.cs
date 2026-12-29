@@ -124,10 +124,17 @@ public sealed partial class SimCommands
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
+    /// <summary>Whether the practice server has a program of this name.</summary>
+    internal static bool IsProgram(string name) => name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name);
+
+    /// <summary>Whether something can be run under this whole name, such as "/bin/bash".</summary>
+    private bool HasProgram(string path) => machine.Files.ContainsKey(Follow(path)) || SimMachine.IsNoLoginShell(path)
+        || path[..(path.LastIndexOf('/') + 1)] is "/bin/" or "/usr/bin/" or "/sbin/" or "/usr/sbin/" && (path.EndsWith("/env", StringComparison.Ordinal) || IsProgram(path[(path.LastIndexOf('/') + 1)..]));
+
     /// <summary>The first folder of the path that holds this program, or null.</summary>
     internal string? FoundIn(string name, string user)
     {
-        var known = !LacksPackage(name) && !PartOfBash.Contains(name) && !Builtins.Contains(name) && (name is "bash" or "sh" || AllNames.Contains(name) || PracticeServerNames.Contains(name));
+        var known = !LacksPackage(name) && !PartOfBash.Contains(name) && !Builtins.Contains(name) && IsProgram(name);
         foreach (var folder in SearchPath(user))
         {
             if (known && IsProgramIn(folder, name)) return folder;

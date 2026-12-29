@@ -316,9 +316,13 @@ public sealed partial class SimCommands
 
         private Func<Found, bool>? OwnerTest(bool byUser, string value)
         {
-            if (byUser ? !machine.UserExists(value) : !machine.GroupExists(value))
-                return Wrong(byUser ? $"find: ‘{value}’ is not the name of a known user" : $"find: ‘{value}’ is not the name of an existing group");
-            return f => (byUser ? f.File.Owner : f.File.Group) == value;
+            // A number is an account's id, also one that no account has any more.
+            var name = !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? value
+                : (byUser ? machine.RhcsaUsers().Find(u => u.Uid == id)?.Name : machine.FindGroupOrId(value)?.Name) ?? value;
+            if (name == value && id == 0 && (byUser ? !machine.UserExists(value) : !machine.GroupExists(value)))
+                return Wrong(machine.IsRhcsa || machine.IsRocky ? $"find: invalid {(byUser ? "user name or UID argument to -user" : "group name or GID argument to -group")}: ‘{value}’"
+                    : $"find: ‘{value}’ is not the name of {(byUser ? "a known user" : "an existing group")}");
+            return f => (byUser ? f.File.Owner : f.File.Group) == name;
         }
 
         // -perm 644 asks for exactly those bits, -644 for all of them, /644 for any of them.

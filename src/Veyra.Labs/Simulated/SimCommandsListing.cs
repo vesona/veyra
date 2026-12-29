@@ -61,7 +61,7 @@ public sealed partial class SimCommands
             || (c == 'd' && flags.Contains("--directory")) || (c == 'h' && flags.Contains("--human-readable"));
         var self = Has('d');
         var recurse = Has('R') || flags.Contains("--recursive");
-        var names = operands.Count == 0 ? ["."] : operands;
+        List<string> names = operands.Count == 0 ? ["."] : machine.IsRhcsa && !flags.Any(f => f.Contains('U')) ? [.. operands.Order(SimNameOrder.Instance)] : operands;
         var errors = new StringBuilder();
         var code = 0;
         var files = new List<(string Name, string Path)>();

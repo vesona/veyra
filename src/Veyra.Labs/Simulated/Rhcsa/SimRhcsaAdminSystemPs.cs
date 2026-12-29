@@ -138,12 +138,14 @@ public sealed partial class SimCommands
         }
 
         List<(string Header, bool Right, Func<Proc, string> Value)> columns = [];
+        List<int> least = [];
         if (fields is not null)
             foreach (var spec in fields.Split(',', ' ').Where(f => f.Length > 0))
             {
                 var parts = spec.Split('=', 2);
                 if (Column(parts[0]) is not { } column) return Fail($"error: unknown user-defined format specifier \"{parts[0]}\"");
                 columns.Add((parts.Length > 1 ? parts[1] : column.Header, column.Right, column.Value));
+                least.Add(LeastWidth(parts[0]));
             }
         else
         {
@@ -151,6 +153,8 @@ public sealed partial class SimCommands
                 : longFormat ? ["s", "uid", "pid", "ppid", "pri", "ni", "tty", "time", "cmd"]
                 : fullFormat ? ["user", "pid", "ppid", "%cpu", "start", "tty", "time", "cmd"]
                 : bsdAll || bsdNoTty ? ["pid", "tty", "stat", "time", "command"] : ["pid", "tty", "time", "cmd"];
+            // "ps aux" writes the time a program has used as minutes and seconds, "ps -ef" with the hours.
+            var minutes = userFormat || bsdAll || bsdNoTty;
             foreach (var name in names)
             {
                 var column = Column(name)!.Value;
@@ -160,12 +164,14 @@ public sealed partial class SimCommands
                 if (longFormat && !userFormat && name == "pri") column = ("PRI", true, p => $"{80 + p.Nice}");
                 if (longFormat && !userFormat && name == "cmd") column.Value = p => p.Comm;
                 if (name is "cmd" or "command" && column.Header != "CMD" && !userFormat && !bsdAll && !bsdNoTty) column.Header = "CMD";
+                if (minutes && name == "time") column.Value = p => CpuTime(p).Split(':') is [var h, var m, var sec] ? $"{int.Parse(h, CultureInfo.InvariantCulture) * 60 + int.Parse(m, CultureInfo.InvariantCulture)}:{sec}" : "0:00";
                 columns.Add(column);
+                least.Add(fullFormat && name == "%cpu" ? 2 : name == "time" && minutes ? 6 : LeastWidth(name));
             }
         }
         var table = rows.Select(p => columns.Select(c => c.Value(p)).ToList()).ToList();
         var shown = headers && columns.Any(c => c.Header.Length > 0);
-        var widths = columns.Select((c, i) => Math.Max(shown ? c.Header.Length : 0, table.Select(r => r[i].Length).DefaultIfEmpty(0).Max())).ToList();
+        var widths = columns.Select((c, i) => Math.Max(Math.Max(shown ? c.Header.Length : 0, least[i]), table.Select(r => r[i].Length).DefaultIfEmpty(0).Max())).ToList();
         var text = new StringBuilder();
         void Line(List<string> cells) => text.AppendJoin(' ', cells.Select((cell, i) =>
             columns[i].Right ? cell.PadLeft(widths[i]) : i == cells.Count - 1 ? cell : cell.PadRight(widths[i]))).Append('\n');
@@ -173,6 +179,13 @@ public sealed partial class SimCommands
         foreach (var row in table) Line(row);
         return new Result(text.ToString(), rows.Count == 0 && selected ? 1 : 0);
     }
+
+    // The width ps keeps for a column, however short what is in it.
+    private static int LeastWidth(string field) => field.ToLowerInvariant() switch
+    {
+        "pid" or "ppid" or "sid" or "pgid" or "tgid" => 7, "user" or "ruser" or "euser" or "tty" or "tt" or "time" => 8, "vsz" => 6, "rss" or "uid" or "start" or "stime" => 5,
+        "%cpu" or "pcpu" or "%mem" or "pmem" or "stat" => 4, "ni" or "nice" or "pri" => 3, "comm" => 15, "etime" => 11, _ => 0,
+    };
 
     private (double One, double Five) RhcsaLoad()
     {
