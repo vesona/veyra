@@ -89,7 +89,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             if (!_clock.NeverStarted) continue;
             _work.CompleteAdding();
             _stop.Dispose();
-            return new SimScriptRun("", "The script was stopped: the computer was too busy to start it. Try it again.\n", 1);
+            return Stopped("the computer was too busy to start it. Try it again");
         }
         try
         {
@@ -105,11 +105,23 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 : _stop.IsCancellationRequested ? "it ran too long. Look for a loop that never ends"
                 : fault is MemoryBudgetExceededException ? "it used too much memory"
                 : "the simulated server cannot run something in it";
-            return new SimScriptRun(_output.ToString(), _errors + $"The script was stopped: {why}.\n", 1);
+            return Stopped(why);
         }
         finally
         {
             _stop.Dispose();
+        }
+    }
+
+    // Says why the script ended early, after everything it had printed until then.
+    private SimScriptRun Stopped(string why)
+    {
+        lock (_printed)
+        {
+            var line = $"The script was stopped: {why}.\n";
+            _errors.Append(line);
+            _both.Append(line);
+            return new SimScriptRun(_output.ToString(), _errors.ToString(), 1);
         }
     }
 

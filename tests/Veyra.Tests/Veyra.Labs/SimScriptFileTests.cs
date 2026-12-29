@@ -41,14 +41,19 @@ public sealed class SimScriptFileTests
     [InlineData("while true; do :; done", "too long")]
     [InlineData("while true; do echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy; done", "printed too much")]
     [InlineData("while true; do ls; done", "too many commands")]
-    public void Stops_a_script_that_would_not_end(string script, string why) => Run(script).Error.Should().Contain(why);
+    public void Stops_a_script_that_would_not_end(string script, string why)
+    {
+        // At the prompt, what goes to both streams is shown together, in the order it came.
+        SimCommands.Result result = Run(script);
+        (result.Output + result.Error).Should().Contain("The script was stopped: ").And.Contain(why);
+    }
 
     [Fact]
     public void Never_reaches_past_the_simulated_server()
     {
         SimCommands.Result result = Run("cat /proc/version; curl --version > /dev/null; python3 -c 1; echo done");
-        result.Error.Should().Contain("No such file").And.Contain("python3: command not found on the simulated server");
-        result.Output.Should().EndWith("done\n");
+        (result.Output + result.Error).Should().Contain("No such file").And.Contain("python3: command not found on the simulated server")
+            .And.EndWith("done\n");
     }
 
     [Fact]
