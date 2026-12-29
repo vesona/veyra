@@ -25,12 +25,14 @@ public sealed partial class SimMachine
 {
     internal const string SudoersPath = "/etc/sudoers", SudoersFolder = "/etc/sudoers.d";
 
-    private void SetUpSudoers()
-    {
-        Put(SudoersPath, "## Sudoers allows particular users to run various commands as\n## the root user, without needing the root password.\n##\n## This file must be edited with the 'visudo' command.\n\n"
+    private const string ShippedSudoers = "## Sudoers allows particular users to run various commands as\n## the root user, without needing the root password.\n##\n## This file must be edited with the 'visudo' command.\n\n"
             + "Defaults   !visiblepw\nDefaults    always_set_home\nDefaults    env_reset\nDefaults    secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n\n"
             + "## Allow root to run any commands anywhere\nroot\tALL=(ALL) \tALL\n\n## Allows people in group wheel to run all commands\n%wheel\tALL=(ALL)\tALL\n\n"
-            + "## Same thing without a password\n# %wheel\tALL=(ALL)\tNOPASSWD: ALL\n\n## Read drop-in files from /etc/sudoers.d (the # here does not mean a comment)\n@includedir /etc/sudoers.d\n", "root", "root", "440");
+            + "## Same thing without a password\n# %wheel\tALL=(ALL)\tNOPASSWD: ALL\n\n## Read drop-in files from /etc/sudoers.d (the # here does not mean a comment)\n@includedir /etc/sudoers.d\n";
+
+    private void SetUpSudoers()
+    {
+        Put(SudoersPath, ShippedSudoers, "root", "root", "440");
         MakeFolders(SudoersFolder);
         Files[SudoersFolder].Mode = Octal("750");
         Put(SudoersFolder + "/student", "student ALL=(ALL) NOPASSWD: ALL\n", "root", "root", "440");

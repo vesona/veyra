@@ -81,7 +81,9 @@ public sealed partial class SimMachine
             }
             case "rhcsa_combined_no_login":
                 return FindUser(A("user")) is { } person && (IsNoLoginShell(person.Shell)
-                    || FindShadow(person.Name) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today));
+                    || FindShadow(person.Name) is { } closed && (closed.Expire <= Today
+                        // A locked password alone still lets an SSH key in, which "key=yes" does not accept.
+                        || args.GetValueOrDefault("key") != "yes" && closed.Hash.StartsWith('!')));
             case "rhcsa_combined_shell":
                 return FindUser(A("user")) is { } user && (user.Shell == "/bin/" + A("name") || user.Shell == "/usr/bin/" + A("name"));
             case "rhcsa_combined_backup":

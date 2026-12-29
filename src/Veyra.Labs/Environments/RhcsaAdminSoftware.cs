@@ -14,6 +14,8 @@ public static partial class RhcsaCatalog
         """;
 
     // Operations and checks named rhcsa_software_*, as scripts for a real Rocky machine.
+    private const string PackageVersions = "rpm -qa --qf \"%{NAME} %{VERSION}-%{RELEASE}\\n\" | sort";
+
     private static string? SoftwareScript(string op, IReadOnlyDictionary<string, string> args)
     {
         string Listed(string key) => args.GetValueOrDefault(key, "").Replace(',', ' ');
@@ -41,7 +43,8 @@ public static partial class RhcsaCatalog
                 return args["state"] == "present" ? $"dnf -y -q install {args["name"]}"
                     : $"if rpm -q {args["name"]} > /dev/null; then dnf -y -q remove {args["name"]}; fi";
             case "rhcsa_software_older":
-                return $"dnf -y -q downgrade {args["name"]} || true";
+                // The other packages' versions are noted, to see afterwards that they were left alone.
+                return $"dnf -y -q downgrade {args["name"]} || true; mkdir -p /var/lib/veyralab; {PackageVersions} > /var/lib/veyralab/packages";
             case "rhcsa_software_broken_repo":
                 var disc = "file://" + args["at"];
                 return $$"""
@@ -87,6 +90,7 @@ public static partial class RhcsaCatalog
             "rhcsa_software_installed" => $"rpm -q {name} > /dev/null",
             "rhcsa_software_absent" => $"! rpm -q {name} > /dev/null",
             "rhcsa_software_current" => $"rpm -q {name} > /dev/null && dnf -q check-update {name} > /dev/null",
+            "rhcsa_software_others_kept" => $"test -s /var/lib/veyralab/packages && ! {PackageVersions} | comm -13 - /var/lib/veyralab/packages | grep -v \"^{name} \" | grep -q .",
             "rhcsa_software_group" => $"dnf -q group list --installed | grep -qx \" *{name!.Replace('-', ' ')}\"",
             "rhcsa_software_gpg_global" => "grep -Eiq \"^ *gpgcheck *= *(1|true|yes) *$\" /etc/dnf/dnf.conf",
             "rhcsa_software_saved" => args["query"] == "config"

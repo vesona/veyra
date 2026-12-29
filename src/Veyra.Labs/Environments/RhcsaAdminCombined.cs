@@ -62,8 +62,9 @@ public static partial class RhcsaCatalog
                 return $"c=$({Jobs(user)} | grep -F {A("path")} | head -n1 | awk \"{{if (\\$2 ~ /^@/) \\$1=\\$2=\\\"\\\"; else \\$1=\\$2=\\$3=\\$4=\\$5=\\$6=\\\"\\\"; print}}\"); "
                     + $"test -n \"$c\" && n=$(cat {file} 2>/dev/null | wc -l) && runuser -u {user} -- /bin/sh -c \"$c\" >/dev/null 2>&1; test -n \"$c\" && test \"$(cat {file} 2>/dev/null | wc -l)\" -gt \"$n\"";
             case "rhcsa_combined_no_login":
-                return $"e=$(getent shadow {A("user")} | cut -d: -f8); getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" "
-                    + $"|| getent passwd {A("user")} | grep -Eq \":(/usr)?(/sbin/nologin|/bin/false)$\" || {{ test -n \"$e\" && test \"$e\" -le $(($(date +%s) / 86400)); }}; }}";
+                return $"e=$(getent shadow {A("user")} | cut -d: -f8); getent passwd {A("user")} >/dev/null && {{ "
+                    + (args.GetValueOrDefault("key") == "yes" ? "" : $"getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || ")
+                    + $"getent passwd {A("user")} | grep -Eq \":(/usr)?(/sbin/nologin|/bin/false)$\" || {{ test -n \"$e\" && test \"$e\" -le $(($(date +%s) / 86400)); }}; }}";
             case "rhcsa_combined_shell":
                 return $"getent passwd {A("user")} | cut -d: -f7 | grep -Eq \"^(/usr)?/bin/{A("name")}$\"";
             case "rhcsa_combined_backup":

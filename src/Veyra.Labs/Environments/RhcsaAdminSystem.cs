@@ -73,7 +73,7 @@ public static partial class RhcsaCatalog
             "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}",
             "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF -- \"{Arg("text")}\" {path}",
             "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
-            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name}",
+            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name} || grep -E \"^[[:space:]]*[0-9]+[[:space:]]+{Arg("nice")}[[:space:]]*$\" {path} >/dev/null",
             "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
             "rhcsa_system_journal_persistent" => "ls /var/log/journal/*/system.journal >/dev/null 2>&1",
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.

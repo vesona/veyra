@@ -85,7 +85,9 @@ public sealed partial class SimMachine
                 return found.Count > 0 && found.All(p => p.Nice.ToString(CultureInfo.InvariantCulture) == Arg("nice"));
             case "rhcsa_system_nice_report":
                 return Text(Arg("path")).Split('\n').Any(l => l.Contains($"new priority {Arg("nice")}", StringComparison.Ordinal)
-                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal));
+                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal)
+                    // "ps -o pid,ni": the process number and its niceness.
+                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var pid, var ni] && int.TryParse(pid, out _) && ni == Arg("nice"));
             case "rhcsa_system_tuned":
                 return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
