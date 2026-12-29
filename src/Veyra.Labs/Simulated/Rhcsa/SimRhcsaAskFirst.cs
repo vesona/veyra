@@ -3,11 +3,13 @@ namespace Veyra.Labs.Simulated;
 /// <summary>"rm -i", "cp -i" and "mv -i": each file is asked about before it is removed or replaced.</summary>
 public sealed partial class SimCommands
 {
-    // Only at the terminal, and not for whole folders, which keep the general behaviour.
+    // Not for whole folders, which keep the general behaviour.
     private Result? AskFirst(string command, List<string> args, string stdin, string user)
     {
         var letters = string.Concat(args.Where(a => a.Length > 1 && a[0] == '-' && a[1] != '-').Select(a => a[1..]));
-        if (Nesting > 0 || !letters.Contains('i') || letters.IndexOfAny(['f', 'r', 'R', 'a', 't', 'n']) >= 0) return null;
+        if (!letters.Contains('i') || letters.IndexOfAny(['f', 'r', 'R', 'a', 't', 'n']) >= 0) return null;
+        // A job or a script has nobody to ask: only what is piped in answers, and nothing means no.
+        if (Nesting > 0 && stdin.Length == 0) stdin = "\n";
         var options = args.Where(a => a.Length > 1 && a[0] == '-').Select(a => a[1] == '-' ? a : "-" + a[1..].Replace("i", ""))
             .Where(a => a.Length > 1).ToList();
         var names = args.Where(a => a.Length < 2 || a[0] != '-').ToList();
