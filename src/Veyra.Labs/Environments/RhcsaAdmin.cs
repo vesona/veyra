@@ -2,7 +2,7 @@ namespace Veyra.Labs.Environments;
 
 public static partial class RhcsaCatalog
 {
-    // Scripts for a real Rocky machine. Null when the name is not one of this area's.
-    private static string? AdminScript(string op, IReadOnlyDictionary<string, string> args) => null;
-    private static string? AdminCheck(string type, IReadOnlyDictionary<string, string> args) => null;
+    private static string? AdminScript(string op, IReadOnlyDictionary<string, string> args) => AccountsScript(op, args) ?? SoftwareScript(op, args) ?? SystemScript(op, args) ?? SelinuxScript(op, args) ?? ToolsScript(op, args);
+
+    private static string? AdminCheck(string type, IReadOnlyDictionary<string, string> args) => AccountsCheck(type, args) ?? SoftwareCheck(type, args) ?? SystemCheck(type, args) ?? SelinuxCheck(type, args) ?? ToolsCheck(type, args);
 }
