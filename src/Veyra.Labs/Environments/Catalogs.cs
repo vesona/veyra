@@ -205,6 +205,9 @@ public static partial class CheckCatalog
                 return new($"systemctl show -p User --value {LabService.Unit}", o => o.Trim() == LabService.User);
             case "config_private":
                 return new($"stat -c %a {LabService.ConfigPath}", o => o.Trim() is { Length: >= 3 } m && m[^1] == '0');
+            // A program that anyone may write to is a way for them to run code as the service.
+            case "program_guarded":
+                return new($"stat -c %a {LabService.ProgramPath}", o => o.Trim() is { Length: >= 3 } m && m[^1] is '0' or '1' or '4' or '5');
             case "program_unchanged":
                 var expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(LabService.Program)));
                 return new($"sha256sum {LabService.ProgramPath}", o => o.TrimStart().StartsWith(expected, StringComparison.Ordinal));

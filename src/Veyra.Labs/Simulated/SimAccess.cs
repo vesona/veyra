@@ -1,5 +1,7 @@
 using Veyra.Labs.Environments;
 
+using System.Text.RegularExpressions;
+
 namespace Veyra.Labs.Simulated;
 
 /// <summary>The team's sudo rule and handbook on the simulated server.</summary>
@@ -19,6 +21,17 @@ public sealed partial class SimMachine
                 return true;
             default: return false;
         }
+    }
+
+    // As sudo reads a rule: a path alone allows any arguments. In the arguments * stands for any text, spaces too, and in
+    // the path for any part of one name.
+    private static bool Matches(string allowed, string command)
+    {
+        var rule = allowed.Split(' ', 2);
+        var asked = command.Split(' ', 2);
+        static bool Like(string pattern, string text, string any) => Regex.IsMatch(text,
+            @"\A" + Regex.Escape(pattern).Replace(@"\*", any).Replace(@"\?", ".") + @"\z", RegexOptions.None, TimeSpan.FromSeconds(1));
+        return Like(rule[0], asked[0], "[^/]*") && (rule.Length == 1 || asked.Length == 2 && Like(rule[1], asked[1], ".*"));
     }
 
     /// <summary>
@@ -41,7 +54,7 @@ public sealed partial class SimMachine
                 if (list.StartsWith('(')) list = list[(list.IndexOf(')') + 1)..];
                 list = list.Replace("NOPASSWD:", "", StringComparison.Ordinal);
                 foreach (var allowed in list.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                    if (allowed == "ALL" || command == allowed || !allowed.Contains(' ') && command.StartsWith(allowed + " ", StringComparison.Ordinal))
+                    if (allowed == "ALL" || Matches(allowed, command))
                         return true;
             }
         }

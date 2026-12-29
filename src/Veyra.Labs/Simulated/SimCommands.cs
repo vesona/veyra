@@ -252,6 +252,7 @@ public sealed partial class SimCommands(SimMachine machine)
             case "docker": return Docker(rest, user);
             case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
             case "curl": return Curl(rest);
+            case "reboot" or "shutdown": return Fail($"{command}: {NoRestart}");
             case "netplan": return RunNetplan(rest, user);
             case "nft": return Nft(rest, user);
             case "systemctl": return Systemctl(operands, flags, rest, user);
