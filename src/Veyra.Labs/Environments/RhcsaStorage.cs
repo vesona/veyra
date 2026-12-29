@@ -49,7 +49,8 @@ public static partial class RhcsaCatalog
                 + $" && {line} >/dev/null"
                 + (a.TryGetValue("by", out var by) ? $" && {line} | grep -qE \"^({by.ToUpperInvariant()}=|/dev/disk/by-{by}/)\"" : "")
                 + (a.TryGetValue("label", out var label) ? $" && [ \"$(lsblk -no LABEL $(findmnt -no SOURCE {a["folder"]}))\" = {label} ]" : ""),
-            "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]",
+            "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]"
+                + (a.TryGetValue("max", out var most) ? $" && [ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -le {most} ]" : ""),
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
             "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/" + (a.TryGetValue("on", out var holder) ? $" && d ~ /{holder}/" : "") + ") s+=\\$2 } END { print s+0 }\""),
             "rhcsa_storage_swap_kept" => "[ -n \"$(swapon --show=NAME --noheadings)\" ]",

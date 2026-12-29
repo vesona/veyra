@@ -66,7 +66,7 @@ public static partial class RhcsaCatalog
             case "rhcsa_accounts_mustchange":
                 return $"test {Shadow(A("user"), 3)} = 0";
             case "rhcsa_accounts_locked":
-                return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || "
+                return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || getent passwd {A("user")} | grep -qE \"(nologin|/false)$\" || "
                     + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
             case "rhcsa_accounts_login":
                 return $"{HasPassword(A("user"), A("password"))} && getent passwd {A("user")} | cut -d: -f7 | grep -qxF -f /etc/shells && "
@@ -82,6 +82,8 @@ public static partial class RhcsaCatalog
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
                     : allowed + Or("nopasswd") switch { "yes" => $" && {list} | grep -q NOPASSWD:", "no" => $" && ! {list} | grep -q NOPASSWD:", _ => "" };
             }
+            case "rhcsa_accounts_sudo_group":
+                return $"grep -rhE \"^%{A("group")}[[:space:]]\" /etc/sudoers /etc/sudoers.d | grep -qF {A("command")}";
             case "rhcsa_accounts_sudoers":
                 return "visudo -c >/dev/null 2>&1";
             case "rhcsa_accounts_umask":

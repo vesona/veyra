@@ -214,7 +214,10 @@ public sealed partial class SimMachine
                 return wanted.Count > 0 && wanted.All(f => listed.Any(l => l.Length > 0 && f.Key.EndsWith(l.TrimStart('.', '/'), StringComparison.Ordinal)
                     && l.EndsWith(f.Key[(source.Length + 1)..], StringComparison.Ordinal)));
             case RhcsaCatalog.Restored:
-                return FilesUnder("/root/restore").Any(f => f.Key.EndsWith("/settings.ini", StringComparison.Ordinal) && f.Value.Content == OldSettings);
+                return FilesUnder("/root/restore").Where(f => !f.Value.IsDirectory).ToList() is [var one_] && one_.Key.EndsWith("/settings.ini", StringComparison.Ordinal) && one_.Value.Content == OldSettings;
+            case RhcsaCatalog.LinesEnding:
+                return Files.ContainsKey(args["path"]) && TextLines(args["path"]).Order(StringComparer.Ordinal)
+                    .SequenceEqual(TextLines(args["source"]).Where(l => l.EndsWith(args["ending"], StringComparison.Ordinal)).Order(StringComparer.Ordinal));
             case RhcsaCatalog.LinkTo:
                 return Files.TryGetValue(args["path"], out var link) && link.Link is not null
                     && Plain(args["path"]) is { } reached && Files.TryGetValue(args["target"], out var aim) && ReferenceEquals(reached, aim);

@@ -71,7 +71,7 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_mustchange":
                 return FindShadow(A("user"))?.Changed == 0;
             case "rhcsa_accounts_locked":
-                return FindUser(A("user")) is not null && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today);
+                return FindUser(A("user")) is { } blocked && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today || IsNoLoginShell(blocked.Shell));
             case "rhcsa_accounts_login":
                 return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password"))
                     && (Files.GetValueOrDefault("/etc/shells")?.Content.Split('\n').Contains(person.Shell) ?? false)
@@ -89,6 +89,9 @@ public sealed partial class SimMachine
                 var free = SudoGrants(A("user")).Any(g => g.NoPassword && !g.Denied);
                 return allowed && Or("nopasswd") switch { "yes" => free, "no" => !free, _ => true };
             }
+            case "rhcsa_accounts_sudo_group":
+                return SudoFiles().SelectMany(p => Files[p].Content.Split('\n')).Any(l => l.TrimStart().StartsWith("%" + A("group"), StringComparison.Ordinal)
+                    && l.TrimStart()[(A("group").Length + 1)..] is [' ' or '\t', ..] && l.Contains(A("command"), StringComparison.Ordinal));
             case "rhcsa_accounts_sudoers":
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
                     && Files[p].Mode == Octal("440") && Files[p].Owner == "root");
