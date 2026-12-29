@@ -31,6 +31,7 @@ public sealed partial class SimCommands
         if (user != "root") return Fail("Error: Operation not permitted (you must be root)", 1);
         var line = string.Join(' ', args);
         if (line == "list ruleset") return new Result(Listed(machine.Ruleset));
+        if (line == "list tables" && machine.IsRhcsa) return new Result(machine.IsUnitActive("firewalld.service") ? "table inet firewalld\n" : "");
         if (line is "-a list ruleset" or "list ruleset -a" or "--handle list ruleset")
         {
             NumberRules();

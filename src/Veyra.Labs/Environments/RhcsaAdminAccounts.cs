@@ -89,6 +89,10 @@ public static partial class RhcsaCatalog
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
                     : allowed + Or("nopasswd") switch { "yes" => $" && {NoPassword(A("user"), Spaced(A("command")))}", "no" => $" && ! {NoPassword(A("user"), Spaced(A("command")))}", _ => "" };
             }
+            // Every command sudo lists for the user is one of these, with or without arguments after it.
+            case "rhcsa_accounts_sudo_only":
+                return $"! sudo -l -U {A("user")} | sed -n \"s/^    ([^)]*) //p\" | tr \",\" \"\\n\" | sed -E \"s/^ *//; s/^([A-Z_]+: *)+//; s#^/(s?bin)/#/usr/\\1/#\" "
+                    + $"| grep -v \"^!\" | grep -Evq \"^({A("commands").Replace(',', '|')})( .*)?$\"";
             case "rhcsa_accounts_sudo_group":
             {
                 const string probe = "veyraprobe";
@@ -96,9 +100,13 @@ public static partial class RhcsaCatalog
                     + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
             }
             case "rhcsa_accounts_sudoers":
-                return "visudo -c >/dev/null 2>&1" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
+                // sudo refuses a rules file that others may change. Plain 0644 works, though visudo -c would rather see 0440.
+                return "! visudo -c 2>&1 | grep -v \"bad permissions\" | grep -qv \"parsed OK\" && test -z \"$(find /etc/sudoers /etc/sudoers.d -type f \\( -perm /022 -o ! -user root \\))\"" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
             case "rhcsa_accounts_umask":
                 return $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
+            // An account made after the work was done, so a setting in each existing home does not pass.
+            case "rhcsa_accounts_umask_new":
+                return $"useradd -m veyraprobe && u=$(su - veyraprobe -c umask); userdel -r veyraprobe 2>/dev/null; test \"$u\" = {A("value")}";
             default:
                 return null;
         }

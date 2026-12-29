@@ -278,10 +278,11 @@ public sealed partial class SimMachine
                 return Runnable("/usr/local/bin/pathinfo") && RunAs("/usr/local/bin/pathinfo", "root") is { Code: 2 } usage
                     && usage.Output.Trim().Length == 0 && usage.Error.Contains("usage: pathinfo PATH", StringComparison.OrdinalIgnoreCase);
             case RhcsaCatalog.UsersChecked:
-                Put("/var/tmp/check-names", "student\nabsent1\nroot\nabsent2\n");
+                // "studen" is only part of a name, so a loose search in /etc/passwd does not pass.
+                Put("/var/tmp/check-names", "student\nabsent1\nroot\nstuden\nabsent2\n");
                 return Runnable("/usr/local/bin/check-users") && RunAs("/usr/local/bin/check-users /var/tmp/check-names", "root").Output
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())
-                    .SequenceEqual(["student: present", "absent1: missing", "root: present", "absent2: missing"]);
+                    .SequenceEqual(["student: present", "absent1: missing", "root: present", "studen: missing", "absent2: missing"]);
             case RhcsaCatalog.SysReport:
                 if (!Runnable("/usr/local/bin/sysreport")) return false;
                 // Numbers that change, so a script with them written in does not pass.

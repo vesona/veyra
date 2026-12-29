@@ -137,7 +137,7 @@ public sealed partial class SimCommands
     {
         if (flag == "-z") return operand.Length == 0;
         if (flag == "-n") return operand.Length > 0;
-        if (flag is not ("-r" or "-w" or "-x" or "-e" or "-f" or "-d" or "-s" or "-L" or "-h")) return null;
+        if (flag is not ("-r" or "-w" or "-x" or "-e" or "-f" or "-d" or "-s" or "-L" or "-h" or "-b")) return null;
         var path = Full(operand);
         if (flag is "-L" or "-h") return machine.Files.TryGetValue(path, out var link) && link.Link is not null && Reachable(path, user);
         path = Follow(path);
@@ -150,6 +150,7 @@ public sealed partial class SimCommands
             "-x" => machine.Allows(file, user, 1) && (file.IsDirectory || (file.Mode & 0b001_001_001) != 0),
             "-f" => !file.IsDirectory,
             "-d" => file.IsDirectory,
+            "-b" => machine.IsRhcsa && machine.ReadDisks() is var disks && (disks.Short(path).Length > 0 || SystemDevice(path) is not null),
             "-s" => file.IsDirectory || file.Content.Length > 0,
             _ => true,
         };

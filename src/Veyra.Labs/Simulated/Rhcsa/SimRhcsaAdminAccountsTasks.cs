@@ -90,6 +90,9 @@ public sealed partial class SimMachine
                 // Whether a password is asked is that of the rule which decides about this command.
                 return allowed && Or("nopasswd") switch { "yes" => rule!.NoPassword, "no" => !rule!.NoPassword, _ => true };
             }
+            case "rhcsa_accounts_sudo_only":
+                var given = A("commands").Split(',');
+                return SudoGrants(A("user")).Where(g => !g.Denied).All(g => given.Contains(UsrPath(g.Command.Split(' ')[0])));
             case "rhcsa_accounts_sudo_group":
             {
                 // A member nobody named: the rule has to be the group's, not one for a single person.
@@ -103,7 +106,9 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_sudoers":
                 if (Or("main") == "unchanged" && Text(SudoersPath) != ShippedSudoers) return false;
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
-                    && Files[p].Mode == Octal("440") && Files[p].Owner == "root");
+                    && (Files[p].Mode & Octal("022")) == 0 && Files[p].Owner == "root");
+            case "rhcsa_accounts_umask_new":
+                return Convert.ToString(LoginUmask("", "/etc/skel"), 8).PadLeft(4, '0') == A("value");
             case "rhcsa_accounts_umask":
                 return FindUser(A("user")) is { } login && !IsNoLoginShell(login.Shell)
                     && Convert.ToString(LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");

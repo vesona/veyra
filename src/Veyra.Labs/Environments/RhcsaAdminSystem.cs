@@ -73,8 +73,11 @@ public static partial class RhcsaCatalog
             "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",
             "rhcsa_system_unit_on" => $"systemctl is-active --quiet {unit} && systemctl is-enabled --quiet {unit}",
             "rhcsa_system_no_process" => $"! {running} >/dev/null",
-            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}",
-            "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF -- \"{Arg("text")}\" {path}",
+            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}" + (Arg("owner").Length > 0 ? $" && test \"$(stat -c %U {path})\" = {Arg("owner")}" : ""),
+            // Several texts are parted by commas.
+            "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF {string.Join(' ', Arg("text").Split(',').Select(t => $"-e \"{t}\""))} {path}",
+            // One line that names the program: a whole process list does not say which one it was.
+            "rhcsa_system_file_names" => $"test \"$(grep -c . {path})\" = 1 && grep -qF -- \"{Arg("text")}\" {path}",
             "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
             "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name} || grep -E \"^[[:space:]]*[0-9]+[[:space:]]+{Arg("nice")}[[:space:]]*$\" {path} >/dev/null",
             "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
@@ -85,7 +88,7 @@ public static partial class RhcsaCatalog
             "rhcsa_system_cron_line" => $"{tables} | grep -qF {path}",
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
                 + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
-            "rhcsa_system_timer" => TimerCheck(path, Arg("minutes")),
+            "rhcsa_system_timer" => TimerCheck(path, Arg("minutes"), Arg("user")),
             "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",
             // The rule of allow and deny files, as crontab(1) and at(1) give it.
@@ -118,10 +121,11 @@ public static partial class RhcsaCatalog
     // As systemctl show writes a time span: 60 minutes is "1h" and 1440 is "1d".
     private static string Span(int minutes) => string.Join(' ', new[] { (minutes / 1440, "d"), (minutes / 60 % 24, "h"), (minutes % 60, "min") }.Where(p => p.Item1 > 0).Select(p => $"{p.Item1}{p.Item2}"));
 
-    private static string TimerCheck(string path, string minutes) =>
+    private static string TimerCheck(string path, string minutes, string user = "") =>
         "( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk \"{print \\$1}\"); do "
         + "systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); "
         + $"systemctl show $s -p ExecStart --value | grep -qF {path} || continue; "
+        + (user == "root" ? "case \"$(systemctl show $s -p User --value)\" in \"\"|root) ;; *) continue;; esac; " : "")
         + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={Span(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))} ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
         + "for c in $(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | tr \" \" \"~\"); do "
         + "test \"$(systemd-analyze calendar --iterations=4 \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "

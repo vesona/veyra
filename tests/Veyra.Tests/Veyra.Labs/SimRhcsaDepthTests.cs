@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using AwesomeAssertions;
 using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
@@ -111,5 +112,58 @@ public sealed class SimRhcsaDepthTests
         shell.Run("dnf -q group list --installed").Output.Should().Contain("Security Tools");
         shell.Run("sudo dnf history undo -y last").Code.Should().Be(0);
         shell.Run("dnf -q group list --installed").Output.Should().NotContain("Security Tools");
+    }
+
+    private static StepSpec Step(string op, params (string Key, string Value)[] args) =>
+        new() { Op = op, Args = args.ToDictionary(a => a.Key, a => a.Value) };
+
+    [Fact]
+    public void Each_earlier_start_has_a_journal_of_its_own()
+    {
+        SimCommands shell = Shell(Step("rhcsa_depth_earlier_starts", ("name", "order-sync"), ("older", "E1"), ("last", "E2")));
+        shell.Run("journalctl --list-boots").Output.Split('\n').Should().Contain(l => l.StartsWith(" -2 ")).And.Contain(l => l.StartsWith("  0 "));
+        shell.Run("sudo journalctl -b -1 -u order-sync -p err -o cat").Output.Should().Be("synchronisation failed with error E2: price list is locked\n");
+        shell.Run("sudo journalctl -b -2 -u order-sync -p err -o cat").Output.Should().Contain("E1").And.NotContain("E2");
+        shell.Run("sudo journalctl -b -u order-sync").Output.Should().NotContain("E2");
+        shell.Run("sudo journalctl -b -7").Error.Should().Contain("No journal boot entry found for the specified boot (-7).");
+    }
+
+    [Fact]
+    public void Flatpak_updates_the_app_that_is_named_and_no_other()
+    {
+        SimCommands shell = Shell(Step("rhcsa_software_flatpak_lab", ("at", "web")), Step("rhcsa_software_package", ("name", "flatpak"), ("state", "present")),
+            Step("rhcsa_software_flatpak_app", ("remote", "lab"), ("app", "org.example.Notes")), Step("rhcsa_software_flatpak_app", ("remote", "lab"), ("app", "org.example.Timer")),
+            Step("rhcsa_depth_flatpak_release", ("app", "org.example.Notes")), Step("rhcsa_depth_flatpak_release", ("app", "org.example.Timer")));
+        shell.Run("flatpak remote-ls --updates").Output.Should().Contain("Notes").And.Contain("Timer").And.NotContain("Calculator");
+        shell.Run("flatpak update -y org.example.Notes").Code.Should().Be(1, "the apps belong to the whole system");
+        shell.Run("sudo flatpak update org.example.Notes");
+        shell.Answer("y").Output.Should().Contain("Updates complete.");
+        shell.Run("flatpak remote-ls --updates").Output.Should().Contain("Timer").And.NotContain("Notes");
+        shell.Run("sudo flatpak update -y org.example.Notes").Output.Should().Contain("Nothing to update.");
+        shell.Run("sudo flatpak update -y org.example.Calculator").Error.Should().Contain("org.example.Calculator not installed");
+    }
+
+    [Fact]
+    public void A_share_can_be_found_when_the_server_lists_it()
+    {
+        SimCommands shell = Shell(Step("rhcsa_network_export", ("path", "/export/sales/media"), ("listed", "yes")));
+        shell.Run("showmount -e serverb").Output.Should().Contain("/export/sales/media");
+    }
+
+    [Fact]
+    public void A_key_with_a_name_of_its_own_makes_the_ssh_folder_too()
+    {
+        SimCommands shell = Shell();
+        shell.Run("ssh-keygen -N '' -f ~/.ssh/backup").Output.Should().Contain("Created directory '/home/student/.ssh'.");
+        shell.Run("ls ~/.ssh").Output.Should().Contain("backup.pub");
+    }
+
+    [Fact]
+    public void Input_reaches_the_first_command_that_reads_it()
+    {
+        SimCommands shell = Shell();
+        shell.Run("echo hello | ssh student@serverb 'mkdir -p x; cat > x/note; cat > x/rest; wc -l x/note x/rest'");
+        shell.Answer("yes");
+        shell.Answer("student").Output.Should().Contain("1 x/note").And.Contain("0 x/rest");
     }
 }

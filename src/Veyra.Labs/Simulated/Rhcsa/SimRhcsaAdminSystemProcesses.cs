@@ -112,14 +112,20 @@ public sealed partial class SimMachine
     /// <summary>A unit's settings: the file, then its drop-ins, the last of each name winning.</summary>
     internal Dictionary<string, string> UnitSettingsOf(string unit)
     {
-        var text = new StringBuilder(UnitFileOf(unit) is { } path ? Text(path) : "");
+        var files = new List<string> { UnitFileOf(unit) is { } path ? Text(path) : "" };
         foreach (var folder in new[] { VendorUnits, UnitFolder, ControlFolder })
-            foreach (var drop in Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
-                text.Append('\n').Append(Text(drop));
+            files.AddRange(Files.Keys.Where(f => f.StartsWith(folder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal).Select(Text));
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in text.ToString().Split('\n').Select(l => l.Trim()))
-            if (line.Length > 0 && line[0] is not ('#' or ';' or '[') && line.IndexOf('=') is var at and > 0)
-                settings[line[..at].Trim()] = line[(at + 1)..].Trim();
+        foreach (var file in files)
+        {
+            // systemd ignores a line that stands before the first [Section] of its own file.
+            var inSection = false;
+            foreach (var line in file.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+                if (line[0] == '[') inSection = true;
+                else if (inSection && line[0] is not ('#' or ';') && line.IndexOf('=') is var at and > 0)
+                    settings[line[..at].Trim()] = line[(at + 1)..].Trim();
+        }
         return settings;
     }
 

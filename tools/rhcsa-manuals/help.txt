@@ -136,3 +136,164 @@ flatpak remote-add --help
 flatpak install --help
 flatpak uninstall --help
 flatpak remotes --help
+atq --help
+atrm --help
+auditctl --help
+basename --help
+bash --help
+cat --help
+chattr --help
+chfn --help
+chpasswd --help
+chroot --help
+chrt --help
+chsh --help
+comm --help
+dd --help
+dirname --help
+e2label --help
+env --help
+fallocate --help
+fatlabel --help
+file --help
+free --help
+groupmems --help
+groups --help
+grpck --help
+grub2-mkconfig --help
+gunzip --help
+gpg --help
+halt --help
+install --help
+killall --help
+last --help
+lastlog --help
+link --help
+logger --help
+lsattr --help
+lvdisplay --help
+lvm --help
+lvresize --help
+matchpathcon --help
+md5sum --help
+mkfs.ext3 --help
+modprobe --help
+more --help
+namei --help
+nohup --help
+nologin --help
+nproc --help
+partprobe --help
+pgrep --help
+pidof --help
+poweroff --help
+pvdisplay --help
+pvmove --help
+pvresize --help
+pwck --help
+pwd --help
+readlink --help
+realpath --help
+reboot --help
+rmdir --help
+script --help
+seq --help
+sha256sum --help
+shutdown --help
+sleep --help
+split --help
+sshd --help
+sync --help
+timeout --help
+tr --help
+tty --help
+tune2fs --help
+udevadm --help
+uname --help
+uptime --help
+users --help
+vgchange --help
+vgdisplay --help
+vi --help
+vigr --help
+vipw --help
+w --help
+whatis --help
+whereis --help
+which --help
+who --help
+whoami --help
+wipefs --help
+xfs_admin --help
+xfs_info --help
+xfs_repair --help
+xzcat --help
+yes --help
+yum --help
+zcat --help
+fsck --help
+e2fsck --help
+curl --help
+diff --help
+vmstat --help
+dmesg --help
+mountpoint --help
+runuser --help
+sfdisk --help
+chronyd --help
+nm-online --help
+faillock --help
+semodule --help
+audit2allow --help
+audit2why --help
+rpmkeys --help
+lvchange --help
+lvrename --help
+lvscan --help
+vgscan --help
+vgrename --help
+pvscan --help
+chcat --help
+fixfiles --help
+tuned --help
+lslogins --help
+column --help
+dnf install --help
+dnf remove --help
+dnf search --help
+dnf info --help
+dnf list --help
+dnf provides --help
+dnf group --help
+dnf history --help
+dnf upgrade --help
+dnf repoquery --help
+dnf download --help
+dnf reinstall --help
+semanage login --help
+semanage permissive --help
+semanage user --help
+semanage export --help
+flatpak list --help
+flatpak search --help
+flatpak info --help
+flatpak update --help
+flatpak run --help
+flatpak remote-ls --help
+flatpak remote-delete --help
+flatpak remote-info --help
+flatpak remote-modify --help
+tuned-adm profile --help
+nmcli general help
+nmcli networking help
+nmcli radio help
+ip neighbour help
+egrep --help
+fgrep --help
+adduser --help
+unxz --help
+bunzip2 --help
+bzcat --help
+wget --help
+nft --help
+watch --help

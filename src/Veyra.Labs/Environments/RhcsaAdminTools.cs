@@ -257,7 +257,7 @@ public static partial class RhcsaCatalog
                 out=$(/usr/local/bin/pathinfo 2>/dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/pathinfo 2>&1 | grep -qi "usage: pathinfo PATH"
                 """,
             UsersChecked => """
-                printf "%s\n" student absent1 root absent2 > /var/tmp/check-names; test -x /usr/local/bin/check-users && test "$(/usr/local/bin/check-users /var/tmp/check-names)" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "absent2: missing")"
+                printf "%s\n" student absent1 root studen absent2 > /var/tmp/check-names; test -x /usr/local/bin/check-users && test "$(/usr/local/bin/check-users /var/tmp/check-names)" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "studen: missing" "absent2: missing")"
                 """,
             SysReport => """
                 test -x /usr/local/bin/sysreport && useradd -s /bin/bash extra1 && echo x > /etc/extra1.conf && { echo old report > /root/sysreport.txt; /usr/local/bin/sysreport >/dev/null; want=$(printf "%s\n" "host: $(hostname)" "shells: $(grep -c "bash$" /etc/passwd)" "confs: $(find /etc -maxdepth 1 -name "*.conf" ! -type d | wc -l)"); got=$(cat /root/sysreport.txt); userdel -r extra1; rm -f /etc/extra1.conf; test "$got" = "$want"; }

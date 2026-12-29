@@ -17,3 +17,5 @@ rsyslog
 sudo
 systemd
 util-linux
+shadow-utils
+tuned

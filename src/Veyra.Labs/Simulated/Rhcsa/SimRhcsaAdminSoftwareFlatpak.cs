@@ -8,7 +8,7 @@ public sealed partial class SimCommands
 {
     private sealed class FlatOptions
     {
-        public bool User, System, Yes, NoVerify, IfNotExists, Force, Disabled, Details, App, Runtime, Unused, All, ShowLocation, From, Disable, Enable;
+        public bool User, System, Yes, NoVerify, IfNotExists, Force, Disabled, Details, App, Runtime, Unused, All, ShowLocation, From, Disable, Enable, Updates, ShowCommit;
         public string? Title, Url, Columns;
         public readonly List<string> Words = [];
     }
@@ -33,6 +33,8 @@ public sealed partial class SimCommands
                 case "--app": o.App = true; break;
                 case "--runtime": o.Runtime = true; break;
                 case "--unused": o.Unused = true; break;
+                case "--updates": o.Updates = true; break;
+                case "-c" or "--show-commit": o.ShowCommit = true; break;
                 case "--all": o.All = true; break;
                 case "-l" or "--show-location": o.ShowLocation = true; break;
                 case "--from": o.From = true; break;
@@ -64,7 +66,7 @@ public sealed partial class SimCommands
             "list" => FlatList(o, user),
             "info" => FlatInfo(o, user),
             "search" => FlatSearch(o, user),
-            "update" => new Result("Looking for updates…\n\nNothing to update.\n"),
+            "update" => FlatUpdate(o, stdin, user),
             "run" => Fail("error: the simulated server cannot run Flatpak applications"),
             _ => Fail($"error: '{verb}' is not a flatpak command the simulated server has"),
         };
@@ -195,7 +197,8 @@ public sealed partial class SimCommands
         {
             var (refs, failed) = Offers(remote);
             if (failed is not null) return failed;
-            rows.AddRange(refs!.Where(r => (!o.App || r.Kind == "app") && (!o.Runtime || r.Kind == "runtime")).Select(r => new[] { r.Name, r.Id, "", r.Branch }));
+            rows.AddRange(refs!.Where(r => (!o.App || r.Kind == "app") && (!o.Runtime || r.Kind == "runtime")
+                && (!o.Updates || Outdated(remote.User ? user : null, r))).Select(r => new[] { r.Name, r.Id, "", r.Branch }));
         }
         return new Result(Columns(rows, ["Name", "Application ID", "Version", "Branch"]));
     }
@@ -208,7 +211,7 @@ public sealed partial class SimCommands
         var (refs, failed) = Offers(remote);
         if (failed is not null) return failed;
         return refs!.FirstOrDefault(r => r.Id == o.Words[1] || r.Full == o.Words[1]) is { } item
-            ? new Result($"\n{item.Name}\n\n        ID: {item.Id}\n       Ref: {item.Full}\n      Arch: x86_64\n    Branch: {item.Branch}\n" + (item.Runtime.Length > 0 ? $"   Runtime: {item.Runtime}\n" : ""))
+            ? new Result(o.ShowCommit ? item.Commit + "\n" : $"\n{item.Name}\n\n        ID: {item.Id}\n       Ref: {item.Full}\n      Arch: x86_64\n    Branch: {item.Branch}\n" + (item.Runtime.Length > 0 ? $"   Runtime: {item.Runtime}\n" : "") + $"    Commit: {item.Commit}\n")
             : Fail($"error: Nothing matches {o.Words[1]} in remote {remote.Name}");
     }
 
@@ -276,6 +279,31 @@ public sealed partial class SimCommands
             answer => answer.ToLowerInvariant() is "" or "y" or "yes" ? Deploy() : Fail("error: Aborted"));
     }
 
+    // Installed from the same place, but not the build that is offered there now.
+    private bool Outdated(string? scope, FlatRef offered) =>
+        machine.FlatRefs(scope).Any(r => r.Full == offered.Full && r.Origin == offered.Origin && r.Release != offered.Release);
+
+    private Result FlatUpdate(FlatOptions o, string stdin, string user)
+    {
+        const string Looking = "Looking for updates…\n";
+        var scopes = Scopes(o, user);
+        foreach (var word in o.Words)
+            if (!scopes.SelectMany(machine.FlatRefs).Any(r => Refers(word, r))) return new Result(Looking, 1, $"error: {word} not installed\n");
+        var plan = scopes.SelectMany(scope => machine.Remotes(scope).Where(r => !r.Disabled).SelectMany(r => Offers(r).Refs ?? [])
+            .Where(r => Outdated(scope, r) && (o.Words.Count == 0 || o.Words.Any(w => Refers(w, r)))).Select(r => (Scope: scope, Ref: r))).ToList();
+        if (plan.Count == 0) return new Result(Looking + "\nNothing to update.\n");
+        var head = Looking + RefTable([.. plan.Select(p => (p.Ref, "u", p.Ref.Origin))], download: true);
+        Result Deploy()
+        {
+            if (user != "root" && plan.Any(p => p.Scope is null))
+                return new Result("Updating…\n", 1, "Error: Can't pull from untrusted non-gpg verified remote\nerror: There were one or more errors\n");
+            foreach (var (scope, item) in plan) machine.InstallRef(scope, item);
+            return new Result("Updating…\nUpdates complete.\n");
+        }
+        return o.Yes ? Before(head, Deploy()) : Ask(head, $"Proceed with these changes to the {Where(plan[0].Scope)} installation? [Y/n]: ", stdin,
+            answer => answer.ToLowerInvariant() is "" or "y" or "yes" ? Deploy() : Fail("error: Aborted"));
+    }
+
     private Result FlatUninstall(FlatOptions o, string stdin, string user)
     {
         var all = Scopes(o, user).SelectMany(s => machine.FlatRefs(s).Select(r => (Scope: s, Ref: r))).ToList();
@@ -333,8 +361,9 @@ public sealed partial class SimCommands
         if (Scopes(o, user).SelectMany(machine.FlatRefs).FirstOrDefault(r => Refers(word, r)) is not { } item)
             return Fail($"error: {word}/*unspecified*/*unspecified* not installed");
         var where = SimMachine.FlatpakRoot(item.User ? user : null);
+        if (o.ShowCommit) return new Result(item.Commit + "\n");
         return o.ShowLocation ? new Result($"{where}/{item.Full}/active\n") : new Result($"\n{item.Name}\n\n          ID: {item.Id}\n         Ref: {item.Full}\n        Arch: x86_64\n      Branch: {item.Branch}\n      Origin: {item.Origin}\n"
-            + $"Installation: {(item.User ? "user" : "system")}\n" + (item.Runtime.Length > 0 ? $"     Runtime: {item.Runtime}\n" : ""));
+            + $"Installation: {(item.User ? "user" : "system")}\n" + (item.Runtime.Length > 0 ? $"     Runtime: {item.Runtime}\n" : "") + $"      Commit: {item.Commit}\n");
     }
 
     private Result FlatSearch(FlatOptions o, string user)

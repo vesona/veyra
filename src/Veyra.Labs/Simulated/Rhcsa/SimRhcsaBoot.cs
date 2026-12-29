@@ -39,6 +39,15 @@ public sealed partial class SimMachine
         if (BootStage.Length == 0 && Files.ContainsKey(RootLockedFile)) SetBootStage("grub");
     }
 
+    private const string GrubEnvironment = "/boot/grub2/grubenv";
+
+    /// <summary>Which menu entry is started: 0 the kernel, 1 the rescue entry. Recorded; the practice restart does not act on it.</summary>
+    internal int DefaultEntry
+    {
+        get => Files.GetValueOrDefault(GrubEnvironment)?.Content.Contains("rescue", StringComparison.Ordinal) == true ? 1 : 0;
+        set => Put(GrubEnvironment, $"# GRUB Environment Block\nsaved_entry=veyra-{(value == 1 ? "0-rescue" : Kernel)}\nboot_success=1\n");
+    }
+
     internal string KernelArgs() => Files.GetValueOrDefault($"{BootEntries}veyra-{Kernel}.conf")?.Content.Split('\n')
         .FirstOrDefault(l => l.StartsWith("options ", StringComparison.Ordinal))?[8..] ?? "";
 
@@ -105,7 +114,7 @@ public sealed partial class SimMachine
 
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "systemctl", "reboot"];
+    internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "grub2-editenv", "grub2-set-default", "grub2-install", "dracut", "runlevel", "systemctl", "reboot"];
 
     /// <summary>In the boot menu and the recovery shells every line, an empty one too, is read by RecoveryLine.</summary>
     internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or "rescue-ask";
@@ -127,8 +136,24 @@ public sealed partial class SimCommands
         {
             "grubby" => Grubby(args, user),
             "grub2-mkconfig" or "grub-mkconfig" => GrubMkconfig(command, args, user),
+            "grub2-editenv" => args.Contains("list") ? user != "root" ? Fail("grub2-editenv: error: cannot open `/boot/grub2/grubenv': Permission denied.")
+                : new Result($"saved_entry=veyra-{(machine.DefaultEntry == 1 ? "0-rescue" : SimMachine.Kernel)}\nboot_success=1\n") : Fail("grub2-editenv: the practice server only lists (grub2-editenv list)."),
+            "grub2-set-default" => SetDefaultEntry(args, user),
+            "grub2-install" => args.Contains("--version") || args.Contains("-V") ? new Result("grub2-install (GRUB) 2.12\n")
+                : Fail("grub2-install: the practice server does not reinstall the boot loader."),
+            "dracut" => args.Contains("--help") || args.Contains("-h") ? new Result("Usage: /usr/bin/dracut [OPTION]... [<initramfs> [<kernel-version>]]\n")
+                : user != "root" ? Fail("dracut[F]: No permission to use a temporary folder. Run dracut as root.") : new Result(""),
+            "runlevel" => new Result($"N {(machine.DefaultTargetName == "graphical.target" ? 5 : 3)}\n"),
             _ => null,
         };
+    }
+
+    private Result SetDefaultEntry(List<string> args, string user)
+    {
+        if (user != "root") return Fail("grub2-set-default: error: cannot open `/boot/grub2/grubenv': Permission denied.");
+        if (args.Count == 0) return Fail("grub2-set-default: give the number or the title of the entry.");
+        machine.DefaultEntry = args[0] == "1" || args[0].Contains("rescue", StringComparison.Ordinal) ? 1 : 0;
+        return new Result("");
     }
 
     private Result Grubby(List<string> args, string user)
@@ -143,8 +168,21 @@ public sealed partial class SimCommands
             else if (i + 1 < args.Count) values[parts[0]] = args[++i];
             else return Fail($"grubby: {args[i]}: missing argument");
         }
-        if (values.ContainsKey("--default-kernel")) return new Result($"/boot/vmlinuz-{SimMachine.Kernel}\n");
-        if (values.ContainsKey("--default-index")) return new Result("0\n");
+        if (values.TryGetValue("--set-default-index", out var index))
+        {
+            if (index is not ("0" or "1")) return Fail($"The param {index} is incorrect");
+            machine.DefaultEntry = index[0] - '0';
+            return new Result("");
+        }
+        if (values.TryGetValue("--set-default", out var kernel))
+        {
+            var rescue = kernel.EndsWith("vmlinuz-0-rescue", StringComparison.Ordinal);
+            if (!rescue && !kernel.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) return Fail($"The param {kernel} is incorrect");
+            machine.DefaultEntry = rescue ? 1 : 0;
+            return new Result("");
+        }
+        if (values.ContainsKey("--default-kernel")) return new Result($"/boot/vmlinuz-{(machine.DefaultEntry == 1 ? "0-rescue" : SimMachine.Kernel)}\n");
+        if (values.ContainsKey("--default-index")) return new Result($"{machine.DefaultEntry}\n");
         var named = values.GetValueOrDefault("--info") ?? values.GetValueOrDefault("--update-kernel");
         if (named is null) return Fail("grubby: use --info, --update-kernel or --default-kernel");
         var entries = machine.EntryPaths().Where(p => named == "ALL"

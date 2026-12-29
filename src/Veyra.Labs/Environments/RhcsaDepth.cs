@@ -49,9 +49,45 @@ public static partial class RhcsaCatalog
             "rhcsa_depth_context_rule" => "rpm -q policycoreutils-python-utils >/dev/null 2>&1 || dnf -y -q install policycoreutils-python-utils\n"
                 + $"semanage fcontext -a -t {A("type")} \"{A("path")}(/.*)?\" && restorecon -R {A("path")}",
             "rhcsa_depth_sign_ins" => "rpm -q rsyslog >/dev/null 2>&1 || dnf -y -q install rsyslog\nsystemctl enable --now rsyslog\n" + Script(SignIns(A("name"), A("text"))),
+            "rhcsa_depth_earlier_starts" => EarlierStarts(A("name"), A("older"), A("last")),
+            // The same app published once more, so that what is installed is behind.
+            "rhcsa_depth_flatpak_release" => $$"""
+                set -e
+                work=$(mktemp -d); app={{A("app")}}
+                mkdir -p $work/files/bin $work/export
+                printf "#!/bin/sh\necho new release\n" > $work/files/bin/${app##*.}
+                chmod +x $work/files/bin/${app##*.}
+                printf "[Application]\nname=$app\nruntime=org.example.Platform/x86_64/1\nsdk=org.example.Platform/x86_64/1\ncommand=${app##*.}\n" > $work/metadata
+                flatpak build-export --disable-sandbox {{FlatpakWeb}} $work stable > /dev/null
+                rm -rf $work
+                """,
             _ => null,
         };
     }
+
+    // Two starts of the machine, yesterday and the day before, in a journal file of their own. In each, the job reports an
+    // error with its own code. Older starts are cleared away, so that these two come right before the one running now.
+    private static string EarlierStarts(string job, string older, string last) => $$"""
+        rpm -q systemd-journal-remote >/dev/null 2>&1 || dnf -y -q install systemd-journal-remote
+        id=$(cat /etc/machine-id); folder=/var/log/journal/$id
+        mkdir -p $folder; journalctl --flush; journalctl --rotate; journalctl --vacuum-time=1s >/dev/null 2>&1
+        entry() {
+          at=$((at + $5)); up=$((up + $5))
+          printf "__REALTIME_TIMESTAMP=%s000000\n__MONOTONIC_TIMESTAMP=%s000000\n_BOOT_ID=%s\n_MACHINE_ID=%s\n_HOSTNAME=%s\n" $at $up $boot $id $(uname -n)
+          printf "PRIORITY=%s\nSYSLOG_IDENTIFIER=%s\n_SYSTEMD_UNIT=%s\n_PID=812\n_TRANSPORT=stdout\nMESSAGE=%s\n\n" $1 $2 "$3" "$4"
+        }
+        start() {
+          boot=$(tr -d - < /proc/sys/kernel/random/uuid); at=$(($(date +%s) - $1 * 86400)); up=1
+          entry 5 kernel "" "Linux version $(uname -r)" 0
+          entry 6 {{job}} {{job}}.service "starting nightly synchronisation" 41
+          entry 3 {{job}} {{job}}.service "synchronisation failed with error $2: price list is locked" 9
+          entry 6 {{job}} {{job}}.service finished 1
+          entry 6 systemd init.scope "Reached target reboot.target - System Reboot." 30600
+        }
+        { start 2 {{older}}; start 1 {{last}}; } | /usr/lib/systemd/systemd-journal-remote -o $folder/earlier.journal - 2>/dev/null
+        chown root:systemd-journal $folder/earlier.journal; chmod 640 $folder/earlier.journal; restorecon -R $folder
+        journalctl -b -1 -q | grep -q {{last}}
+        """;
 
     // A program that writes its results and its warnings to different streams.
     internal const string TwoStreams = "#!/bin/bash\nfor shelf in 1 2 3; do\n  echo \"shelf $shelf counted\"\n  echo \"warning: shelf $shelf has no label\" >&2\ndone\n";
@@ -151,6 +187,13 @@ public static partial class RhcsaCatalog
             case "rhcsa_depth_dhcp":
                 return $"c=$(nmcli -g GENERAL.CONNECTION dev show {A("device")}) && test -n \"$c\" && test \"$(nmcli -g ipv4.method con show \"$c\")\" = auto "
                     + $"&& test -z \"$(nmcli -g ipv4.addresses con show \"$c\")\" && ip -4 -o addr show dev {A("device")} | grep -q dynamic";
+            case "rhcsa_depth_flatpak_current" or "rhcsa_depth_flatpak_held":
+                return $"i=$(flatpak info --system --show-commit {A("app")}) && o=$(flatpak info --system --show-origin {A("app")}) && n=$(flatpak remote-info --system --show-commit $o {A("app")}) "
+                    + $"&& test $i {(type == "rhcsa_depth_flatpak_current" ? "=" : "!=")} $n";
+            // The short name leads to the other machine, and the key of that name is one it accepts.
+            case "rhcsa_depth_ssh_name":
+                return $"test \"$(runuser -l student -c \"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("alias")} uname -n\" | cut -d. -f1)\" = {A("host")} "
+                    + $"&& runuser -l student -c \"ssh -F /dev/null -i .ssh/{A("key")} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no student@{A("host")} true\"";
             case "rhcsa_depth_script_services":
                 return ScriptServices(A("path"));
             case "rhcsa_depth_script_args":
@@ -214,9 +257,9 @@ public static partial class RhcsaCatalog
 
     // The script is given sizes to judge; what it prints and how it ends are read.
     private static string ScriptArgs(string path) =>
-        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small "
-        + $"&& o=$({path} $d/small $d/big $d/none 2>/dev/null); r=$?; u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
-        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"big: large\" \"none: missing\")\" && test $r = 0 && test $e = 1 && test -z \"$u\"";
+        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small && head -c 1024 /dev/zero > $d/edge "
+        + $"&& o=$({path} $d/small $d/edge $d/big $d/none 2>/dev/null); r=$?; u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
+        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"edge: small\" \"big: large\" \"none: missing\")\" && test $r = 0 && test $e = 1 && test -z \"$u\"";
 
     // A list the script has not seen. The accounts it makes are removed again.
     private static string ScriptAccounts(string path) =>

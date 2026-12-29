@@ -127,7 +127,7 @@ public sealed partial class SimMachine
         Put("/var/lib/veyralab/boots", $"{boots}\n");
         var config = Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "";
         if (config.Split('\n').Any(l => l.StartsWith("SELINUX=permissive", StringComparison.Ordinal))) Put(Permissive, "");
-        Log("kernel", "Linux version 6.12.0-124.el10.x86_64");
+        Log("kernel", KernelStart);
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
@@ -164,7 +164,10 @@ public sealed partial class SimMachine
     internal string? UnitFileOf(string name) =>
         Files.ContainsKey(UnitFolder + name) ? UnitFolder + name : Files.ContainsKey(VendorUnits + name) ? VendorUnits + name : null;
 
-    internal bool IsUnitMasked(string name) => Files.TryGetValue(UnitFolder + name, out var file) && file.Link == "/dev/null";
+    /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
+    internal const string RuntimeUnits = "/run/systemd/system/";
+
+    internal bool IsUnitMasked(string name) => new[] { UnitFolder, RuntimeUnits }.Any(f => Files.TryGetValue(f + name, out var file) && file.Link == "/dev/null");
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
 

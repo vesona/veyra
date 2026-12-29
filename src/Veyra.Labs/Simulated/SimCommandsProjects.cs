@@ -114,6 +114,17 @@ public sealed partial class SimCommands
 
     private sealed record CopyHow(bool Recursive, bool Preserve, Replacing Replacing);
 
+    // "cp -t FOLDER FILE...": the same words with the folder at the end, or null when -t is not given.
+    private static List<string>? FolderFirst(List<string> args)
+    {
+        var at = args.FindIndex(a => a is "-t" or "--target-directory" || a.StartsWith("--target-directory=", StringComparison.Ordinal));
+        if (at < 0) return null;
+        var joined = args[at].Contains('=');
+        if (!joined && at + 1 >= args.Count) return null;
+        var folder = joined ? args[at][(args[at].IndexOf('=') + 1)..] : args[at + 1];
+        return [.. args[..at], .. args[(at + (joined ? 1 : 2))..], folder.TrimEnd('/') + "/"];
+    }
+
     private Result Copy(List<string> operands, string user, CopyHow how)
     {
         if (operands.Count == 0) return Missing("cp", "missing file operand");

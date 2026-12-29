@@ -27,6 +27,7 @@ public sealed partial class SimCommands
         "pidof" => Pidof(args),
         "kill" => Kill(args, user),
         "lsof" => Lsof(args, user),
+        "who" when args is ["-r"] => new Result($"         run-level {(machine.DefaultTargetName == "graphical.target" ? 5 : 3)}  {Stamp(LoggedIn, "yyyy-MM-dd HH:mm")}\n"),
         "who" => new Result($"{SimMachine.Learner}  pts/0        {Stamp(LoggedIn, "yyyy-MM-dd HH:mm")} (10.0.2.2)\n"),
         "w" => new Result($"{UptimeLine()}\nUSER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n"
             + $"{SimMachine.Learner}  pts/0    10.0.2.2         {Stamp(LoggedIn, "HH:mm")}    0.00s  0.04s  0.00s w\n"),

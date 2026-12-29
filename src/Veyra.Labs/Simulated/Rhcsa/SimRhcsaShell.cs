@@ -62,7 +62,8 @@ public sealed partial class SimCommands
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
         LacksPackage(command) ? Fail($"bash: {command}: command not found", 127)
-        : RhcsaMore(command, args, stdin, user)
+        : RhcsaHelp(command, args)
+        ?? RhcsaMore(command, args, stdin, user)
         ?? RhcsaLogins(command, args, stdin, user)
         ?? Session(command, args, user)
         ?? RhcsaBoot(command, args, stdin, user)
@@ -123,6 +124,20 @@ public sealed partial class SimCommands
 
     private Result RhcsaSystemctl(List<string> args, string user)
     {
+        // "systemctl kill -s USR1 name", or --signal=USR1. Without one it is TERM.
+        var signal = 15;
+        if (args.Contains("kill"))
+        {
+            var at = args.FindIndex(a => a is "-s" or "--signal" || a.StartsWith("--signal=", StringComparison.Ordinal));
+            if (at >= 0)
+            {
+                var joined = args[at].Contains('=');
+                var given = joined ? args[at][(args[at].IndexOf('=') + 1)..] : args.ElementAtOrDefault(at + 1) ?? "";
+                if (SignalNumber(given) is not { } named) return Fail($"Failed to parse signal string \"{given}\".");
+                signal = named;
+                args = [.. args[..at], .. args[Math.Min(args.Count, at + (joined ? 1 : 2))..]];
+            }
+        }
         // "--state failed" and "--state=failed" ask the same as "--failed".
         var failedOnly = args.Contains("--failed") || args.Contains("--state=failed") || args.IndexOf("--state") is var state and >= 0 && args.ElementAtOrDefault(state + 1) == "failed";
         var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] != "--state")).ToList();
@@ -188,14 +203,15 @@ public sealed partial class SimCommands
                     if (now) machine.StopUnit(name);
                     break;
                 case "mask":
+                    var folder = args.Contains("--runtime") ? SimMachine.RuntimeUnits : SimMachine.UnitFolder;
                     if (machine.Files.ContainsKey(SimMachine.UnitFolder + name) && !masked) { errors.Append($"Failed to mask unit: File '{SimMachine.UnitFolder}{name}' already exists.\n"); code = 1; break; }
                     if (now) machine.StopUnit(name);
-                    machine.Put(SimMachine.UnitFolder + name, "", "root", "root", "777");
-                    machine.Files[SimMachine.UnitFolder + name].Link = "/dev/null";
-                    said.Append($"Created symlink '{SimMachine.UnitFolder}{name}' → '/dev/null'.\n");
+                    machine.Put(folder + name, "", "root", "root", "777");
+                    machine.Files[folder + name].Link = "/dev/null";
+                    said.Append($"Created symlink '{folder}{name}' → '/dev/null'.\n");
                     break;
                 case "unmask":
-                    if (masked) { machine.Files.Remove(SimMachine.UnitFolder + name); said.Append($"Removed '{SimMachine.UnitFolder}{name}'.\n"); }
+                    if (masked) { machine.Files.Remove(SimMachine.UnitFolder + name); machine.Files.Remove(SimMachine.RuntimeUnits + name); said.Append($"Removed '{SimMachine.UnitFolder}{name}'.\n"); }
                     break;
                 case "is-active":
                     var active = machine.IsUnitActive(name);
@@ -224,6 +240,10 @@ public sealed partial class SimCommands
                         + (masked ? $"masked (Reason: Unit {name} is masked.)" : $"loaded ({path}; {(machine.IsUnitEnabled(name) ? "enabled" : "disabled")}; preset: disabled)")
                         + $"\n     Active: {(on ? "active (running)" : failure is null ? "inactive (dead)" : $"failed (Result: {failure})")}\n");
                     if (!on) code = 3;
+                    break;
+                case "kill":
+                    foreach (var process in machine.Procs().Where(p => p.Unit == name).ToList())
+                        if (Deliver(process, signal, user, new StringBuilder()) is { } refused) { errors.Append($"Failed to kill unit {name}: {refused}\n"); code = 1; }
                     break;
                 default: return Fail($"Unknown command verb '{verb}'.");
             }

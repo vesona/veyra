@@ -118,12 +118,18 @@ public sealed partial class SimMachine
     private const string TimerState = "/run/veyra/timer/";
     private const string Stamps = "/var/lib/systemd/timers/stamp-";
 
-    internal List<(string Key, string Value)> UnitLinesOf(string unit)
+    internal List<(string Key, string Value)> TimerLinesOf(string unit)
     {
         var text = new StringBuilder(UnitFileOf(unit) is { } path ? Text(path) : "");
         foreach (var drop in Files.Keys.Where(f => f.StartsWith(UnitFolder + unit + ".d/", StringComparison.Ordinal) && f.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
             text.Append('\n').Append(Text(drop));
-        return TimerCalendar.Settings(text.ToString());
+        // Only what stands under [Timer] sets a timer.
+        var inTimer = false;
+        return TimerCalendar.Settings(string.Join('\n', text.ToString().Split('\n').Where(l =>
+        {
+            if (l.TrimStart().StartsWith('[')) inTimer = l.Trim() == "[Timer]";
+            return inTimer;
+        })));
     }
 
     internal static TimeSpan? Span(string text)
@@ -152,7 +158,7 @@ public sealed partial class SimMachine
         var calendar = new List<CalendarSpec>();
         var monotonic = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         var bad = new List<string>();
-        foreach (var (key, value) in UnitLinesOf(timer))
+        foreach (var (key, value) in TimerLinesOf(timer))
             if (key == "OnCalendar") { if (CalendarSpec.Parse(value) is { } spec) calendar.Add(spec); else bad.Add(value); }
             else if (key is "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec")
             {

@@ -168,10 +168,10 @@ public sealed partial class SimCommands
             // Writing over the start of a device takes its filesystem and partition table with it.
             if (wanted >= 4096)
             {
-                if (disks.Signatures.Remove(device, out var old)) machine.Erase(old.Uuid);
+                disks.Overwrite(device, whole: false);
                 if (disks.FindDisk(device) is { } disk)
                 {
-                    foreach (var part in disk.Parts) disks.Signatures.Remove(device + part.Number);
+                    foreach (var part in disk.Parts) disks.Leave(device + part.Number);
                     disk.Parts.Clear();
                     disk.Table = "none";
                 }
