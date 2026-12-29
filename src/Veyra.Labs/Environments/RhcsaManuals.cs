@@ -15,10 +15,10 @@ public static partial class RhcsaCatalog
             + $"[ \"$(getent shadow {a["user"]} | cut -d: -f8)\" = \"$(( $(date -u -d {a["expires"]} +%s) / 86400 ))\" ]",
         "rhcsa_docs_login_default" =>
             $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ print \\$2; exit }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
-        // The ticket asks for exactly this size, or for this size at most ("less": "yes").
+        // The ticket asks for exactly this size, or for no more than it ("most").
         "rhcsa_docs_journal_size" =>
             "b=$(systemd-analyze cat-config systemd/journald.conf | sed -n \"s/^SystemMaxUse=//p\" | tail -n1 | numfmt --from=iec) && "
-            + $"[ \"$b\" {(a.GetValueOrDefault("less") == "yes" ? "-le" : "-eq")} $(({a["mib"]} * 1048576)) ]",
+            + $"[ \"$b\" -gt 0 ] && [ \"$b\" -{(a.ContainsKey("most") ? "le" : "eq")} $(({a["mib"]} * 1048576)) ]",
         "rhcsa_docs_time_source" =>
             // A pool line that names this one server does the same work as a server line.
             $"[ \"$(awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{ print \\$2 }}\" /etc/chrony.conf)\" = {a["server"]} ] && "
