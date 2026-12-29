@@ -107,6 +107,8 @@ public sealed partial class SimMachine
             case "rhcsa_software_current":
                 var have = InstalledPackages().Where(p => p.Name == args["name"]).ToList();
                 return have.Count > 0 && have.Any(p => CompareVersions(p.Evr, Catalog[p.Name].Latest) >= 0);
+            case "rhcsa_software_others_kept":
+                return InstalledPackages().All(p => p.Name == args["name"] || Catalog.GetValueOrDefault(p.Name) is not { Base: true, Newer.Length: > 0 } known || p.Evr == known.Evr);
             case "rhcsa_software_repo": return RepoServes(args["url"], args["gpg"]);
             case "rhcsa_software_gpg_global": return DnfMain().GetValueOrDefault("gpgcheck")?.ToLowerInvariant() is "1" or "true" or "yes";
             case "rhcsa_software_group":

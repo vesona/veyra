@@ -73,7 +73,7 @@ public static partial class RhcsaCatalog
             "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}",
             "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF -- \"{Arg("text")}\" {path}",
             "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
-            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name}",
+            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name} || grep -E \"^[[:space:]]*[0-9]+[[:space:]]+{Arg("nice")}[[:space:]]*$\" {path} >/dev/null",
             "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
             "rhcsa_system_journal_persistent" => "ls /var/log/journal/*/system.journal >/dev/null 2>&1",
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.
@@ -81,7 +81,7 @@ public static partial class RhcsaCatalog
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
             "rhcsa_system_cron_line" => $"{tables} | grep -qF {path}",
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
-                + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; done; exit 1 )",
+                + ":/ {print \\$1}\"); do j=$(at -c $job); echo \"$j\" | grep -qF " + path + " && exit 0; test -s " + path + " && case \"$j\" in *\"$(cat " + path + ")\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes")),
             "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",

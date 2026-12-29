@@ -255,7 +255,10 @@ public sealed partial class SimMachine
                     && from.Plain("/srv/stock/inventory.txt") is { } stock && got.Content == stock.Content;
             case RhcsaCatalog.RootSshOff:
                 if (!Peers.TryGetValue("serverb", out var off) || !Restarted(off) || !off.IsUnitActive("sshd.service")) return false;
-                return off.Sshd("permitrootlogin", "root", "prohibit-password") == "no" || off.Sshd("denyusers", "root", "").Split(' ').Contains("root");
+                // An AllowUsers list without root shuts root out just as well.
+                var only = off.Sshd("allowusers", "root", "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return off.Sshd("permitrootlogin", "root", "prohibit-password") == "no" || off.Sshd("denyusers", "root", "").Split(' ').Contains("root")
+                    || only.Length > 0 && !only.Any(n => n.Split('@')[0] is "root" or "*");
             case RhcsaCatalog.StudentSsh:
                 if (!Peers.TryGetValue("serverb", out var still) || !Restarted(still) || !still.SshListens(22)) return false;
                 var allowed = still.Sshd("allowusers", Learner, "");
