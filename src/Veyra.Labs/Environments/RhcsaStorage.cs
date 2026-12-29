@@ -38,6 +38,7 @@ public static partial class RhcsaCatalog
                 $"lsblk -bnro SIZE,PARTTYPE,TYPE /dev/{a["disk"]} | {{ while read -r size kind what; do [ \"$what\" = part ] || continue; "
                 + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
+            "rhcsa_storage_partition_count" => $"[ \"$(lsblk -nro TYPE /dev/{a["disk"]} | grep -c part)\" = {a["count"]} ]",
             "rhcsa_storage_vg" => OnDisk(a) + $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {a["extent"]}.00 ]",
             "rhcsa_storage_lv" => OnDisk(a) + Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
             "rhcsa_storage_lv_extents" =>
@@ -52,7 +53,10 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]"
                 + (a.TryGetValue("max", out var most) ? $" && [ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -le {most} ]" : ""),
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
-            "rhcsa_storage_swap" => Between("swapon --show=NAME,SIZE --noheadings --bytes | awk \"{ n=\\$1; \\\"readlink -f \\\" n | getline d; if (d !~ /vda/" + (a.TryGetValue("on", out var holder) ? $" && d ~ /{holder}/" : "") + ") s+=\\$2 } END { print s+0 }\""),
+            // lsblk names every device under the swap area, so a logical volume counts for the disk it lies on.
+            "rhcsa_storage_swap" => Between("t=0; for n in $(swapon --show=NAME --noheadings); do lsblk -nslo NAME $n 2>/dev/null | grep -q ^vda && continue; "
+                + (a.TryGetValue("on", out var holder) ? $"lsblk -nslo NAME $n 2>/dev/null | grep -q ^{holder} || continue; " : "")
+                + "t=$((t + $(swapon --show=NAME,SIZE --noheadings --bytes | awk -v n=$n \"\\$1 == n { print \\$2 }\"))); done; echo $t"),
             "rhcsa_storage_swap_kept" => "[ -n \"$(swapon --show=NAME --noheadings)\" ]",
             // Things a task asked to remove: each must still be gone after the restart.
             "rhcsa_storage_no_mount" => $"! findmnt -n {a["folder"]} >/dev/null && ! findmnt --fstab -n {a["folder"]} >/dev/null",

@@ -290,6 +290,9 @@ public sealed partial class SimMachine
         // When the task says which disk a volume group is to use.
         bool OnDisk() => !args.TryGetValue("disk", out var disk)
             || disks.Groups.Any(g => g.Name == args["group"] && g.Pvs.All(pv => pv.StartsWith(disk, StringComparison.Ordinal)));
+        // A partition of the disk, or a logical volume in a group on it.
+        bool LiesOn(string device, string disk) => device.StartsWith(disk, StringComparison.Ordinal)
+            || disks.FindLv(device) is var (group, _) && group.Pvs.All(p => p.StartsWith(disk, StringComparison.Ordinal));
         var mounted = args.ContainsKey("folder") ? Mounted().LastOrDefault(m => m.Folder == args["folder"]) : default;
         switch (type)
         {
@@ -297,6 +300,7 @@ public sealed partial class SimMachine
             // A partition of the asked size and type on the disk.
             case "rhcsa_storage_partition":
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
+            case "rhcsa_storage_partition_count": return disks.FindDisk(args["disk"])?.Parts.Count == Number("count");
             case "rhcsa_storage_vg":
                 return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent")) && OnDisk();
             case "rhcsa_storage_lv":
@@ -318,7 +322,7 @@ public sealed partial class SimMachine
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
-                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || disks.Short(d).StartsWith(holder, StringComparison.Ordinal))).Sum(d => SwapBytes(disks, d)));
+                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || LiesOn(disks.Short(d), holder))).Sum(d => SwapBytes(disks, d)));
             case "rhcsa_storage_swap_kept": return ActiveSwap().Contains(SystemSwap);
             case "rhcsa_storage_no_mount":
                 return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);
