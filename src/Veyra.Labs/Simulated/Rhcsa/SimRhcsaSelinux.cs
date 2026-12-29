@@ -21,7 +21,12 @@ public sealed partial class SimMachine
     internal const string AuditLog = "/var/log/audit/audit.log";
     internal const string AutoRelabel = "/.autorelabel";
 
-    internal bool SelinuxEnforcing => !Files.ContainsKey(Permissive);
+    /// <summary>Present while the machine runs without SELinux, which SELINUX=disabled brings at the next start.</summary>
+    internal const string SelinuxOff = "/run/selinux/disabled";
+
+    internal bool SelinuxDisabled => Files.ContainsKey(SelinuxOff);
+
+    internal bool SelinuxEnforcing => !SelinuxDisabled && !Files.ContainsKey(Permissive);
 
     internal string SelinuxConfigMode => Regex.Match(Files.GetValueOrDefault(SelinuxConfig)?.Content ?? "", @"(?m)^SELINUX=(\w+)\s*$") is { Success: true } m
         ? m.Groups[1].Value : "enforcing";
@@ -37,7 +42,7 @@ public sealed partial class SimMachine
         ("/home", "home_root_t"), ("/home/[^/]+", "user_home_dir_t"), ("/home/[^/]+/.+", "user_home_t"),
         ("/home/[^/]+/\\.ssh(/.*)?", "ssh_home_t"), ("/home/[^/]+/(public_html|www|web)(/.*)?", "httpd_user_content_t"),
         ("/root(/.*)?", "admin_home_t"), ("/root/\\.ssh(/.*)?", "ssh_home_t"),
-        ("/tmp(/.*)?", "tmp_t"), ("/var/tmp(/.*)?", "tmp_t"), ("/mnt(/.*)?", "mnt_t"), ("/media(/.*)?", "mnt_t"),
+        ("/tmp", "tmp_t"), ("/tmp/.+", "user_tmp_t"), ("/var/tmp", "tmp_t"), ("/var/tmp/.+", "user_tmp_t"), ("/mnt(/.*)?", "mnt_t"), ("/media(/.*)?", "mnt_t"),
         ("/opt(/.*)?", "usr_t"), ("/usr(/.*)?", "usr_t"), ("/srv(/.*)?", "var_t"), ("/var(/.*)?", "var_t"),
         ("/var/lib(/.*)?", "var_lib_t"), ("/var/log(/.*)?", "var_log_t"), ("/var/log/audit(/.*)?", "auditd_log_t"), ("/var/log/httpd(/.*)?", "httpd_log_t"),
         ("/var/www(/.*)?", "httpd_sys_content_t"), ("/var/www/cgi-bin(/.*)?", "httpd_sys_script_exec_t"),
@@ -133,12 +138,12 @@ public sealed partial class SimMachine
 
     // ---- ports -----------------------------------------------------------------------------------
 
-    private static readonly (string Type, string Ports)[] PolicyPorts =
-    [
-        ("dns_port_t", "53, 853"), ("ftp_port_t", "21, 989, 990"), ("http_cache_port_t", "8080, 8118, 8123, 10001-10010"),
-        ("http_port_t", "80, 81, 443, 488, 8008, 8009, 8443, 9000"), ("mysqld_port_t", "1186, 3306, 63132-63164"),
-        ("ntp_port_t", "123"), ("smtp_port_t", "25, 465, 587"), ("ssh_port_t", "22"),
-    ];
+    // What the policy lists, from a real Rocky 10.3 (SimRhcsaSelinuxData.cs).
+    private static readonly (string Type, string Protocol, string Ports)[] PolicyPorts =
+        [.. SelinuxPortRows.Split([' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).Select(r => r.Split(':')).Select(p => (p[0], p[1], p[2].Replace(",", ", ", StringComparison.Ordinal)))];
+
+    // The ranges that stand for every port nothing else names.
+    private static bool IsCatchAll(string type) => type is "reserved_port_t" or "unreserved_port_t" or "hi_reserved_port_t" or "ephemeral_port_t";
 
     /// <summary>The administrator's port rules, as lines "type protocol port".</summary>
     internal List<(string Type, string Protocol, string Ports)> PortRules() =>
@@ -147,7 +152,7 @@ public sealed partial class SimMachine
     internal void SavePortRules(IEnumerable<(string Type, string Protocol, string Ports)> rules) =>
         Put(LocalPorts, string.Concat(rules.Select(r => $"portcon {r.Protocol} {r.Ports} system_u:object_r:{r.Type}:s0\n")));
 
-    internal static IEnumerable<(string Type, string Protocol, string Ports)> ShippedPorts() => PolicyPorts.Select(p => (p.Type, "tcp", p.Ports));
+    internal static IEnumerable<(string Type, string Protocol, string Ports)> ShippedPorts() => PolicyPorts;
 
     private static bool InList(string ports, int port) => ports.Split(',', StringSplitOptions.TrimEntries)
         .Any(p => p.Split('-') is var range && int.TryParse(range[0], out var from) && int.TryParse(range[^1], out var to) && port >= from && port <= to);
@@ -155,26 +160,19 @@ public sealed partial class SimMachine
     /// <summary>The type of a TCP port: the administrator's rule, the policy's, or the one for everything else.</summary>
     internal string PortType(int port, string protocol = "tcp") =>
         PortRules().LastOrDefault(r => r.Protocol == protocol && InList(r.Ports, port)).Type
-        ?? PolicyPorts.FirstOrDefault(p => protocol == "tcp" && InList(p.Ports, port)).Type
-        ?? (port < 1024 ? "reserved_port_t" : "unreserved_port_t");
+        ?? PolicyPorts.FirstOrDefault(p => p.Protocol == protocol && !IsCatchAll(p.Type) && InList(p.Ports, port)).Type
+        ?? PolicyPorts.FirstOrDefault(p => p.Protocol == protocol && IsCatchAll(p.Type) && InList(p.Ports, port)).Type
+        ?? "unreserved_port_t";
 
     // ---- Booleans --------------------------------------------------------------------------------
 
-    internal static readonly SortedDictionary<string, (bool Default, string About)> Booleans = new(StringComparer.Ordinal)
-    {
-        ["ftpd_anon_write"] = (false, "Allow ftpd to anon write"),
-        ["ftpd_full_access"] = (false, "Allow ftpd to full access"),
-        ["httpd_can_network_connect"] = (false, "Allow httpd to can network connect"),
-        ["httpd_can_network_connect_db"] = (false, "Allow httpd to can network connect db"),
-        ["httpd_can_sendmail"] = (false, "Allow httpd to can sendmail"),
-        ["httpd_enable_cgi"] = (true, "Allow httpd to enable cgi"),
-        ["httpd_enable_homedirs"] = (false, "Allow httpd to enable homedirs"),
-        ["httpd_use_nfs"] = (false, "Allow httpd to use nfs"),
-        ["samba_enable_home_dirs"] = (false, "Allow samba to enable home dirs"),
-        ["ssh_sysadm_login"] = (false, "Allow ssh to sysadm login"),
-        ["use_nfs_home_dirs"] = (false, "Allow use to nfs home dirs"),
-        ["virt_use_nfs"] = (false, "Allow virt to use nfs"),
-    };
+    /// <summary>Every Boolean of the policy with its shipped value. The real descriptions all read this way.</summary>
+    internal static readonly SortedDictionary<string, (bool Default, string About)> Booleans = new(
+        SelinuxBooleanNames.Split([' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).ToDictionary(n => n.TrimEnd('+'), n =>
+        {
+            var words = n.TrimEnd('+').Split('_');
+            return (n.EndsWith('+'), $"Allow {words[0]} to {string.Join(' ', words[1..])}");
+        }), StringComparer.Ordinal);
 
     internal bool SavedBoolean(string name) => Entries(LocalBooleans).LastOrDefault(w => w[0].StartsWith(name + "=", StringComparison.Ordinal)) is { } saved
         ? saved[0].EndsWith('1') : Booleans[name].Default;
@@ -194,6 +192,7 @@ public sealed partial class SimMachine
     /// <summary>Writes a refusal to the audit log. True when it really is refused, which permissive mode does not.</summary>
     internal bool Refused(string process, string permission, string what, string source, string target, string kind)
     {
+        if (SelinuxDisabled) return false;
         var record = $"type=AVC msg=audit({new DateTimeOffset(Now).ToUnixTimeSeconds()}.{Now.Millisecond:000}:{200 + AuditCount()}): avc:  denied  {{ {permission} }} for  "
             + $"pid={(process == "httpd" ? 1530 : 1210)} comm=\"{process}\" {what} scontext=system_u:system_r:{source}:s0 tcontext={target} tclass={kind} permissive={(SelinuxEnforcing ? 0 : 1)}\n";
         if (!Files.TryGetValue(AuditLog, out var log)) Put(AuditLog, record, "root", "root", "600");
@@ -219,33 +218,20 @@ public sealed partial class SimMachine
         denied |= Refused(process, "name_bind", $"src={port}", process + "_t", $"system_u:object_r:{type}:s0", "tcp_socket");
     }
 
+    // Only the file's own type decides; the folders on the way were passed whatever their type (seen on Rocky 10.3).
     partial void SelinuxHttpRead(string path, ref bool denied)
     {
-        // The web server has to pass through every folder on the way, then read the file.
-        var walk = new List<string>();
-        for (var at = path; at.Length > 1; at = at[..at.LastIndexOf('/')]) walk.Insert(0, at);
-        foreach (var step in walk)
-        {
-            if (!Files.TryGetValue(step, out var file)) return;
-            var type = TypeOf(step);
-            var last = step == path && !file.IsDirectory;
-            if (last ? HttpdReads(type) : HttpdPasses(type)) continue;
-            denied |= Refused("httpd", last ? "read" : "search", $"name=\"{step[(step.LastIndexOf('/') + 1)..]}\" dev=\"vda4\" ino={100000 + step.Length}",
-                "httpd_t", ContextOf(step), last ? "file" : "dir");
-            return;
-        }
+        if (!Files.TryGetValue(path, out var file) || file.IsDirectory || HttpdReads(TypeOf(path))) return;
+        denied |= Refused("httpd", "getattr", $"path=\"{path}\" dev=\"vda4\" ino={100000 + path.Length}", "httpd_t", ContextOf(path), "file");
     }
 
     private bool HttpdReads(string type) => type switch
     {
-        "httpd_sys_content_t" or "httpd_sys_rw_content_t" or "httpd_sys_script_exec_t" or "public_content_t" or "public_content_rw_t" or "usr_t" => true,
+        "httpd_sys_content_t" or "httpd_sys_rw_content_t" or "httpd_sys_script_exec_t" or "public_content_t" or "public_content_rw_t"
+            or "usr_t" or "etc_t" or "httpd_log_t" or "httpd_config_t" => true,
         "httpd_user_content_t" => BooleanOn("httpd_enable_homedirs"),
         _ => false,
     };
-
-    private bool HttpdPasses(string type) => HttpdReads(type)
-        || type is "root_t" or "var_t" or "var_lib_t" or "usr_t" or "home_root_t" or "mnt_t" or "tmp_t" or "httpd_user_content_t"
-        || (type is "user_home_dir_t" or "user_home_t" && BooleanOn("httpd_enable_homedirs"));
 
     // Nothing to set up, and no unit of this area's own: the policy is checked where services use it.
     private void SetUpSelinux() { }
@@ -255,6 +241,12 @@ public sealed partial class SimMachine
     /// <summary>At every start: a relabel that was asked for, and the mode in the configuration.</summary>
     internal void BootSelinux()
     {
+        if (SelinuxConfigMode == "disabled")
+        {
+            Put(SelinuxOff, "");
+            Put(AutoRelabel, "");
+            return;
+        }
         if (!Files.ContainsKey(AutoRelabel)) return;
         RelabelAll();
         Files.Remove(AutoRelabel);

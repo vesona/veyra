@@ -53,7 +53,7 @@ public sealed class SimRhcsaSelinuxTests
         (SimulatedLab _, SimCommands shell) = Root();
         shell.Run("setenforce 0; setsebool httpd_can_sendmail on; setsebool -P httpd_use_nfs on");
         shell.Run("semanage port -a -t http_port_t -p tcp 82").Code.Should().Be(0);
-        shell.Run("semanage port -a -t http_port_t -p tcp 80").Error.Should().Contain("already defined");
+        shell.Run("semanage port -a -t http_port_t -p tcp 80").Output.Should().Contain("modifying instead");
         shell.Run("reboot");
         shell.Run("sudo -i");
         shell.Run("getenforce").Output.Should().Be("Enforcing\n");

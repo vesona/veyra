@@ -12,8 +12,10 @@ public sealed partial class SimCommands
 
     private Result? RhcsaSelinux(string command, List<string> args, string stdin, string user) => command switch
     {
-        "getenforce" => new Result(machine.SelinuxEnforcing ? "Enforcing\n" : "Permissive\n"),
+        "getenforce" => new Result(machine.SelinuxDisabled ? "Disabled\n" : machine.SelinuxEnforcing ? "Enforcing\n" : "Permissive\n"),
+        "setenforce" when machine.SelinuxDisabled => Fail("setenforce: SELinux is disabled"),
         "setenforce" => SetEnforce(args, user),
+        "getsebool" or "setsebool" when machine.SelinuxDisabled => Fail($"{command}:  SELinux is disabled"),
         "sestatus" => SeStatus(),
         "getsebool" => GetSebool(args),
         "setsebool" => SetSebool(args, user),
@@ -28,7 +30,7 @@ public sealed partial class SimCommands
         _ => null,
     };
 
-    private Result SeStatus() => new(
+    private Result SeStatus() => machine.SelinuxDisabled ? new("SELinux status:                 disabled\n") : new(
         "SELinux status:                 enabled\nSELinuxfs mount:                /sys/fs/selinux\nSELinux root directory:         /etc/selinux\n"
         + "Loaded policy name:             targeted\n"
         + $"Current mode:                   {(machine.SelinuxEnforcing ? "enforcing" : "permissive")}\n"
@@ -45,7 +47,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         foreach (var name in names)
         {
-            if (!SimMachine.Booleans.ContainsKey(name)) return Fail($"Error getting active value for {name}: No such file or directory", 1);
+            if (!SimMachine.Booleans.ContainsKey(name)) return Fail($"Error getting active value for {name}", 255);
             said.Append($"{name} --> {(machine.BooleanOn(name) ? "on" : "off")}\n");
         }
         return new Result(said.ToString());
@@ -56,13 +58,13 @@ public sealed partial class SimCommands
         var keep = args.Contains("-P");
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         var pairs = words.All(w => w.Contains('=')) ? words.Select(w => w.Split('=', 2)).ToList() : words is [var one, var value] ? [[one, value]] : [];
-        if (pairs.Count == 0) return Fail("Usage:  setsebool boolean value | [ -NPV ] boolean1=val1 boolean2=val2 ...", 1);
-        if (user != "root") return Fail($"Could not change active booleans: Permission denied", 1);
+        if (pairs.Count == 0) return Fail("\nUsage:  setsebool [ -NPV ] boolean value | bool1=val1 bool2=val2...\n", 1);
+        if (user != "root") return Fail(keep ? "Cannot set persistent booleans, please try as root." : "Could not change active booleans. Please try as root: Permission denied", 255);
         foreach (var pair in pairs)
         {
-            if (!SimMachine.Booleans.ContainsKey(pair[0])) return Fail($"Boolean {pair[0]} is not defined.", 1);
+            if (!SimMachine.Booleans.ContainsKey(pair[0])) return Fail(keep ? $"Boolean {pair[0]} is not defined" : "Could not change active booleans: Invalid boolean", 255);
             bool? on = pair[1] is "on" or "1" or "true" ? true : pair[1] is "off" or "0" or "false" ? false : null;
-            if (on is null) return Fail($"Illegal value '{pair[1]}' for boolean {pair[0]}.", 1);
+            if (on is null) return Fail($"setsebool: illegal value {pair[1]} for boolean {pair[0]}", 255);
             machine.SetBoolean(pair[0], on.Value, keep);
         }
         return new Result("");
@@ -77,7 +79,7 @@ public sealed partial class SimCommands
     {
         var flags = string.Concat(args.Where(a => a.StartsWith('-')).Select(a => a.TrimStart('-')));
         var names = args.Where(a => !a.StartsWith('-')).ToList();
-        if (names.Count == 0) return Fail("usage:  restorecon [-iIDFmnprRv0] [-e excludedir] pathname...", 1);
+        if (names.Count == 0) return Fail("usage:  restorecon [-ciIDFUmnprRv0xT] [-e excludedir] pathname...", 255);
         if (flags.FirstOrDefault(c => !"rRvnFiDp".Contains(c)) is var bad and not '\0') return Fail($"restorecon: invalid option -- '{bad}'", 1);
         var (verbose, dry, deep) = (flags.Contains('v') || flags.Contains('n'), flags.Contains('n'), flags.Contains('r') || flags.Contains('R'));
         var said = new StringBuilder();
@@ -85,7 +87,7 @@ public sealed partial class SimCommands
         foreach (var name in names)
         {
             var root = Full(name);
-            if (!machine.Files.ContainsKey(root)) { errors.Append($"restorecon: lstat({root}) failed: No such file or directory\n"); continue; }
+            if (!machine.Files.ContainsKey(root)) { errors.Append($"restorecon: open({root}) failed: No such file or directory\n"); continue; }
             foreach (var path in Tree(root, deep))
             {
                 var had = machine.ContextOf(path);
@@ -125,7 +127,7 @@ public sealed partial class SimCommands
         // "chcon CONTEXT FILE" without an option gives the whole context first.
         if (type is null && names.Count > 1 && names[0].Split(':') is [_, _, var named, ..]) (type, names) = (named, names[1..]);
         if (type is null || names.Count == 0) return Fail("chcon: missing operand", 1);
-        if (!IsFileType(type)) return Fail($"chcon: failed to change context of '{names[0]}' to '{type}': Invalid argument", 1);
+        if (!IsFileType(type)) return Fail($"chcon: failed to change context of '{names[0]}' to ‘unconfined_u:object_r:{type}:s0’: Invalid argument", 1);
         var said = new StringBuilder();
         foreach (var name in names)
         {
@@ -162,8 +164,7 @@ public sealed partial class SimCommands
         or "var_t" or "var_lib_t" or "var_log_t" or "var_run_t"
         || type.StartsWith("httpd_", StringComparison.Ordinal) && type.EndsWith("_t", StringComparison.Ordinal) && type != "httpd_t";
 
-    private static bool IsPortType(string type) => type.EndsWith("_port_t", StringComparison.Ordinal)
-        && SimMachine.ShippedPorts().Any(p => p.Type == type);
+    private static bool IsPortType(string type) => SimMachine.ShippedPorts().Any(p => p.Type == type);
 
     // ---- semanage ----------------------------------------------------------------------------
 
@@ -281,11 +282,11 @@ public sealed partial class SimCommands
         }
         if (w.Type is null) return Fail("ValueError: Type is required", 1);
         if (!IsPortType(w.Type)) return Fail($"ValueError: Type {w.Type} is invalid, must be a port type", 1);
-        if (w.Verb == 'a' && (mine || shipped)) return Fail($"ValueError: Port {w.Protocol}/{port} already defined", 1);
-        if (w.Verb == 'm' && !mine && !shipped && machine.PortType(number, w.Protocol) is "reserved_port_t" or "unreserved_port_t")
+        if (w.Verb == 'm' && !mine && !shipped)
             return Fail($"ValueError: Port {w.Protocol}/{port} is not defined", 1);
         machine.SavePortRules(local.Where(r => !(r.Protocol == w.Protocol && r.Ports == port)).Append((w.Type, w.Protocol, port)));
-        return new Result("");
+        // Rocky 10 changes a port that already has a type instead of refusing.
+        return new Result(w.Verb == 'a' && (mine || shipped) ? $"Port {w.Protocol}/{port} already defined, modifying instead\n" : "");
     }
 
     private Result SemanageBoolean(SemanageWords w)
