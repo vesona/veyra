@@ -551,6 +551,18 @@ public sealed partial class SimCommands
         var instant = machine.Clock.GetUtcNow();
         var offset = machine.Clock.LocalTimeZone.GetUtcOffset(instant);
         var now = utc ? instant.UtcDateTime : machine.Now;
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is not ("-d" or "--date") && !args[i].StartsWith("--date=", StringComparison.Ordinal)) continue;
+            var joined = args[i].Contains('=');
+            if (!joined && i + 1 >= args.Count) return Fail("date: option requires an argument -- 'd'\nTry 'date --help' for more information.");
+            var said = joined ? args[i][7..] : args[i + 1];
+            if (NamedDate(said, now) is not { } named) return Fail($"date: invalid date '{said}'");
+            instant += named - now;
+            now = named;
+            args.RemoveRange(i, joined ? 1 : 2);
+            break;
+        }
         var zone = utc || machine.Clock.LocalTimeZone.BaseUtcOffset == TimeSpan.Zero ? "UTC"
             : (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString("hh", CultureInfo.InvariantCulture);
         string Part(char c) => c switch
@@ -579,6 +591,28 @@ public sealed partial class SimCommands
         };
     }
 
+    /// <summary>The moment <c>date -d</c> names: yesterday, "3 days ago", "+30 days", 2030-05-01 or 2030-05-01 14:00.</summary>
+    private static DateTime? NamedDate(string text, DateTime now)
+    {
+        text = text.Trim().ToLowerInvariant();
+        if (text is "now" or "today") return now;
+        if (text == "yesterday") return now.AddDays(-1);
+        if (text == "tomorrow") return now.AddDays(1);
+        if (DateTime.TryParseExact(text, ["yyyy-MM-dd", "yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return date;
+        var span = System.Text.RegularExpressions.Regex.Match(text, @"\A([+-]?)\s*(\d{1,5})\s*(minute|hour|day|week|month|year)s?(\s+ago)?\z");
+        if (!span.Success) return null;
+        var n = int.Parse(span.Groups[2].Value, CultureInfo.InvariantCulture) * (span.Groups[1].Value == "-" ^ span.Groups[4].Success ? -1 : 1);
+        try
+        {
+            return span.Groups[3].Value switch
+            {
+                "minute" => now.AddMinutes(n), "hour" => now.AddHours(n), "day" => now.AddDays(n), "week" => now.AddDays(7 * n),
+                "month" => now.AddMonths(n), _ => now.AddYears(n),
+            };
+        }
+        catch (ArgumentOutOfRangeException) { return null; }
+    }
+
     private Result Environ(string command, List<string> args, string user)
     {
         var variables = Environment(user);
@@ -594,9 +628,7 @@ public sealed partial class SimCommands
     private string? Program(string name, string user)
     {
         if (name is "useradd" or "usermod" or "userdel" or "groupadd" or "nft") return "/usr/sbin/" + name;
-        if (name is "python3" or "bash" or "sh" or "sleep" || (!Builtins.Contains(name)
-                && Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Contains(name)
-                || machine.IsRhcsa && PracticeServerNames.Contains(name)))
+        if (name is "python3" or "bash" or "sh" or "sleep" || (!Builtins.Contains(name) && Has(machine, name)))
             return "/usr/bin/" + name;
         foreach (var path in name.Contains('/') ? [Full(name)] : new[] { "/usr/local/bin/" + name })
             if (machine.Files.TryGetValue(path, out var file) && !file.IsDirectory && (file.Mode & 0b001_001_001) != 0 && machine.Allows(file, user, 1))
@@ -606,6 +638,7 @@ public sealed partial class SimCommands
 
     private Result Which(List<string> args, string user)
     {
+        if (machine.IsRhcsa) return PracticeWhich([.. args.Where(a => !a.StartsWith('-'))], user);
         var found = args.Where(a => !a.StartsWith('-')).Select(a => Program(a, user)).ToList();
         return new Result(Join(found.OfType<string>()), found.Count == 0 || found.Any(p => p is null) ? 1 : 0);
     }

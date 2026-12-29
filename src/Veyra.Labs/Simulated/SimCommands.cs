@@ -20,8 +20,24 @@ public sealed partial class SimCommands(SimMachine start)
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
-    // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => UbuntuCommands.Value;
+
+    // Worked out when first asked, since the lists live in several files whose static fields start in no set order.
+    private static readonly Lazy<string[]> UbuntuCommands = new(ListUbuntuCommands);
+    private static readonly Lazy<string[]> PracticeServerCommands = new(ListPracticeServerCommands);
+
+    private static string[] ListUbuntuCommands() => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+
+    private static string[] ListPracticeServerCommands() => [.. AllNames.Concat(PracticeServerNames).Except(UbuntuOnlyNames).Distinct().Order(StringComparer.Ordinal)];
+
+    // What Ubuntu has and Rocky Linux, and so the practice server, has not.
+    private static readonly string[] UbuntuOnlyNames = ["apt", "apt-get", "dpkg", "ufw", "netplan", "addgroup", "delgroup", "deluser"];
+
+    /// <summary>Every command one server has, in order.</summary>
+    internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
+
+    /// <summary>Whether a server has a command. A package the learner installs is not looked at.</summary>
+    internal static bool Has(SimMachine machine, string command) => Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
     internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(RhcsaGapNames).Concat(["apropos", "mandb", "whatis"]);
@@ -68,6 +84,7 @@ public sealed partial class SimCommands(SimMachine start)
                 if (Nesting == 0 && user == SimMachine.Learner) user = User;
                 if (Nesting == 0 && _program is { } waiting) return waiting(line);
                 SyncAccountFiles();
+                if (Nesting == 0 && machine.IsRhcsa && Interactive && FirstShell() is { } hello) return After(hello, Answering(line) ?? Interpret(line, User, input));
                 return Answering(line) ?? Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
@@ -79,6 +96,10 @@ public sealed partial class SimCommands(SimMachine start)
             }
         }
     }
+
+    // What the login files printed comes before the answer to the first line.
+    private static Result After(Result first, Result then) => new(first.Output + then.Output, then.Code, first.Error + then.Error)
+        { Mixed = first.Output + first.Error + (then.Mixed ?? then.Output + then.Error) };
 
     private static string Explain(string command, Exception fault) => fault switch
     {
@@ -169,12 +190,16 @@ public sealed partial class SimCommands(SimMachine start)
     private Result ExecuteOne(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
-        var command = args[0];
+        var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
         var rest = args.Skip(1).ToList();
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         // The practice server, and Rocky Linux, answer some commands their own way.
-        if (machine.IsRhcsa) { if (Rhcsa(command, rest, stdin, user) is { } practice) return practice; }
+        if (machine.IsRhcsa)
+        {
+            if (command == args[0] && OffPath(command, user)) return Fail($"{command}: command not found", 127);
+            if (Rhcsa(command, rest, stdin, user) is { } practice) return practice;
+        }
         else if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
         if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
@@ -529,7 +554,8 @@ public sealed partial class SimCommands(SimMachine start)
         // Every command that walks folders asks this at each level, from inside the level above. Very deep ones would use up
         // the stack, which ends the whole app. This stops first, with an error that is caught.
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        return machine.Files.Keys.Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+        return machine.Files.Keys.Where(k => k != directory && Parent(k) == directory)
+            .Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
     }
 
     // ---- errors and lines --------------------------------------------------------------------

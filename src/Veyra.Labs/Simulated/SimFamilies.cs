@@ -39,7 +39,8 @@ public sealed partial class SimMachine
     /// <summary>bits: 4 read, 2 write, 1 execute.</summary>
     public bool Allows(SimFile file, string user, int bits)
     {
-        if (user == "root") return true;
+        // Root may read and write anything, but runs a file only when somebody may.
+        if (user == "root") return (bits & 1) == 0 || file.IsDirectory || (file.Mode & 0b001_001_001) != 0;
         var shift = file.Owner == user ? 6 : GroupsOf(user).Contains(file.Group) ? 3 : 0;
         return ((file.Mode >> shift) & bits) == bits;
     }

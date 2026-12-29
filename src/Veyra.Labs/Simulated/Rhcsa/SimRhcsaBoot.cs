@@ -108,9 +108,9 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaBootNames = ["grubby", "grub2-mkconfig", "systemctl", "reboot"];
 
     /// <summary>In the boot menu and the recovery shells every line, an empty one too, is read by RecoveryLine.</summary>
-    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init";
+    internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or "rescue-ask";
 
-    private string BootMessage() => machine.BootStage == "grub" ? GrubMenu() : "";
+    private string BootMessage() => machine.BootStage == "grub" ? GrubMenu() : machine.BootStage.StartsWith("rescue-ask ", StringComparison.Ordinal) ? Welcome(machine.BootStage.Split(' ')[1]) : "";
 
     private const string RescueEntry = "@rescue";
 
@@ -220,6 +220,9 @@ public sealed partial class SimCommands
             return new Result(said);
         }
 
+        // While passwd waits for the new password, the line is the password, even one that reads like a command.
+        if (stage[0] is "rd" or "init" && PasswordLine(stage, typed) is { } answered) return answered;
+
         switch (stage[0])
         {
             case "grub":
@@ -254,13 +257,17 @@ public sealed partial class SimCommands
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
                     return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
                 if (words.Any(w => w is "rescue" or "single" or "emergency" or "1" or "systemd.unit=rescue.target" or "systemd.unit=emergency.target"))
+                {
+                    if (machine.AtConsole) return StartRescue(added);
                     return To("grub", "Cannot open access to console, the root account is locked.\nSee sulogin(8) man page for more details.\n" + GrubMenu());
+                }
                 return StartedNormally();
             case "rd-locked":
                 // Control-D goes on with the start, which ends at the menu again while nobody knows the password.
                 if (typed.Length == 0 || typed.Equals("ctrl-d", StringComparison.OrdinalIgnoreCase) || typed.Equals("Ctrl+D", StringComparison.OrdinalIgnoreCase))
                     return To("grub", GrubMenu());
                 return new Result("Login incorrect\n\nGive root password for maintenance\n(or press Control-D to continue):\n");
+            case "rescue-ask": return RescuePassword(line);
             case "rd-ask":
                 return To("rd", "sh-5.2# \n");
             case "rd":
@@ -293,7 +300,7 @@ public sealed partial class SimCommands
                     case "reboot": return Continue(stage);
                     case "ls": return new Result(Has("chroot") ? "bin  boot  dev  etc  home  proc  root  run  sys  tmp  usr  var\n" : "bin  dev  etc  proc  run  sys  sysroot  tmp  usr  var\n");
                 }
-                return PasswordLine(stage, typed) ?? new Result("", 127, $"sh: {command}: command not found\n");
+                return new Result("", 127, $"sh: {command}: command not found\n");
             case "init":
                 switch (command)
                 {
@@ -316,13 +323,13 @@ public sealed partial class SimCommands
                         return Restarted("Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000\n(The practice server is switched off and on again.)\n");
                     case "getenforce": return new Result("", 127, "bash: getenforce: command not found\n");
                 }
-                return PasswordLine(stage, typed) ?? new Result("", 127, $"bash: {command}: command not found\n");
+                return new Result("", 127, $"bash: {command}: command not found\n");
             default:
                 return To("grub", GrubMenu());
         }
     }
 
-    // The two lines that answer passwd's two questions. The password is remembered until the second one matches.
+    // The two lines that answer passwd's two questions, or nothing when it has not asked. The password is remembered until the second one matches.
     private Result? PasswordLine(List<string> stage, string typed)
     {
         var first = stage.FirstOrDefault(s => s.StartsWith("pw2=", StringComparison.Ordinal));
@@ -345,7 +352,7 @@ public sealed partial class SimCommands
 
     /// <summary>Whether what is typed now is a password at a recovery prompt, which is not shown or remembered.</summary>
     internal bool TypingRecoveryPassword => InRecovery && machine.BootStage.Split(' ') is var stage
-        && (stage[0] == "rd-locked" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
+        && (stage[0] is "rd-locked" or "rescue-ask" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
 
     // Leaving the recovery shell: the start goes on, and what was done there now counts, or does not.
     private Result Continue(List<string> stage)

@@ -158,11 +158,12 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 
     public Task<IReadOnlyList<CommandLookupResult>> ResolveCommandsAsync(
         IReadOnlyList<string> commandNames, ShellPath currentDirectory, IReadOnlyList<EnvironmentVariable> environment,
-        CancellationToken cancellationToken) => OnMachine<IReadOnlyList<CommandLookupResult>>(() => [.. commandNames.Select(Lookup)]);
+        CancellationToken cancellationToken) => OnMachine<IReadOnlyList<CommandLookupResult>>(() => [.. commandNames.Select(n =>
+            _machine.IsRhcsa && !n.Contains('/') && _commands.FoundIn(n, _user) is { } folder ? new CommandLookupResult.Found($"{folder}/{n}") : Lookup(n))]);
 
     private CommandLookupResult Lookup(string name) =>
         name.Contains('/') ? new CommandLookupResult.Found(name)
-        : name is "bash" or "sh" || SimCommands.AllNames.Contains(name) || _machine.IsRhcsa && SimCommands.PracticeServerNames.Contains(name) ? new CommandLookupResult.Found("/usr/bin/" + name)
+        : name is "bash" or "sh" || SimCommands.Has(_machine, name) ? new CommandLookupResult.Found("/usr/bin/" + name)
         : new CommandLookupResult.Missing();
 
     /// <summary>The script's name and its lines, for the messages that name them as bash does.</summary>
@@ -194,7 +195,10 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 await _stop.CancelAsync().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing)
+            var environment = _machine.IsRhcsa ? Exported(command) : null;
+            // A script may also call another one that lies in a folder on its path.
+            if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing
+                && (environment is null || !await OnMachine(() => _commands.CanFind(name, _user, environment)).ConfigureAwait(false)))
             {
                 await Say(command.StdErr, NotFound(name), cancellationToken).ConfigureAwait(false);
                 return new CommandExecutionResult.Completed(127);
@@ -217,7 +221,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             {
                 result = await OnMachine(() =>
                 {
-                    var ran = _commands.ScriptCommand(words, input, _user, directory);
+                    var ran = _commands.ScriptCommand(words, input, _user, directory, environment);
                     foreach (var path in filled) _machine.Files.Remove(path);
                     return ran;
                 }).ConfigureAwait(false);
@@ -232,6 +236,14 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             foreach (var descriptor in command.DescriptorsToClose)
                 await CloseDescriptorAsync(descriptor).ConfigureAwait(false);
         }
+    }
+
+    private static List<(string Name, string Value)> Exported(CommandInvocation command)
+    {
+        var all = new List<(string Name, string Value)>();
+        foreach (var each in command.Environment)
+            if (command.TryDecodeEnvironmentVariable(each, out var name, out var value, out _)) all.Add((name, value));
+        return all;
     }
 
     // A command that names a file leaves the input alone, so that "while read" keeps its list.

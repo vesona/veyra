@@ -220,8 +220,7 @@ public sealed partial class SimCommands
     private Result? ScriptOnPath(string command, List<string> args, string stdin, string user)
     {
         if (command.Contains('/') || AllNames.Contains(command)) return null;
-        var home = HomeOf(user);
-        foreach (var folder in new[] { $"{home}/.local/bin", $"{home}/bin", "/usr/local/sbin", "/usr/local/bin" })
+        foreach (var folder in SearchPath(user).Where(f => f is not ("/usr/bin" or "/usr/sbin" or "/bin" or "/sbin")))
         {
             var path = Follow(folder + "/" + command);
             if (machine.Files.TryGetValue(path, out var file) && !file.IsDirectory && Reachable(path, user) && machine.Allows(file, user, 1)

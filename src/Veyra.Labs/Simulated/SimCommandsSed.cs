@@ -231,9 +231,12 @@ public sealed partial class SimCommands
                 while (i < script.Length && char.IsAsciiDigit(script[i])) i++;
                 return int.TryParse(script[start..i], NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? new(line, false, null) : null;
             }
-            if (script[i] != '/') return null;
+            // An address may choose its own mark, written after a backslash, as in \|/srv/data|d.
+            var mark = '/';
+            if (script[i] == '\\' && i + 1 < script.Length) mark = script[++i];
+            else if (script[i] != '/') return null;
             i++;
-            if (Until('/') is not { } pattern) return null;
+            if (Until(mark) is not { } pattern) return null;
             if (pattern.Length == 0) return new(0, false, null, Again: true);
             return Compile(pattern, false) is { } regex ? new(0, false, regex) : null;
         }

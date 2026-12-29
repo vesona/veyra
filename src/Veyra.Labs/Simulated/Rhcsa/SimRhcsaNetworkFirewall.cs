@@ -183,7 +183,7 @@ public sealed partial class SimMachine
         if (type == "rhcsa_network_firewall_running") return IsUnitActive("firewalld.service") && IsUnitEnabled("firewalld.service");
         var port = int.Parse(args["port"], CultureInfo.InvariantCulture);
         var from = args.GetValueOrDefault("from", "172.25.250.11");
-        var lets = IsUnitActive("firewalld.service") && FirewallLets(from, port, args.GetValueOrDefault("proto", "tcp"));
+        var lets = IsUnitActive("firewalld.service") && FirewallLets(from, port, args.GetValueOrDefault("proto", "tcp"), args.GetValueOrDefault("device", "enp1s0"));
         return type switch
         {
             "rhcsa_network_firewall_open" => lets,

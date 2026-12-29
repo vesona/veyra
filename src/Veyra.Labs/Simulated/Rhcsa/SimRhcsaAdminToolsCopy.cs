@@ -28,7 +28,7 @@ public sealed partial class SimCommands
         public readonly List<Regex> Excluded = [];
         public readonly List<string> Sent = [];
         // The files among them with their sizes, for scp's progress lines.
-        public readonly List<(string Name, int Size)> Files = [];
+        public readonly List<(string Name, long Size)> Files = [];
         public readonly StringBuilder Errors = new();
         public long Bytes;
     }
@@ -71,7 +71,7 @@ public sealed partial class SimCommands
         }
         var (content, why) = from.Shell.Read(source, from.User);
         if (why is not null) { how.Errors.Append($"{tool}: {(tool == "scp" ? $"open local \"{source}\"" : $"send_files failed to open \"{source}\"")}: {why}\n"); return; }
-        how.Bytes += content!.Length;
+        how.Bytes += SizeOf(file);
         var there = to.Machine.Files.GetValueOrDefault(target);
         if (there is { IsDirectory: false } && there.Content == content && how.Preserve && there.Modified == file.Modified) return;
         if (to.Shell.CannotWrite(target, to.User) is { } refused)
@@ -80,10 +80,12 @@ public sealed partial class SimCommands
             return;
         }
         how.Sent.Add(shown);
-        how.Files.Add((Leaf(target), content.Length));
+        how.Files.Add((Leaf(target), SizeOf(file)));
         if (how.Dry) return;
-        to.Shell.Write(target, content, to.User);
+        to.Shell.Write(target, content!, to.User);
         var made = to.Machine.Files[target];
+        // The length of a file made by dd or fallocate, whose bytes are not kept.
+        made.Size = file.Size;
         if (how.Preserve) (made.Mode, made.Modified) = (file.Mode, file.Modified);
         else if (there is null) made.Mode = file.Mode & 0b111_101_101;
         if (how.Owners && to.User == "root") (made.Owner, made.Group) = (file.Owner, file.Group);

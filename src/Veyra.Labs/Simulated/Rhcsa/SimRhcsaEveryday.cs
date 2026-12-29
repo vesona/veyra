@@ -10,7 +10,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "unalias", "whereis"];
 
     // What a fresh Rocky account has, from /etc/profile.d and its .bashrc.
-    private SortedDictionary<string, string> _aliases = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, string> CommonAliases = new(StringComparer.Ordinal)
     {
         ["l."] = "ls -d .* --color=auto",
         ["ll"] = "ls -l --color=auto",
@@ -19,6 +19,7 @@ public sealed partial class SimCommands
         ["egrep"] = "egrep --color=auto",
         ["fgrep"] = "fgrep --color=auto",
     };
+    private SortedDictionary<string, string> _aliases = new(CommonAliases, StringComparer.Ordinal);
 
     /// <summary>The variables Tab can fill in after a "$".</summary>
     internal IEnumerable<string> VariableNames() => Environment(User).Select(v => v.Name).Concat(["HOSTNAME", "HOSTTYPE"]).Concat(_variables.Keys).Distinct().Order(StringComparer.Ordinal);
@@ -142,7 +143,7 @@ public sealed partial class SimCommands
         foreach (var name in args.Where(a => !a.StartsWith('-')))
         {
             output.Append(name).Append(':');
-            if (AllNames.Contains(name) || PracticeServerNames.Contains(name)) output.Append(" /usr/bin/").Append(name);
+            if (Has(machine, name)) output.Append(" /usr/bin/").Append(name);
             if (machine.Files.ContainsKey("/etc/" + name)) output.Append(" /etc/").Append(name);
             foreach (var section in RhcsaManualPages.Names.Where(p => p.Word == name).Select(p => p.Section).Distinct())
                 output.Append(CultureInfo.InvariantCulture, $" /usr/share/man/man{section[0]}/{name}.{section}.gz");

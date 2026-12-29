@@ -30,14 +30,17 @@ public sealed partial class SimMachine
     private void BootSchedules()
     {
         if (IsUnitActive("crond.service"))
-            foreach (var (user, line) in CronLines())
-                if (line.StartsWith("@reboot", StringComparison.Ordinal)) RunJob(Now, user, line[7..].Trim());
+            foreach (var (user, line, settings) in CronJobs())
+                if (line.StartsWith("@reboot", StringComparison.Ordinal)) RunJob(Now, user, line[7..].Trim(), settings);
         RunAtJobs(Now);
         CatchUpTimers();
     }
 
     /// <summary>Every job line of every table, with the account it runs as: the users' own, /etc/crontab and /etc/cron.d.</summary>
-    internal IEnumerable<(string User, string Line)> CronLines()
+    internal IEnumerable<(string User, string Line)> CronLines() => CronJobs().Select(j => (j.User, j.Line));
+
+    // Each job with the variables its table sets above it, as they are written: cron expands nothing in them.
+    private IEnumerable<(string User, string Line, Dictionary<string, string> Settings)> CronJobs()
     {
         var tables = Files.Where(f => !f.Value.IsDirectory && (f.Key.StartsWith(CronSpool, StringComparison.Ordinal) || f.Key == "/etc/crontab"
             || f.Key.StartsWith("/etc/cron.d/", StringComparison.Ordinal))).OrderBy(f => f.Key, StringComparer.Ordinal).ToList();
@@ -46,34 +49,48 @@ public sealed partial class SimMachine
             var own = path.StartsWith(CronSpool, StringComparison.Ordinal);
             // cron refuses a system table that others may write.
             if (!own && (file.Mode & 0b000_010_010) != 0) continue;
+            var settings = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var line in file.Content.Split('\n').Select(l => l.Trim()))
             {
-                if (line.Length == 0 || line[0] == '#' || Regex.IsMatch(line, @"\A[A-Za-z_]\w*\s*=")) continue;
-                if (own) { yield return (path[CronSpool.Length..], line); continue; }
+                if (line.Length == 0 || line[0] == '#') continue;
+                if (CronSetting().Match(line) is { Success: true } set)
+                {
+                    var value = set.Groups[2].Value.Trim();
+                    settings = new(settings, StringComparer.Ordinal) { [set.Groups[1].Value] = value is ['"', .., '"'] or ['\'', .., '\''] ? value[1..^1] : value };
+                    continue;
+                }
+                if (own) { yield return (path[CronSpool.Length..], line, settings); continue; }
                 var words = line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
                 var at = line.StartsWith('@') ? 1 : 5;
                 if (words.Length <= at + 1) continue;
                 var rest = line;
                 for (var i = 0; i < at; i++) rest = rest[words[i].Length..].TrimStart();
-                yield return (words[at], string.Join(' ', words[..at]) + " " + rest[words[at].Length..].TrimStart());
+                yield return (words[at], string.Join(' ', words[..at]) + " " + rest[words[at].Length..].TrimStart(), settings);
             }
         }
     }
 
-    internal void RunJob(DateTime at, string user, string command)
+    [GeneratedRegex(@"\A([A-Za-z_]\w*)\s*=(.*)\z")]
+    private static partial Regex CronSetting();
+
+    internal void RunJob(DateTime at, string user, string command, Dictionary<string, string>? settings = null)
     {
         var source = $"CROND[{3000 + Journal.Count % 900}]";
         if (!UserExists(user)) { Note("(CRON)", $"ERROR (getpwnam() failed - user unknown: {user})", 3, "crond.service"); return; }
         LogAt(at, source, $"({user}) CMD ({command})");
         var parts = Regex.Split(command, @"(?<!\\)%").Select(p => p.Replace("\\%", "%", StringComparison.Ordinal)).ToList();
-        var said = Unattended(user, parts[0].Trim(), parts.Count > 1 ? string.Join('\n', parts.Skip(1)) + "\n" : "");
-        foreach (var line in said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20)) LogAt(at, source, $"({user}) CMDOUT ({line})");
+        var said = Unattended(user, parts[0].Trim(), parts.Count > 1 ? string.Join('\n', parts.Skip(1)) + "\n" : "", settings ?? []);
+        foreach (var line in said.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
+            LogAt(at, source, $"({user}) CMDOUT ({(line.StartsWith("bash: ", StringComparison.Ordinal) ? "/bin/sh: line 1: " + line[6..] : line)})");
         LogAt(at, source, $"({user}) CMDEND ({command})");
     }
 
     /// <summary>Runs a command nobody is watching, and returns what it printed. A program that does not end stays running.</summary>
-    private string Unattended(string user, string command, string stdin)
+    /// <remarks>A job of cron comes with its table's settings and cron's short path; one of at has the path of whoever gave it.</remarks>
+    private string Unattended(string user, string command, string stdin, Dictionary<string, string>? settings = null)
     {
+        SimCommands Shell() => settings is null ? new SimCommands(this).Unattended(user)
+            : new SimCommands(this).Unattended(user, settings.GetValueOrDefault("PATH", SimCommands.CronPath)).With(settings);
         var (running, unit) = (Scheduling, RunningUnit);
         (Scheduling, RunningUnit) = (true, "");
         try
@@ -84,7 +101,7 @@ public sealed partial class SimMachine
                 var output = new StringBuilder();
                 foreach (var (path, file) in Files.Where(f => f.Key.StartsWith(folder, StringComparison.Ordinal) && !f.Value.IsDirectory && (f.Value.Mode & 0b001_000_000) != 0)
                     .OrderBy(f => f.Key, StringComparer.Ordinal).ToList())
-                    output.Append(new SimCommands(this).Unattended(user).Run(path, user).Output);
+                    output.Append(Shell().Run(path, user).Output);
                 return output.ToString();
             }
             var words = command.TrimEnd('&').Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w != "nohup" && !w.StartsWith('>') && !w.StartsWith("2>", StringComparison.Ordinal)).ToList();
@@ -96,7 +113,7 @@ public sealed partial class SimMachine
                 Spawn(words, user, nice);
                 return "";
             }
-            var result = new SimCommands(this).Unattended(user).Run(command.TrimEnd().TrimEnd('&'), user);
+            var result = Shell().Run(command.TrimEnd().TrimEnd('&'), user);
             return result.Output + result.Error;
         }
         finally { (Scheduling, RunningUnit) = (running, unit); }
@@ -143,12 +160,12 @@ public sealed partial class SimMachine
             Put(RanTo, until.ToString("s", CultureInfo.InvariantCulture));
             // After a long pause only the last day is replayed.
             if (until - from > TimeSpan.FromDays(1)) from = until.AddDays(-1);
-            var cron = IsUnitActive("crond.service") ? CronLines().ToList() : [];
+            var cron = IsUnitActive("crond.service") ? CronJobs().ToList() : [];
             var runs = 0;
             for (var minute = from.AddMinutes(1); minute <= until && runs < 200; minute = minute.AddMinutes(1))
             {
-                foreach (var (user, line) in cron)
-                    if (SimCommands.CronDue(line, minute) is { } command) { RunJob(minute, user, command); runs++; }
+                foreach (var (user, line, settings) in cron)
+                    if (SimCommands.CronDue(line, minute) is { } command) { RunJob(minute, user, command, settings); runs++; }
                 // anacron runs the daily, weekly and monthly folders in the small hours.
                 if (cron.Count > 0 && minute is { Hour: 3, Minute: 5 }) Unattended("root", "run-parts /etc/cron.daily", "");
                 runs += RunTimers(minute);

@@ -89,13 +89,12 @@ public sealed partial class SimCommands
             if (!machine.Files.ContainsKey(root)) { errors.Append($"restorecon: open({root}) failed: No such file or directory\n"); continue; }
             foreach (var path in Tree(root, deep))
             {
-                var had = machine.ContextOf(path);
-                if (machine.TypeOf(path) == machine.ExpectedType(path)) continue;
+                var had = machine.TypeOf(path);
+                var wanted = machine.ExpectedType(path);
+                if (had == wanted) continue;
                 if (user != "root" && machine.Files[path].Owner != user) { errors.Append($"restorecon: set context {path} failed: 'Operation not permitted'\n"); continue; }
-                var kept = machine.Files[path].Label;
-                machine.Restore(path);
-                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {had} to {machine.ContextOf(path)}\n");
-                if (dry) machine.Files[path].Label = kept;
+                if (!dry) machine.SetType(path, wanted);
+                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {SimMachine.Context(path, had)} to {SimMachine.Context(path, wanted)}\n");
             }
         }
         return new Result(said.ToString(), errors.Length > 0 ? 255 : 0, errors.ToString());
@@ -109,14 +108,32 @@ public sealed partial class SimCommands
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
-            if (a is "-t" or "--type" && i + 1 < args.Count) type = args[++i];
-            else if (a.StartsWith("--type=", StringComparison.Ordinal)) type = a[7..];
+            if (a.StartsWith("--type=", StringComparison.Ordinal)) type = a[7..];
             else if (a.StartsWith("--reference=", StringComparison.Ordinal)) reference = a[12..];
-            else if (a is "-R" or "-r" or "--recursive") deep = true;
-            else if (a is "-v" or "--verbose") verbose = true;
-            else if (a is "-u" or "-r" or "-l" && i + 1 < args.Count) i++;
-            else if (a.StartsWith('-')) return Fail($"chcon: invalid option -- '{a.TrimStart('-')}'", 1);
-            else names.Add(a);
+            else if (a is "--recursive") deep = true;
+            else if (a is "--verbose") verbose = true;
+            else if (a.StartsWith("--", StringComparison.Ordinal)) return Fail($"chcon: unrecognized option '{a}'", 1);
+            else if (a.Length < 2 || a[0] != '-') names.Add(a);
+            else
+            {
+                // Letters may stand together, and the last one may take a value: -Rt TYPE.
+                for (var at = 1; at < a.Length; at++)
+                {
+                    var letter = a[at];
+                    if (letter is 'R') deep = true;
+                    else if (letter is 'v') verbose = true;
+                    else if (letter is not ('t' or 'u' or 'r' or 'l')) return Fail($"chcon: invalid option -- '{letter}'", 1);
+                    else
+                    {
+                        var joined = a[(at + 1)..];
+                        if (joined.Length == 0 && i + 1 == args.Count) return Fail($"chcon: option requires an argument -- '{letter}'", 1);
+                        var value = joined.Length > 0 ? joined : args[++i];
+                        // Only the type decides anything here. The user, the role and the range are read and left as they are.
+                        if (letter == 't') type = value;
+                        break;
+                    }
+                }
+            }
         }
         if (reference is not null)
         {
@@ -135,7 +152,7 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 if (user != "root" && machine.Files[path].Owner != user) return Fail($"chcon: failed to change context of '{path}' to '{type}': Operation not permitted", 1);
-                machine.Files[path].Label = type;
+                machine.SetType(path, type);
                 if (verbose) said.Append($"changing security context of '{path}'\n");
             }
         }
@@ -158,9 +175,9 @@ public sealed partial class SimCommands
         return new Result(said.ToString());
     }
 
-    private static bool IsFileType(string type) => type is "admin_home_t" or "bin_t" or "default_t" or "etc_t" or "home_root_t" or "mnt_t"
-        or "public_content_t" or "public_content_rw_t" or "ssh_home_t" or "tmp_t" or "user_home_dir_t" or "user_home_t" or "usr_t"
-        or "var_t" or "var_lib_t" or "var_log_t" or "var_run_t"
+    // A type some file here has, or one that shares, containers and virtual machines use.
+    private static bool IsFileType(string type) => SimMachine.PolicyUses(type)
+        || type is "bin_t" or "container_file_t" or "nfs_t" or "public_content_t" or "public_content_rw_t" or "samba_share_t" or "virt_image_t"
         || type.StartsWith("httpd_", StringComparison.Ordinal) && type.EndsWith("_t", StringComparison.Ordinal) && type != "httpd_t";
 
     private static bool IsPortType(string type) => SimMachine.ShippedPorts().Any(p => p.Type == type);

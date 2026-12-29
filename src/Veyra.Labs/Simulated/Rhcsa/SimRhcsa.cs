@@ -112,9 +112,10 @@ public sealed partial class SimMachine
     /// <summary>How many times the machine has been restarted since it was handed over.</summary>
     internal int Boots => int.TryParse(Files.GetValueOrDefault("/var/lib/veyralab/boots")?.Content.Trim(), out var n) ? n : 0;
 
-    /// <summary>Restarts the practice server.</summary>
-    internal void Reboot()
+    /// <summary>Restarts the practice server. "stopAt" is the target named for this one start in the boot menu.</summary>
+    internal void Reboot(string? stopAt = null)
     {
+        stopAt ??= SavedRescue();
         var boots = Boots + 1;
         RememberMounts();
         UnmountAllNetwork();
@@ -127,13 +128,17 @@ public sealed partial class SimMachine
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
-        if (BootStage.Length == 0)
-        {
-            foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
-            BootNetwork();
-            BootAdmin();
-        }
+        if (BootStage.Length == 0 && stopAt is null) StartServices();
         BootRecovery();
+        if (BootStage.Length == 0 && stopAt is not null) StopAtRescue(stopAt);
+    }
+
+    /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
+    private void StartServices()
+    {
+        foreach (var unit in UnitNamesOnDisk().Where(IsUnitEnabled).ToList()) StartUnit(unit);
+        BootNetwork();
+        BootAdmin();
     }
 
     // ---- services, sockets and the like --------------------------------------------------------

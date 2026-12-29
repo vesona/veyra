@@ -27,7 +27,15 @@ public sealed partial class SimCommands
         var runs = user ?? User;
         child._loginUser = runs;
         child.KeepMask(runs, Umask(runs));
+        child.TakeEnvironment(Environment(runs));
         return child;
+    }
+
+    // What the shell or script that starts this one had exported.
+    private void TakeEnvironment(IEnumerable<(string Name, string Value)> environment)
+    {
+        var given = environment.Where(v => v.Name is not ("PWD" or "OLDPWD" or "SHLVL" or "_")).ToList();
+        SetVariables(given.Select(v => KeyValuePair.Create(v.Name, v.Value)), given.Select(v => v.Name));
     }
 
     private static readonly string[] Keywords = ["if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done"];
@@ -95,9 +103,10 @@ public sealed partial class SimCommands
     }
 
     /// <summary>One command a running script asks for, in the folder the script stands in.</summary>
-    internal Result ScriptCommand(List<string> words, string stdin, string user, string directory)
+    internal Result ScriptCommand(List<string> words, string stdin, string user, string directory, IEnumerable<(string Name, string Value)>? environment = null)
     {
         Cwd = directory;
+        if (environment is not null) TakeEnvironment(environment);
         return Guarded(words, stdin, user);
     }
 

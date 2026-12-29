@@ -37,6 +37,12 @@ public sealed partial class SimCommands
         if (Statements(line).FirstOrDefault(s => FirstWord(s) is "." or "source") is { } sourced
             && sourced.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var file, ..]) RhSource([file], user);
 
+        return AtPrompt(line, user);
+    }
+
+    /// <summary>Runs lines in the interpreter as the shell at the prompt, and takes over what they leave behind.</summary>
+    private Result AtPrompt(string line, string user)
+    {
         var before = $"cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}\n";
         var after = $"\n{{ __code=$?; }} 2>/dev/null\nprintf '%s' {ShellQuote(StateMark)}; pwd; declare -p; echo {ShellQuote(StateMark.TrimEnd())}; declare -f; exit $__code\n";
         var shell = Child(user);
@@ -54,10 +60,10 @@ public sealed partial class SimCommands
             output = output[..at];
         }
         // At a prompt, bash names no line: only a script's messages do.
-        var error = AtPrompt().Replace(run.Error, "bash: ");
+        var error = LineNamed().Replace(run.Error, "bash: ");
         var mixed = host.InOrder;
         var cut = mixed.IndexOf(StateMark, StringComparison.Ordinal);
-        return new Result(output, run.Code, error) { Mixed = run.Error.Length > 0 ? AtPrompt().Replace(cut >= 0 ? mixed[..cut] : mixed, "bash: ") : null };
+        return new Result(output, run.Code, error) { Mixed = run.Error.Length > 0 ? LineNamed().Replace(cut >= 0 ? mixed[..cut] : mixed, "bash: ") : null };
     }
 
     private bool NeedsFullShell(string line) => BashInput.HasHereDocument(line)
@@ -78,7 +84,8 @@ public sealed partial class SimCommands
     {
         var text = new StringBuilder();
         foreach (var (name, value) in Environment(user))
-            if (name != "PWD" && !_variables.ContainsKey(name)) text.Append($"export {name}={ShellQuote(value)}; ");
+            if (name != "PWD" && (_underSudo || !_variables.ContainsKey(name))) text.Append($"export {name}={ShellQuote(value)}; ");
+        if (_underSudo) return text.ToString();
         foreach (var (name, value) in _variables)
             if (_exported.Contains(name) || name == "PATH") text.Append($"export {name}={ShellQuote(value)}; ");
             else if (all) text.Append($"{name}={ShellQuote(value)}; ");
@@ -122,7 +129,7 @@ public sealed partial class SimCommands
     private static string ShellQuote(string text) => "'" + text.Replace("'", "'\\''") + "'";
 
     [GeneratedRegex(@"^(?:bash: )?(?:line \d+: )", RegexOptions.Multiline)]
-    private static partial Regex AtPrompt();
+    private static partial Regex LineNamed();
 
     [GeneratedRegex(@"^([A-Za-z_][\w-]*) \(\)", RegexOptions.Multiline)]
     private static partial Regex FunctionName();

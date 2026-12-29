@@ -47,6 +47,47 @@ public sealed class SimRhcsaSelinuxTests
         Type(shell, "/srv/site/index.html").Should().Be("httpd_sys_content_t");
     }
 
+    [Theory]
+    [InlineData("chcon -t httpd_sys_content_t /srv/site")]
+    [InlineData("semanage fcontext -a -t httpd_sys_content_t '/srv/site(/.*)?'; restorecon /srv/site")]
+    [InlineData("semanage fcontext -a -t httpd_sys_content_t /srv/site; touch /.autorelabel; reboot")]
+    public void A_new_type_on_a_folder_leaves_what_is_in_it_and_new_files_take_it(string change)
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("mkdir -p /srv/site/old; echo a > /srv/site/old/page");
+        shell.Run(change);
+        shell.Run("sudo -i");
+        Type(shell, "/srv/site").Should().Be("httpd_sys_content_t");
+        Type(shell, "/srv/site/old").Should().Be("var_t");
+        Type(shell, "/srv/site/old/page").Should().Be("var_t");
+        shell.Run("echo b > /srv/site/new");
+        Type(shell, "/srv/site/new").Should().Be("httpd_sys_content_t");
+    }
+
+    [Fact]
+    public void A_dry_restorecon_says_what_it_would_do_and_does_nothing()
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("mkdir /srv/site; echo a > /srv/site/page; chcon -R -t tmp_t /srv/site");
+        shell.Run("restorecon -Rnv /srv/site").Output.Should().Be(
+            "Would relabel /srv/site from system_u:object_r:tmp_t:s0 to system_u:object_r:var_t:s0\n"
+            + "Would relabel /srv/site/page from system_u:object_r:tmp_t:s0 to system_u:object_r:var_t:s0\n");
+        Type(shell, "/srv/site/page").Should().Be("tmp_t");
+    }
+
+    [Theory]
+    [InlineData("chcon -Rt samba_share_t /srv/site")]
+    [InlineData("chcon -Rvt samba_share_t /srv/site")]
+    [InlineData("chcon -R -tsamba_share_t /srv/site")]
+    [InlineData("chcon -R -u system_u -r object_r --type=samba_share_t /srv/site")]
+    public void Chcon_reads_its_letters_together_or_apart(string command)
+    {
+        (SimulatedLab _, SimCommands shell) = Root();
+        shell.Run("mkdir /srv/site; echo a > /srv/site/page");
+        shell.Run(command).Code.Should().Be(0);
+        Type(shell, "/srv/site/page").Should().Be("samba_share_t");
+    }
+
     [Fact]
     public void Modes_booleans_and_ports_last_only_when_saved()
     {

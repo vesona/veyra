@@ -183,10 +183,10 @@ public sealed partial class SimCommands
         }
         var (content, error) = Read(from, user);
         if (error is not null) { how.Errors.Append($"rsync: [sender] send_files failed to open \"{from}\": {error} (13)\n"); return; }
-        how.Total += Encoding.UTF8.GetByteCount(content!);
+        how.Total += SizeOf(source);
         var fresh = !machine.Files.TryGetValue(to, out var target);
         if (!fresh && how.Update && target!.Modified > source.Modified) return;
-        if (!fresh && target!.Link is null && !target.IsDirectory && target.Content == content)
+        if (!fresh && target!.Link is null && !target.IsDirectory && target.Content == content && target.Size == source.Size)
         {
             if (!how.Dry) Attributes(source, to, how, user, made: false);
             return;
@@ -199,6 +199,8 @@ public sealed partial class SimCommands
             fresh = true;
         }
         if (Write(to, content!, user) is { } why) { how.Errors.Append($"rsync: [receiver] mkstemp \"{to}\" failed: {why}\n"); return; }
+        // The length of a file made by dd or fallocate, whose bytes are not kept.
+        machine.Files[Follow(to)].Size = source.Size;
         Attributes(source, to, how, user, fresh);
     }
 

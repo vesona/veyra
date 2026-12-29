@@ -14,7 +14,7 @@ public static partial class RhcsaCatalog
             + $"getent passwd {a["user"]} | grep -Eq \":(/usr)?{a["shell"]}$\" && "
             + $"[ \"$(getent shadow {a["user"]} | cut -d: -f8)\" = \"$(( $(date -u -d {a["expires"]} +%s) / 86400 ))\" ]",
         "rhcsa_docs_login_default" =>
-            $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ v = \\$2 }} END {{ print v }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
+            $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ print \\$2; exit }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
         // A smaller limit also keeps the journal under the asked one.
         "rhcsa_docs_journal_size" =>
             "b=$(systemd-analyze cat-config systemd/journald.conf | sed -n \"s/^SystemMaxUse=//p\" | tail -n1 | numfmt --from=iec) && "

@@ -62,4 +62,26 @@ public sealed class SimRhcsaBaseTests
         (no.Output + no.Error).Should().Contain("Operation aborted");
         shell.Waiting.Should().BeNull();
     }
+
+    /// <summary>In the recovery shell a password that reads like a command is still the password.</summary>
+    [Theory]
+    [InlineData("reboot")]
+    [InlineData("ls the new one")]
+    public void A_recovery_password_may_start_with_the_name_of_a_command(string password)
+    {
+        var lab = new SimulatedLab();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        lab.Machine.Apply(new StepSpec { Op = "rhcsa_systems_lock_root" });
+        var shell = new SimCommands(lab.Machine);
+        foreach (string line in new[] { "reboot", "e", "init=/bin/bash", "boot", "mount -o remount,rw /", "passwd", password })
+        {
+            shell.Run(line);
+        }
+        shell.Run(password).Output.Should().Contain("password updated successfully");
+        shell.Run("touch /.autorelabel");
+        shell.Run("exec /usr/sbin/init");
+        shell.Run("su -");
+        shell.Answer(password);
+        shell.User.Should().Be("root");
+    }
 }

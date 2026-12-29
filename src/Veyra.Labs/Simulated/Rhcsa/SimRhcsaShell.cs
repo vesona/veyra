@@ -13,7 +13,7 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? (machine.BootStage == "emergency" ? "root" : SimMachine.Learner);
+    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
@@ -32,13 +32,15 @@ public sealed partial class SimCommands
     internal void EndWait() => (ProgramPrompt, _program) = (null, null);
 
     /// <summary>Starts a session for another user, on this machine or on a peer. "exit" ends it.</summary>
-    internal void Enter(SimMachine on, string user)
+    internal Result? Enter(SimMachine on, string user, string kind = "login")
     {
+        PushShell();
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
         _masks.Remove(_logins.Count);
         Cwd = Home;
+        return StartShell(user, kind);
     }
 
     /// <summary>Ends the innermost session. False when only the first one is left.</summary>
@@ -48,6 +50,7 @@ public sealed partial class SimCommands
         NoteLeaving();
         (machine, _loginUser, var cwd) = _logins.Pop();
         Cwd = cwd;
+        PopShell();
         return true;
     }
 
@@ -72,29 +75,18 @@ public sealed partial class SimCommands
         {
             "systemctl" => RhcsaSystemctl(args, user),
             "uname" => new Result(args.Contains("-r") ? "6.12.0-124.el10.x86_64\n" : args.Contains("-a") ? $"Linux {machine.Name} 6.12.0-124.el10.x86_64 #1 SMP x86_64 GNU/Linux\n" : "Linux\n"),
-            "apt" or "apt-get" or "dpkg" or "ufw" or "netplan" => Fail($"bash: {command}: command not found", 127),
+            _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),
             _ => null,
         };
 
     private Result? Session(string command, List<string> args, string user)
     {
-        var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
         switch (command)
         {
+            case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue();
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
                 return new Result("logout\n" + LeftNote());
-            case "sudo" when args is ["-i"] or ["-s"] or ["su"] or ["su", "-"] or ["su", "-", "root"] or ["bash"]:
-                if (user == "root") return new Result("");
-                if (locked || !machine.MaySudo(user, "/usr/bin/bash")) return Fail($"{user} is not in the sudoers file.");
-                if (Nesting == 0) Enter(machine, "root");
-                return new Result("");
-            case "su" when !args.Any(a => a is "-c" or "--command"):
-                var name = args.FirstOrDefault(a => a is not ("-" or "-l" or "--login")) ?? "root";
-                if (!machine.UserExists(name)) return Fail($"su: user {name} does not exist or the user entry does not contain all the required fields");
-                if (name == "root" && user != "root" && locked) return Fail("Password: \nsu: Authentication failure");
-                if (Nesting == 0) Enter(machine, name);
-                return new Result(user == "root" ? "" : "Password: \n");
             case "reboot" or "poweroff" or "shutdown" or "halt":
                 return Restart(command, user);
             case "systemctl" when args is ["reboot"] or ["poweroff"]:
@@ -111,7 +103,8 @@ public sealed partial class SimCommands
         machine.Reboot();
         LeaveAll();
         EndWait();
-        var said = new StringBuilder($"Connection to {host} closed by remote host.\n");
+        if (machine.AtConsole && machine.BootStage.Length == 0) machine.SetBootStage("grub");
+        var said = new StringBuilder(machine.AtConsole ? "" : $"Connection to {host} closed by remote host.\n");
         if (command != "reboot") said.Append("A practice server cannot stay off, so it has started again.\n");
         said.Append($"... {host} is starting ...\n");
         if (machine.BootStage == "emergency")
@@ -141,6 +134,7 @@ public sealed partial class SimCommands
         }
         var verb = words[0];
         if (verb == "daemon-reload") return user == "root" ? new Result("") : Fail("Failed to reload daemon: Interactive authentication required.");
+        if (RescueVerb(words, user) is { } switched) return switched;
         if (verb is "get-default" or "set-default" or "isolate" or "default") return TargetVerb(words, user);
         if (verb == "status" && words.Count == 2 && int.TryParse(words[1], out var pid)) return RhcsaStatusOfProcess(pid, user);
         var names = words.Skip(1).Select(WithSuffix).ToList();
@@ -151,10 +145,18 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
+        var yes = false; // one good answer is enough when is-active or is-enabled is asked about several units
         foreach (var name in names)
         {
             var path = machine.UnitFileOf(name);
-            if (path is null) { errors.Append($"Unit {name} could not be found.\n"); code = verb == "is-enabled" ? 1 : verb == "status" || verb == "is-active" ? 4 : 5; continue; }
+            // Asked about a unit that does not exist, these two answer on standard output.
+            if (path is null && (verb is "is-active" or "is-enabled"))
+            {
+                said.Append(verb == "is-active" ? "inactive\n" : "not-found\n");
+                code = 4;
+                continue;
+            }
+            if (path is null) { errors.Append($"Unit {name} could not be found.\n"); code = verb == "status" ? 4 : 5; continue; }
             var masked = machine.IsUnitMasked(name);
             switch (verb)
             {
@@ -192,11 +194,13 @@ public sealed partial class SimCommands
                 case "is-active":
                     var active = machine.IsUnitActive(name);
                     said.Append(active ? "active\n" : "inactive\n");
+                    yes |= active;
                     code = active ? 0 : 3;
                     break;
                 case "is-enabled":
                     var enabled = machine.IsUnitEnabled(name);
                     said.Append(masked ? "masked\n" : enabled ? "enabled\n" : "disabled\n");
+                    yes |= enabled && !masked;
                     code = enabled && !masked ? 0 : 1;
                     break;
                 case "cat":
@@ -212,7 +216,8 @@ public sealed partial class SimCommands
                 default: return Fail($"Unknown command verb '{verb}'.");
             }
         }
-        return new Result(said.ToString(), code, errors.ToString());
+        var quiet = (verb is "is-active" or "is-enabled") && args.Any(a => a is "-q" or "--quiet");
+        return new Result(quiet ? "" : said.ToString(), yes ? 0 : code, errors.ToString());
 
         string Description(string unit) => machine.Files.GetValueOrDefault(machine.UnitFileOf(unit) ?? "")?.Content.Split('\n')
             .FirstOrDefault(l => l.StartsWith("Description=", StringComparison.Ordinal))?[12..] ?? unit;

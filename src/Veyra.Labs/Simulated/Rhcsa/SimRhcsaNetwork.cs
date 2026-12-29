@@ -96,6 +96,8 @@ public sealed partial class SimMachine
         .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
         .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
 
+    internal bool ProfileFileTaken(string id) => Files.ContainsKey($"{ProfileFolder}{id}.nmconnection");
+
     internal Dictionary<string, string>? Profile(string id) => Profiles().FirstOrDefault(p => p["connection.id"] == id || p.GetValueOrDefault("connection.uuid") == id);
 
     private static Dictionary<string, string> ParseKeyfile(string text, string path)
@@ -115,10 +117,24 @@ public sealed partial class SimMachine
             var (key, value) = (line[..at].Trim(), line[(at + 1)..].Trim());
             if (key.StartsWith("address", StringComparison.Ordinal) && key[7..].All(char.IsDigit))
             {
+                // The older form puts the gateway after the address.
+                if (value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is [var first, var gateway, ..])
+                {
+                    value = first;
+                    settings.TryAdd($"{section}.gateway", gateway);
+                }
+                else value = value.TrimEnd(';');
                 var had = settings.GetValueOrDefault($"{section}.addresses");
+                value = ShortIps(value);
                 settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
             }
-            else settings[$"{section}.{key}"] = key is "dns" or "dns-search" ? value.TrimEnd(';').Replace(';', ',') : value;
+            else settings[$"{section}.{key}"] = key switch
+            {
+                "dns" => ShortIps(value.Replace(';', ',')),
+                "dns-search" => value.TrimEnd(';').Replace(';', ','),
+                "gateway" => ShortIps(value),
+                _ => value,
+            };
         }
         if (settings.GetValueOrDefault("connection.autoconnect") is "false" or "no") settings["connection.autoconnect"] = "no";
         settings.TryAdd("connection.id", path[ProfileFolder.Length..^".nmconnection".Length]);
@@ -157,6 +173,13 @@ public sealed partial class SimMachine
     }
 
     internal static IEnumerable<string> Listed(string? list) => (list ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A list of addresses as NetworkManager shows them: IPv6 in its short form, however it was typed.</summary>
+    internal static string ShortIps(string list) => string.Join(',', Listed(list).Select(item =>
+    {
+        var parts = item.Split('/', 2);
+        return parts[0].Contains(':') && IPAddress.TryParse(parts[0], out var ip) ? string.Join('/', [ip.ToString(), .. parts[1..]]) : item;
+    }));
 
     internal static bool Fits(IReadOnlyDictionary<string, string> profile, string device) =>
         !profile.TryGetValue("connection.interface-name", out var wanted) || wanted.Length == 0 || wanted == device;
@@ -308,7 +331,8 @@ public sealed partial class SimMachine
                 if (HostLabel(args["name"].Split('.')[0])) Name = args["name"].Split('.')[0];
                 return true;
             case "rhcsa_network_hosts":
-                Files["/etc/hosts"].Content += $"{args["address"]} {args["name"]}\n";
+                Files["/etc/hosts"].Content = string.Concat(Files["/etc/hosts"].Content.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(line => !line.Split((char[])[' ', '\t']).Contains(args["name"])).Append($"{args["address"]} {args["name"]}").Select(line => line + "\n"));
                 return true;
             case "rhcsa_network_dns_record":
                 var peer = Peers[PeerName];

@@ -27,7 +27,8 @@ public static partial class RhcsaCatalog
     internal static string OneShotUnit(string name) =>
         $"[Unit]\nDescription={name} job\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/{name}\n\n[Install]\nWantedBy=multi-user.target\n";
 
-    internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\ndate >> /var/log/{name}.log\n";
+    // Written to the system journal, which any account may do.
+    internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\nlogger -t {name} {name}-ran\n";
 
     private static string WriteFile(string path, string content, string mode = "644") =>
         $"mkdir -p \"$(dirname {path})\"\ncat > {path} <<\"VEYRA_END\"\n{content}VEYRA_END\nchmod {mode} {path}\n";
@@ -66,7 +67,7 @@ public static partial class RhcsaCatalog
         var (name, unit, path, user) = (Arg("name"), Arg("unit"), Arg("path"), Arg("user"));
         // The process of a program, whether a shell runs its script or it is named itself. The bracket keeps grep from finding itself.
         var running = name.Length > 1 ? $"ps -eo ni=,args= | grep -E \"/usr/local/bin/[{name[0]}]{name[1..]}( |$)\"" : "";
-        var tables = $"{{ sed \"s/^/{user} /\" /var/spool/cron/{user} 2>/dev/null; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
+        var tables = $"{{ grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | sed \"s/^/{user} /\"; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
         return type switch
         {
             "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",
@@ -114,11 +115,14 @@ public static partial class RhcsaCatalog
         return allowed ? may : $"! {{ {may}; }}";
     }
 
+    // As systemctl show writes a time span: 60 minutes is "1h" and 1440 is "1d".
+    private static string Span(int minutes) => string.Join(' ', new[] { (minutes / 1440, "d"), (minutes / 60 % 24, "h"), (minutes % 60, "min") }.Where(p => p.Item1 > 0).Select(p => $"{p.Item1}{p.Item2}"));
+
     private static string TimerCheck(string path, string minutes) =>
         "( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk \"{print \\$1}\"); do "
         + "systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); "
         + $"systemctl show $s -p ExecStart --value | grep -qF {path} || continue; "
-        + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={minutes}min ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
+        + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={Span(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))} ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
         + "for c in $(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | tr \" \" \"~\"); do "
         + "test \"$(systemd-analyze calendar --iterations=4 \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "
         + "while read -r w; do date -d \"$w\" +%s; done | awk \"NR>1 {print \\$1-p} {p=\\$1}\" | sort -u)\" = $((" + minutes + "*60)) && exit 0; done; done; exit 1 )";
