@@ -260,8 +260,15 @@ public sealed partial class SimCommands
     {
         var lines = table.TrimEnd('\n').Split('\n');
         for (var i = 0; i < lines.Length; i++)
-            if (CronFault(lines[i].Trim(), out _) is { } fault)
-                return $"\"{name}\":{i}: {fault}\nInvalid crontab file, can't install.";
+        {
+            var words = lines[i].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            var timesOnly = words.Length == 5 && (char.IsAsciiDigit(words[0][0]) || words[0][0] == '*') || words is [['@', ..]];
+            if ((CronFault(lines[i].Trim(), out _) ?? (timesOnly ? "bad command" : null)) is not { } fault) continue;
+            // crontab names the line before when the wrong part is a word that ends its line, as in "* * * * date".
+            var wrong = Array.IndexOf(["bad minute", "bad hour", "bad day-of-month", "bad month", "bad day-of-week"], fault);
+            var early = wrong >= 0 && wrong == words.Length - 1 && char.IsAsciiLetter(words[wrong][0]) && lines[i].EndsWith(words[wrong], StringComparison.Ordinal);
+            return $"\"{name}\":{(early ? i : i + 1)}: {fault}\nInvalid crontab file, can't install.";
+        }
         return null;
     }
 

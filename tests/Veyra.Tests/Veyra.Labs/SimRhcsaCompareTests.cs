@@ -221,4 +221,14 @@ public sealed class SimRhcsaCompareTests
         shown.Should().Contain("Failed to set default target: Unit nosuch.target does not exist").And.Contain("Operation refused, unit may not be isolated.").And.Contain("code 4")
             .And.Contain("\r\nmulti-user.target");
     }
+
+    [Theory]
+    [InlineData("61 * * * * x", "1: bad minute")]
+    [InlineData("nonsense", "0: bad minute")]
+    [InlineData("* * * * date", "0: bad day-of-week")]
+    [InlineData("0 2 * * 9 x", "1: bad day-of-week")]
+    [InlineData("0 2 * * *", "1: bad command")]
+    [InlineData("# note\\nabc * * * * x", "2: bad minute")]
+    public void Crontab_names_the_line_the_real_one_names(string table, string said) =>
+        AsRoot($"printf '{table}\\n' > /tmp/j; crontab /tmp/j").Should().Contain($"\"/tmp/j\":{said}\r\nInvalid crontab file, can't install.");
 }
