@@ -50,6 +50,15 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void A_password_can_come_through_a_pipe()
+    {
+        SimCommands shell = Server();
+        Type(shell, "sudo useradd alice", "printf 'Tq9-vLm2x\\nTq9-vLm2x\\n' | sudo passwd alice").Should().Contain("password updated successfully");
+        Type(shell, "echo Tq9-vLm2x | su - alice -c whoami").Should().Contain("alice");
+        Type(shell, "printf '1\\n2\\n' > list; while read n; do sudo su - alice -c \"echo $n\"; done < list").Should().Be("1\n2\n");
+    }
+
+    [Fact]
     public void The_kernel_line_can_choose_another_target_for_one_start()
     {
         SimCommands shell = Server();
