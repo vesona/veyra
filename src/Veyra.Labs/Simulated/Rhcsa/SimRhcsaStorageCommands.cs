@@ -12,33 +12,34 @@ public sealed partial class SimCommands
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3",
         "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
-        "pvcreate", "pvs", "pvdisplay", "pvremove", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
+        "pvcreate", "pvs", "pvdisplay", "pvremove", "pvmove", "vgchange", "vgcreate", "vgs", "vgdisplay", "vgextend", "vgreduce", "vgremove",
         "lvcreate", "lvs", "lvdisplay", "lvextend", "lvreduce", "lvresize", "lvremove",
     ];
 
     private Result? RhcsaStorage(string command, List<string> args, string stdin, string user)
     {
         if (!RhcsaStorageNames.Contains(command)) return null;
+        TriggerAutomounts(args);
         // Looking is open to everyone; everything that reads or writes a disk is root's.
         switch (command)
         {
             case "lsblk": return ExamLsblk(args);
-            // One share at a time is the network area's, also by its folder's name from /etc/fstab.
-            case "mount" when ShareCommand(command, args, user) is { } share: return share;
             case "findmnt": return ExamFindmnt(args);
             case "df": return ExamDf(args);
             case "free": return ExamFree(args);
             case "blkid": return user == "root" ? ExamBlkid(args) : new Result("", 2);
-            case "mount" when args.Count == 0 || args is ["-l"]: return ExamMountList();
+            case "mount" when args is [] or ["-l"]: return ExamMountList(null);
+            case "mount" when args is ["-t" or "--types", var types]: return ExamMountList(types);
             case "swapon" when args is [] or ["-s"] or ["--summary"] || args.Any(a => a.StartsWith("--show", StringComparison.Ordinal)): return SwapShow(args);
             case "udevadm": return new Result("");
         }
         if (user != "root")
             return command switch
             {
-                "mount" or "umount" => Fail($"{command}: {(args.LastOrDefault() ?? "?")}: must be superuser to use {command}.", 32),
+                "mount" => Fail($"mount: {args[^1]}: must be superuser to use mount.", 32),
+                "umount" => Fail($"umount: {args.LastOrDefault() ?? "?"}: must be superuser to unmount.", 32),
                 "fdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
-                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgcreate" or "lvcreate" or "lvextend" or "lvresize" or "lvremove" or "vgextend"
+                "pvs" or "vgs" or "lvs" or "pvdisplay" or "vgdisplay" or "lvdisplay" or "pvcreate" or "vgchange" or "vgcreate" or "lvcreate" or "lvextend" or "lvresize" or "lvremove" or "vgextend" or "vgreduce" or "pvmove" or "pvremove"
                     => Fail("  WARNING: Running as a non-root user. Functionality may be unavailable.\n  Permission denied", 5),
                 _ => Fail($"{command}: Permission denied"),
             };
@@ -250,6 +251,7 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var human = args.Any(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Contains('h'));
         var types = args.Any(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Contains('T'));
+        var type = TypeAsked(args);
         var named = args.Where(a => !a.StartsWith('-')).Select(Full).ToList();
         List<(string Source, string Type, long Size, long Used, long Available, string Folder)> all =
         [
@@ -264,7 +266,8 @@ public sealed partial class SimCommands
             all.Add((DiskSet.PathOf(m.Device), m.Type, size, used, available, m.Folder));
         }
         foreach (var path in named) machine.Automount(path + "/.");
-        foreach (var m in machine.NetworkMounts()) all.Add((m.Source, m.Type, 10_475_520, 1_258_292, 9_217_228, m.Target));
+        // Every share is shown as a disk of 10 GB with 1.2 GB on it, in KB.
+        all.AddRange(machine.NetworkMounts().Select(m => (m.Source, m.Type, 10485760L, 1258240L, 9227520L, m.Target)));
         if (named.Count > 0)
         {
             List<(string, string, long, long, long, string)> picked = [];
@@ -275,6 +278,8 @@ public sealed partial class SimCommands
             }
             all = picked;
         }
+        all.RemoveAll(e => !OfType(e.Type, type));
+        if (all.Count == 0) return Fail("df: no file systems processed");
         List<string[]> rows = [["Filesystem", "Type", human ? "Size" : "1K-blocks", "Used", human ? "Avail" : "Available", "Use%", "Mounted on"]];
         foreach (var e in all)
             rows.Add([e.Source, e.Type, human ? Rounded(e.Size) : e.Size.ToString(CultureInfo.InvariantCulture), human ? Rounded(e.Used) : e.Used.ToString(CultureInfo.InvariantCulture),
@@ -327,12 +332,17 @@ public sealed partial class SimCommands
         return new Result(Aligned(rows, [.. Enumerable.Range(0, shown.Length).Where(i => shown[i] is "SIZE" or "USED" or "PRIO")]));
     }
 
-    private Result ExamMountList()
+    private Result ExamMountList(string? type)
     {
-        var text = new StringBuilder("/dev/vda4 on / type xfs (rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota)\n/dev/vda2 on /boot/efi type vfat (rw,relatime,fmask=0077)\n");
-        foreach (var m in machine.Mounted()) text.Append($"{DiskSet.PathOf(m.Device)} on {m.Folder} type {m.Type} ({ShownOptions(m.Type, m.Options)})\n");
-        foreach (var m in machine.NetworkMounts()) text.Append($"{m.Source} on {m.Target} type {m.Type} ({m.Options})\n");
-        return new Result(text.ToString());
+        List<(string Source, string Folder, string Type, string Options)> all =
+        [
+            ("/dev/vda4", "/", "xfs", "rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota"),
+            ("/dev/vda2", "/boot/efi", "vfat", "rw,relatime,fmask=0077"),
+        ];
+        foreach (var m in machine.Mounted())
+            all.Add((DiskSet.PathOf(m.Device), m.Folder, m.Type, ShownOptions(m.Type, m.Options)));
+        foreach (var share in machine.NetworkMounts()) all.Add((share.Source, share.Target, share.Type, share.Options));
+        return new Result(string.Concat(all.Where(m => OfType(m.Type, type)).Select(m => $"{m.Source} on {m.Folder} type {m.Type} ({m.Options})\n")));
     }
 
     // The options as mount and findmnt show them: what is in force, not what only says when to mount.
@@ -344,6 +354,18 @@ public sealed partial class SimCommands
         return string.Join(',', [options.LastOrDefault(o => o is "ro" or "rw") ?? "rw", .. kept,
             options.LastOrDefault(o => o is "noatime" or "relatime" or "strictatime") ?? "relatime", .. type == "vfat" ? own : ["seclabel"]]);
     }
+
+    // The list after -t, as in "-t xfs,ext4". It is taken out of the arguments. Null when no type is asked for.
+    private static string? TypeAsked(List<string> args)
+    {
+        var at = args.FindIndex(a => a is "-t" or "--types" or "--type");
+        if (at < 0 || at + 1 == args.Count) return null;
+        var type = args[at + 1];
+        args.RemoveRange(at, 2);
+        return type;
+    }
+
+    private static bool OfType(string type, string? asked) => asked is null || asked.Split(',').Contains(type);
 
     private Result ExamMount(List<string> args)
     {
@@ -368,8 +390,12 @@ public sealed partial class SimCommands
         {
             var errors = new StringBuilder(string.Concat(UnreadableLines(listed).Select(n => $"mount: {table}: parse error at line {n} -- ignored\n")));
             var failed = false;
-            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type != "swap" && !e.Has("noauto")))
-                if ((IsShare(each) ? MountShare(each) : machine.MountEntry(each)) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
+            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type is not ("swap" or "autofs") && !e.Has("noauto") && OfType(e.Type, type)))
+            {
+                var alreadyThere = each.IsShare && machine.NetworkMounts().Any(m => m.Target == each.Folder.TrimEnd('/'));
+                if (alreadyThere) continue;
+                if (machine.MountEntry(each) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
+            }
             return new Result("", failed ? 32 : 0, errors.ToString());
         }
         if (rest is [var one])
@@ -381,17 +407,15 @@ public sealed partial class SimCommands
         }
         if (rest is not [var source, var target]) return Fail("mount: bad usage\nTry 'mount --help' for more information.");
         var folder = Full(target);
+        // "server:/folder" is a share. A device path may hold a ":" too, but begins with "/".
+        var isShare = type is "nfs" or "nfs4" || type is null && !source.StartsWith('/') && source.Contains(':');
+        if (isShare) return machine.MountNfs(source, folder, options ?? "defaults") is { } refused ? Fail(refused, 32) : new Result("");
         var spec = source.Contains('=') ? source : Full(source);
         if (machine.Files.GetValueOrDefault(folder) is not { IsDirectory: true }) return Fail($"mount: {target}: mount point does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
         if (disks.Resolve(spec) is not { Length: > 0 } device) return Fail($"mount: {target}: special device {source} does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
         if (machine.Mounted().Any(m => m.Device == device)) return Fail($"mount: {target}: {DiskSet.PathOf(device)} already mounted or mount point busy.", 32);
         return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(Said(error), 32) : new Result("");
     }
-
-    private static bool IsShare(SimMachine.FstabEntry entry) => entry.Type is "nfs" or "nfs4";
-
-    private string? MountShare(SimMachine.FstabEntry entry) => machine.NetworkMounts().Any(m => m.Target == entry.Folder.TrimEnd('/')) ? null
-        : machine.MountNfs(entry.Spec, entry.Folder.TrimEnd('/'), entry.Options);
 
     private Result ExamUmount(List<string> args)
     {
@@ -400,18 +424,17 @@ public sealed partial class SimCommands
         foreach (var named in args.Where(a => !a.StartsWith('-')))
         {
             var full = Full(named);
-            var share = machine.NetworkMounts().FirstOrDefault(m => m.Source == named || m.Target == full.TrimEnd('/')).Target;
-            if (share is not null)
+            var device = disks.Short(full);
+            var share = machine.NetworkMounts().LastOrDefault(m => m.Target == full || m.Source == named).Target;
+            var folder = share ?? machine.Mounted().LastOrDefault(m => m.Folder == full || (device.Length > 0 && m.Device == device)).Folder;
+            if (folder is null) { errors.Append($"umount: {named}: not mounted.\n"); continue; }
+            if (Cwd == folder || Cwd.StartsWith(folder + "/", StringComparison.Ordinal))
             {
-                if (Cwd == share || Cwd.StartsWith(share + "/", StringComparison.Ordinal)) errors.Append($"umount.nfs4: {share}: device is busy\n");
-                else machine.UnmountNfs(share);
+                errors.Append(share is null ? $"umount: {folder}: target is busy.\n" : $"umount.nfs4: {folder}: device is busy\n");
                 continue;
             }
-            var device = disks.Short(full);
-            var at = machine.Mounted().LastOrDefault(m => m.Folder == full || (device.Length > 0 && m.Device == device));
-            if (at.Folder is null) { errors.Append($"umount: {named}: not mounted.\n"); continue; }
-            if (Cwd == at.Folder || Cwd.StartsWith(at.Folder + "/", StringComparison.Ordinal)) { errors.Append($"umount: {at.Folder}: target is busy.\n"); continue; }
-            machine.Detach(at.Folder);
+            if (share is null) machine.Detach(folder);
+            else machine.UnmountNfs(folder);
         }
         return new Result("", errors.Length > 0 ? 32 : 0, errors.ToString());
     }
@@ -421,10 +444,10 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var table = TableNamed(args, ["-F", "--tab-file"]);
         if (args.Contains("--verify") || args.Contains("-x")) return VerifyTable(disks, table);
+        var type = TypeAsked(args);
         bool fstab = false, headings = true;
         string[] columns = ["TARGET", "SOURCE", "FSTYPE", "OPTIONS"];
         var named = new List<string>();
-        string[]? types = null;
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -434,7 +457,7 @@ public sealed partial class SimCommands
             {
                 if (a.Contains('n')) headings = false;
                 if (a.EndsWith('o') && i + 1 < args.Count) columns = args[++i].ToUpperInvariant().Split(',');
-                else if (a.EndsWith('t') && i + 1 < args.Count) types = args[++i].Split(',');
+                else if (a.EndsWith('t') && i + 1 < args.Count) type = args[++i];
             }
             else named.Add(a.StartsWith('/') ? Full(a) : a);
         }
@@ -442,7 +465,7 @@ public sealed partial class SimCommands
             ? SimMachine.ReadFstab(machine.Files.GetValueOrDefault(table)?.Content ?? "").Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
             : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, ShownOptions(m.Type, m.Options))),
                 .. machine.NetworkMounts().Select(m => (m.Target, m.Source, m.Type, m.Options))];
-        if (types is not null) entries = [.. entries.Where(e => types.Contains(e.Type))];
+        entries.RemoveAll(e => !OfType(e.Type, type));
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
         if (entries.Count == 0) return new Result("", 1);
         List<string[]> rows = headings ? [columns] : [];
@@ -524,6 +547,8 @@ public sealed partial class SimCommands
         string? named = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-t" && i + 1 < args.Count && command == "mkfs") type = args[++i];
+            else if (args[i] is "-L" && type == "vfat")
+                return Fail("mkfs.vfat: invalid option -- 'L'\nUsage: mkfs.vfat [OPTIONS] TARGET [BLOCKS]\n  -n LABEL        Set volume name to LABEL (up to 11 characters long)\nmkfs.fat 4.2 (2021-01-31)");
             else if (args[i] is "-L" or "-n" && i + 1 < args.Count) label = args[++i];
             else if (args[i] is "-f" or "-F" && type != "vfat") force = true;
             else if (args[i] is "-F" && i + 1 < args.Count) i++;
@@ -552,10 +577,32 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var label = "";
         string? named = null;
+        var create = false;
+        long? size = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-L" && i + 1 < args.Count) label = args[++i];
+            else if (args[i] is "-F" or "--file") create = true;
+            else if (args[i] is "-s" or "--size" && i + 1 < args.Count || args[i].StartsWith("--size=", StringComparison.Ordinal))
+            {
+                var text = args[i].StartsWith("--size=", StringComparison.Ordinal) ? args[i][7..] : args[++i];
+                if (ByteCount(text) is not { } bytesWanted || bytesWanted <= 0) return Fail($"mkswap: invalid size: '{text}'");
+                size = bytesWanted;
+            }
             else if (!args[i].StartsWith('-')) named = args[i];
         if (named is null) return Fail("mkswap: error: Nowhere to set up swap on?");
+        // --file with --size makes the file itself; mkswap will not take over one that is there.
+        if (create && size is { } room && disks.Short(Full(named)).Length == 0)
+        {
+            var path = Full(named);
+            if (machine.Files.ContainsKey(path)) return Fail($"mkswap: cannot set permissions on swap file {named}: Success");
+            if (room > RoomForFiles) return Fail($"mkswap: cannot allocate space for swap file {named}: No space left on device");
+            if (machine.Files.GetValueOrDefault(path[..Math.Max(path.LastIndexOf('/'), 1)]) is not { IsDirectory: true })
+                return Fail($"mkswap: cannot open {named}: No such file or directory");
+            machine.Put(path, "");
+            var made = machine.Files[path];
+            (made.Mode, made.Size) = (0b110_000_000, room);
+            return SwapFile(named, label);
+        }
         if (disks.Short(Full(named)).Length == 0 && machine.Files.ContainsKey(Full(named)))
             return SwapFile(named, label);
         if (Writable(disks, "mkswap", named, out var refused) is not { } device) return refused;

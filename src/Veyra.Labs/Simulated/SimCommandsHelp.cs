@@ -16,7 +16,7 @@ public sealed partial class SimCommands
             ("uniq", "drop or count repeats"), ("wc", "count lines and words"), ("tr", "replace characters"), ("column", "line up columns"), ("nl", "number lines"),
             ("paste", "join lines side by side"), ("comm", "what two sorted files share"), ("rev", "reverse each line"), ("tac", "last line first"), ("cmp", "compare two files"), ("diff", "show how two files differ"), ("tar", "pack and unpack files"), ("sha256sum", "fingerprint of a file")]),
         ("Users", [("whoami", "your user name"), ("id", "a user's numbers and groups"), ("groups", "a user's groups"), ("who", "who is signed in"), ("w", "who is doing what"),
-            ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
+            ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("userdel", "delete a user"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
             ("passwd", "set or lock a password"), ("chage", "password and account expiry"), ("sudo", "run as root or another user"), ("visudo", "check or edit sudo rules"), ("su", "run as another user")]),
         ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group")]),
         ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("docker", "run containers"), ("dmesg", "kernel messages")]),
@@ -30,7 +30,7 @@ public sealed partial class SimCommands
         ("Disks", [("findmnt", "what is mounted where"), ("umount", "take a filesystem off"), ("blkid", "what is on each device"), ("wipefs", "remove what is on a device"),
             ("parted", "partition a disk"), ("fdisk", "partition a disk"), ("partprobe", "reread partition tables"), ("udevadm", "wait for new devices"),
             ("pvcreate", "prepare a volume"), ("pvs", "list physical volumes"), ("pvdisplay", "details of physical volumes"), ("pvremove", "take a physical volume off"),
-            ("vgcreate", "make a volume group"), ("vgs", "list volume groups"), ("vgdisplay", "details of volume groups"), ("vgextend", "add to a volume group"), ("vgreduce", "take from a volume group"), ("vgremove", "delete a volume group"),
+            ("vgcreate", "make a volume group"), ("vgs", "list volume groups"), ("vgdisplay", "details of volume groups"), ("vgextend", "add to a volume group"), ("vgchange", "change a volume group"), ("vgreduce", "take from a volume group"), ("vgremove", "delete a volume group"),
             ("lvcreate", "make a logical volume"), ("lvs", "list logical volumes"), ("lvdisplay", "details of logical volumes"), ("lvextend", "grow a logical volume"), ("lvreduce", "shrink a logical volume"), ("lvresize", "change the size of a logical volume"), ("lvremove", "delete a logical volume"),
             ("mkfs", "make a filesystem"), ("mkfs.xfs", "make an XFS filesystem"), ("mkfs.ext4", "make an ext4 filesystem"), ("mkfs.ext3", "make an ext3 filesystem"), ("mkfs.vfat", "make a VFAT filesystem"),
             ("mkswap", "make swap space"), ("swapon", "turn swap on"), ("swapoff", "turn swap off"), ("xfs_growfs", "grow an XFS filesystem"), ("xfs_admin", "label an XFS filesystem"),
@@ -81,17 +81,29 @@ public sealed partial class SimCommands
         return char.ToUpperInvariant(does[0]) + does[1..];
     }
 
-    // A name added elsewhere and not put in a group yet is still listed.
-    private IEnumerable<(string Title, (string Name, string Does)[] Commands)> Groups()
+    // Only what this server has: the disk and boot commands belong to the practice server, for example. A name added
+    // elsewhere and not put in a group yet is still listed.
+    private List<(string Title, (string Name, string Does)[] Commands)> Groups()
     {
-        var other = (machine.IsRhcsa ? AllNames.Concat(PracticeServerNames).Distinct() : AllNames).Except(HelpGroups.SelectMany(g => g.Commands).Select(c => c.Name)).Select(n => (n, "")).ToArray();
-        return other.Length == 0 ? HelpGroups : HelpGroups.Append(("Other", other));
+        var groups = HelpGroups
+            .Select(g => (g.Title, Commands: g.Commands.Where(c => Has(machine, c.Name)).ToArray()))
+            .Where(g => g.Commands.Length > 0)
+            .ToList();
+        var other = CommandsOn(machine).Except(HelpGroups.SelectMany(g => g.Commands).Select(c => c.Name)).Select(n => (n, ManualSummary(n))).ToArray();
+        if (other.Length > 0) groups.Add(("Other", other));
+        return groups;
     }
+
+    // What the practice server's manual says of a command in one line, or nothing.
+    private string ManualSummary(string command) =>
+        machine.IsRhcsa ? RhcsaManualPages.Names.FirstOrDefault(p => p.Word == command && p.Section[0] is '1' or '8')?.Summary ?? "" : "";
 
     private Result Help(List<string> args)
     {
         string Bold(string text) => _toTerminal ? $"\x1b[1m{text}\x1b[0m" : text;
         string Heading(string text) => _toTerminal ? $"\x1b[1;36m{text}\x1b[0m" : text;
+        // Columns of 13, with a space after a name that is longer than that.
+        static string Cell(string name) => name.PadRight(Math.Max(13, name.Length + 1));
         var text = new StringBuilder();
         if (args.FirstOrDefault() is { } wanted)
         {
@@ -100,7 +112,7 @@ public sealed partial class SimCommands
                 if (title.Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 {
                     text.Append(Heading(title)).Append('\n');
-                    foreach (var (name, does) in commands) text.Append("  ").Append(Bold(name.PadRight(Math.Max(13, name.Length + 1)))).Append(does).Append('\n');
+                    foreach (var (name, does) in commands) text.Append("  ").Append(Bold(Cell(name))).Append(does).Append('\n');
                     return new Result(text.ToString());
                 }
                 if (commands.FirstOrDefault(c => c.Name == wanted) is { Name: not null } found)
@@ -117,7 +129,7 @@ public sealed partial class SimCommands
             {
                 if (i > 0 && i % 5 == 0) text.Append('\n').Append(' ', 11);
                 // The last of a row carries no padding, so no line ends in spaces.
-                text.Append(i % 5 == 4 || i == commands.Length - 1 ? commands[i].Name : commands[i].Name.PadRight(13));
+                text.Append(i % 5 == 4 || i == commands.Length - 1 ? commands[i].Name : Cell(commands[i].Name));
             }
         }
         text.Append("\n\n").Append(Bold("help network")).Append(" says what each one in a group does, ").Append(Bold("help ss")).Append(" just one.\n")

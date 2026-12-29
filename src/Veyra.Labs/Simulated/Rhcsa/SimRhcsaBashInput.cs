@@ -93,7 +93,8 @@ internal static partial class BashInput
         var missing = "";
         var expanded = Event().Replace(line, match =>
         {
-            // Inside single quotes, or after a backslash, "!" is only a letter.
+            // Inside single quotes, after a backslash, or in a comment such as "#!/bin/bash", "!" is only a letter.
+            // In [!a], ${!name} and $! it is part of the shell.
             if (!match.Groups["event"].Success || missing.Length > 0) return match.Value;
             var name = match.Groups["event"].Value;
             var found = name switch
@@ -124,7 +125,7 @@ internal static partial class BashInput
     [GeneratedRegex(@"(?:\||&&|;|\{|\(|\bthen|\bdo|\belse)$")]
     private static partial Regex JoinsWithSpace();
 
-    [GeneratedRegex(@"'[^']*'|\\.|!(?<event>!|\$|\*|-?\d+|[A-Za-z_./][\w./-]*)")]
+    [GeneratedRegex(@"'[^']*'|\\.|(?<=^|\s)#[^\n]*|\[!(?=.*\])|\$\{?!|!(?<event>!|\$|\*|-?\d+|[A-Za-z_./][\w./-]*)")]
     private static partial Regex Event();
 
     [GeneratedRegex(@"(?:'[^']*'|""(?:\\.|[^""\\])*""|\\.|[^\s'""\\])+")]

@@ -30,7 +30,7 @@ public sealed partial class SimCommands
         var values = new Dictionary<char, string>();
         var flags = new HashSet<char>();
         var words = new List<string>();
-        var longNames = new Dictionary<string, char> { ["--name"] = 'n', ["--size"] = 'L', ["--extents"] = 'l', ["--yes"] = 'y', ["--resizefs"] = 'r', ["--physicalextentsize"] = 's', ["--force"] = 'f' };
+        var longNames = new Dictionary<string, char> { ["--name"] = 'n', ["--size"] = 'L', ["--extents"] = 'l', ["--yes"] = 'y', ["--resizefs"] = 'r', ["--physicalextentsize"] = 's', ["--activate"] = 'a', ["--force"] = 'f' };
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -56,14 +56,16 @@ public sealed partial class SimCommands
     private Result Lvm(string command, List<string> args, string stdin)
     {
         var disks = machine.ReadDisks();
-        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" or "lvresize" => "nLlW", "vgcreate" => "s", "pvs" or "vgs" or "lvs" => "o", _ => "" });
+        var o = Options(args, command switch { "lvcreate" or "lvextend" or "lvreduce" or "lvresize" => "nLlW", "vgcreate" or "vgchange" => "sa", "pvs" or "vgs" or "lvs" => "o", _ => "" });
         return command switch
         {
             "pvcreate" => PvCreate(disks, o),
             "pvremove" => PvRemove(disks, o),
+            "pvmove" => PvMove(disks, o),
             "pvs" => Pvs(disks),
             "pvdisplay" => PvDisplay(disks, o),
             "vgcreate" => VgCreate(disks, o),
+            "vgchange" => VgChange(disks, o),
             "vgextend" => VgExtend(disks, o),
             "vgreduce" => VgReduce(disks, o),
             "vgremove" => VgRemove(disks, o, stdin),
@@ -128,6 +130,29 @@ public sealed partial class SimCommands
         return new Result(said.ToString());
     }
 
+    // Moves everything off a physical volume. Volumes fill the physical volumes in order, so the emptied one goes last.
+    private Result PvMove(DiskSet disks, LvmOptions o)
+    {
+        if (o.Words.Count == 0) return new Result("");
+        var from = disks.Short(Full(o.Words[0]));
+        if (disks.GroupOfPv(from) is not { } vg) return Fail($"  Failed to find physical volume \"{o.Words[0]}\".", 5);
+        var to = o.Words.Skip(1).Select(w => disks.Short(Full(w))).ToList();
+        var stranger = to.FindIndex(pv => !vg.Pvs.Contains(pv));
+        if (stranger >= 0) return Fail($"  Physical Volume \"{o.Words[stranger + 1]}\" not found in Volume Group \"{vg.Name}\".", 5);
+
+        var used = disks.PvExtents(from, vg.ExtentMiB) - FreeOn(disks, vg, from);
+        if (used == 0) return Fail($"  No data to move for {vg.Name}.", 5);
+        var room = vg.Pvs.Where(pv => pv != from && (to.Count == 0 || to.Contains(pv))).Sum(pv => FreeOn(disks, vg, pv));
+        if (room < used)
+            return Fail(room == 0 ? "  No extents available for allocation."
+                : $"  Insufficient free space: {used} extents needed, but only {room} available", 5);
+        vg.Pvs.Remove(from);
+        vg.Pvs.Add(from);
+        machine.WriteDisks(disks);
+        var named = DiskSet.PathOf(from);
+        return new Result($"  {named}: Moved: 12.50%\n  {named}: Moved: 100.00%\n");
+    }
+
     private static IEnumerable<string> Pvs_(DiskSet disks) => disks.Signatures.Where(s => s.Value.Type == "LVM2_member").Select(s => s.Key).Order(StringComparer.Ordinal);
 
     private Result Pvs(DiskSet disks)
@@ -183,8 +208,7 @@ public sealed partial class SimCommands
         long extent = 4;
         if (o.Values.TryGetValue('s', out var s))
         {
-            var m = Regex.Match(s, @"\A(\d+)([mMgG]?)i?[bB]?\z");
-            extent = m.Success ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * (m.Groups[2].Value is "g" or "G" ? 1024 : 1) : 0;
+            extent = ExtentMiB(s);
             if (extent <= 0 || (extent & (extent - 1)) != 0 || extent > 1024) return Fail($"  Physical extent size must be a power of 2, such as 4m, 8m or 16m.", 3);
         }
         var said = new StringBuilder();
@@ -197,6 +221,46 @@ public sealed partial class SimCommands
         disks.Groups.Add(vg);
         machine.WriteDisks(disks);
         return new Result(said.Append($"  Volume group \"{name}\" successfully created\n").ToString());
+    }
+
+    // -s 8, 8m, 1g: in MiB, or nothing when it cannot be read.
+    private static long ExtentMiB(string text)
+    {
+        var m = Regex.Match(text, @"\A(\d{1,9})([mMgG]?)i?[bB]?\z");
+        return m.Success ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * (m.Groups[2].Value is "g" or "G" ? 1024 : 1) : 0;
+    }
+
+    private Result VgChange(DiskSet disks, LvmOptions o)
+    {
+        var chosen = disks.Groups.Where(g => o.Words.Count == 0 || o.Words.Contains(g.Name)).ToList();
+        if (o.Words.Count > 0 && chosen.Count == 0)
+            return Fail($"  Volume group \"{o.Words[0]}\" not found\n  Cannot process volume group {o.Words[0]}", 5);
+        var said = new StringBuilder();
+        if (o.Values.TryGetValue('a', out var active))
+        {
+            foreach (var g in chosen)
+                said.Append($"  {(active.StartsWith('n') ? 0 : g.Lvs.Count)} logical volume(s) in volume group \"{g.Name}\" now active\n");
+            return new Result(said.ToString());
+        }
+        if (!o.Values.TryGetValue('s', out var s)) return Fail("  Please give an option, such as -s or -a. Run 'vgchange --help' for more information.", 3);
+        var wanted = ExtentMiB(s);
+        if (wanted <= 0 || (wanted % 4 != 0 && (wanted & (wanted - 1)) != 0))
+            return Fail("  Physical extent size must be a power of 2, such as 4m, 8m or 16m.", 3);
+        foreach (var g in chosen)
+        {
+            var old = g.ExtentMiB;
+            // Every disk and volume of the group has to come out as a whole number of the new extents.
+            var total = disks.VgExtents(g) * old;
+            if (g.Pvs.Any(p => disks.PvExtents(p, old) * old % wanted != 0) || g.Lvs.Any(l => l.Extents * old % wanted != 0))
+                return Fail(wanted < old || (wanted & (wanted - 1)) != 0
+                    ? $"  New size {total * 2048} for {g.Name} not an exact number of new extents."
+                    : "  New extent size is not a perfect fit", 5);
+            foreach (var l in g.Lvs) l.Extents = l.Extents * old / wanted;
+            g.ExtentMiB = wanted;
+            said.Append($"  Volume group \"{g.Name}\" successfully changed\n");
+        }
+        machine.WriteDisks(disks);
+        return new Result(said.ToString());
     }
 
     private Result VgExtend(DiskSet disks, LvmOptions o)
@@ -268,10 +332,34 @@ public sealed partial class SimCommands
     {
         var chosen = disks.Groups.Where(g => o.Words.Count == 0 || o.Words.Contains(g.Name)).ToList();
         if (o.Words.Count > 0 && chosen.Count == 0) return NoGroup(o.Words[0]);
+
+        // -o NAMES replaces the columns, -o +NAMES adds to them.
+        string[] usual = ["vg_name", "pv_count", "lv_count", "snap_count", "vg_attr", "vg_size", "vg_free"];
+        var asked = o.Values.GetValueOrDefault('o') ?? "";
+        var names = asked.TrimStart('+').Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var columns = asked.Length == 0 ? usual : asked.StartsWith('+') ? [.. usual, .. names] : names;
+        string Bytes(DiskSet.Vg g, long extents) => LvmSize(extents * g.ExtentMiB * DiskSet.MiB);
+        (string Title, Func<DiskSet.Vg, string> Value)? Column(string name) => name switch
+        {
+            "vg_name" => ("VG", g => g.Name),
+            "pv_count" => ("#PV", g => $"{g.Pvs.Count}"),
+            "lv_count" => ("#LV", g => $"{g.Lvs.Count}"),
+            "snap_count" => ("#SN", _ => "0"),
+            "vg_attr" => ("Attr", _ => "wz--n-"),
+            "vg_size" => ("VSize", g => Bytes(g, disks.VgExtents(g))),
+            "vg_free" => ("VFree", g => Bytes(g, disks.VgFree(g))),
+            "vg_extent_size" => ("Ext", g => Bytes(g, 1)),
+            "vg_extent_count" => ("#Ext", g => $"{disks.VgExtents(g)}"),
+            "vg_free_count" => ("Free", g => $"{disks.VgFree(g)}"),
+            _ => null,
+        };
+        var picked = new List<(string Title, Func<DiskSet.Vg, string> Value)>();
+        foreach (var name in columns)
+            if (Column(name) is { } column) picked.Add(column);
+            else return Fail($"  Unrecognised field: {name}", 5);
         if (chosen.Count == 0) return new Result("");
-        List<string[]> rows = [["VG", "#PV", "#LV", "#SN", "Attr", "VSize", "VFree"]];
-        foreach (var g in chosen)
-            rows.Add([g.Name, $"{g.Pvs.Count}", $"{g.Lvs.Count}", "0", "wz--n-", LvmSize(disks.VgExtents(g) * g.ExtentMiB * DiskSet.MiB), LvmSize(disks.VgFree(g) * g.ExtentMiB * DiskSet.MiB)]);
+        List<string[]> rows = [[.. picked.Select(c => c.Title)]];
+        rows.AddRange(chosen.Select(g => picked.Select(c => c.Value(g)).ToArray()));
         return new Result(LvmTable(rows));
     }
 

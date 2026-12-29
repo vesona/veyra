@@ -118,7 +118,8 @@ public sealed partial class SimCommands
         if (Nesting == 0)
         {
             var here = Cwd;
-            Enter(machine, account.Name);
+            var hello = Enter(machine, account.Name, login ? "login" : "su");
+            (said, warning) = (said + hello?.Output, warning + hello?.Error);
             if (!login) Cwd = here;
             else if (!homeThere) Cwd = "/";
             KeepMask(account.Name, mask);
@@ -129,7 +130,7 @@ public sealed partial class SimCommands
     private static readonly HashSet<string> SbinPrograms = new(StringComparer.Ordinal)
     {
         "useradd", "userdel", "usermod", "groupadd", "groupdel", "groupmod", "chpasswd", "visudo", "vipw", "vigr", "adduser", "groupmems", "reboot", "shutdown", "poweroff",
-        "halt", "fdisk", "gdisk", "parted", "mkfs", "mkfs.xfs", "mkfs.ext4", "pvcreate", "pvremove", "pvs", "vgcreate", "vgextend", "vgremove", "vgs", "lvcreate",
+        "halt", "fdisk", "gdisk", "parted", "mkfs", "mkfs.xfs", "mkfs.ext4", "pvcreate", "pvremove", "pvmove", "pvs", "vgchange", "vgcreate", "vgextend", "vgreduce", "vgremove", "vgs", "lvcreate",
         "lvextend", "lvremove", "lvs", "lvresize", "mkswap", "swapon", "swapoff", "semanage", "setsebool", "getsebool", "restorecon", "setenforce", "getenforce", "tuned-adm",
         "sshd", "ip", "ss", "xfs_growfs", "resize2fs", "blkid", "modprobe", "sysctl", "grubby", "nft", "auditctl", "ausearch", "sealert", "chronyd",
     };
@@ -188,6 +189,10 @@ public sealed partial class SimCommands
         var bad = string.Concat(machine.SudoFiles().SelectMany(p => machine.SudoMistakes(p, machine.Files[p].Content)).Select(m => m + "\n"));
         var command = rest.Count > 0 ? rest[0] : "/bin/bash";
         if (rest.Count > 0 && command is "cd") return Fail("sudo: cd: command not found\nsudo: \"cd\" is a shell built-in command, it cannot be run directly.");
+        // sudo looks only in its secure_path, which has no /usr/local/bin on Rocky 10.
+        if (rest.Count > 0 && !command.Contains('/') && machine.Files.ContainsKey("/usr/local/bin/" + command)
+            && !machine.Files.ContainsKey("/usr/bin/" + command) && machine.Files.GetValueOrDefault("/etc/sudoers")?.Content.Contains("secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n", StringComparison.Ordinal) == true)
+            return Fail($"sudo: {command}: command not found");
         var path = command.Contains('/') ? Full(command) : (SbinPrograms.Contains(command) ? "/sbin/" : "/bin/") + command;
         var line = string.Join(' ', new[] { path }.Concat(rest.Skip(1)));
         var grants = machine.SudoGrants(user);
@@ -219,13 +224,17 @@ public sealed partial class SimCommands
                 if (Nesting == 0)
                 {
                     var (here, mask) = (Cwd, Umask(user) | SimMachine.Octal("022"));
-                    Enter(machine, target);
+                    var hello = Enter(machine, target, "sudo");
                     Cwd = here;
                     KeepMask(target, mask);
+                    return hello ?? new Result("");
                 }
                 return new Result("");
             }
-            return Execute(rest, given, target);
+            var before = _underSudo;
+            _underSudo = true;
+            try { return Execute(rest, given, target); }
+            finally { _underSudo = before; }
         }
 
         var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }

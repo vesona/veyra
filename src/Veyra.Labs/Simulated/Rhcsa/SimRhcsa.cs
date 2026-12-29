@@ -52,7 +52,11 @@ public sealed partial class SimMachine
         Put("/etc/os-release", "NAME=\"Rocky Linux\"\nVERSION=\"10.3 (Red Quartz)\"\nID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"
             + "VERSION_ID=\"10.3\"\nPLATFORM_ID=\"platform:el10\"\nPRETTY_NAME=\"Rocky Linux 10.3 (Red Quartz)\"\n");
         Put("/etc/rocky-release", "Rocky Linux release 10.3 (Red Quartz)\n");
-        Put("/etc/redhat-release", "Rocky Linux release 10.3 (Red Quartz)\n");
+        foreach (var link in (string[])["/etc/redhat-release", "/etc/system-release"])
+        {
+            Put(link, "", mode: "777");
+            Files[link].Link = "rocky-release";
+        }
         Put("/etc/hostname", "servera\n");
         Put("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n");
         foreach (var dir in new[] { "/mnt", "/media", "/run", "/var/log/journal", "/usr/lib/systemd/system", "/var/lib/veyralab" })
@@ -70,6 +74,22 @@ public sealed partial class SimMachine
         SetUpAdmin();
         SetUpDocuments();
         SetUpEveryday();
+        // Anyone may make files there, and only takes away their own.
+        foreach (var folder in (string[])["/tmp", "/var/tmp"])
+        {
+            if (!Files.ContainsKey(folder)) Put(folder + "/.keep", "");
+            Files.Remove(folder + "/.keep");
+            Files[folder].Mode = Octal("1777");
+        }
+        // Programs that run as their owner or group, which the permission lessons look at.
+        foreach (var (program, group, mode, size) in ((string, string, string, long)[])
+            [("passwd", "root", "4755", 91424), ("su", "root", "4755", 57344), ("sudo", "root", "4111", 297736), ("crontab", "root", "4755", 57520), ("write", "tty", "2755", 24160)])
+        {
+            var path = "/usr/bin/" + program;
+            if (Files.ContainsKey(path)) continue;
+            Put(path, "\x7f" + "ELF", "root", group, mode);
+            Files[path].Size = size;
+        }
         Reboot();
         Files.Remove("/var/lib/veyralab/boots");
     }

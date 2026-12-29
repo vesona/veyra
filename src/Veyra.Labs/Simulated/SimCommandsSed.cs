@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>sed with the commands people type: s, d, p, q, a, i and c, with line, $ and pattern addresses.</summary>
 public sealed partial class SimCommands
 {
-    private sealed record SedAddress(int Line, bool Last, Regex? Pattern);
+    private sealed record SedAddress(int Line, bool Last, Regex? Pattern, bool Again = false, int? Plus = null);
 
     private sealed class SedStep
     {
@@ -19,6 +19,10 @@ public sealed partial class SimCommands
         public int Nth = 1;
         // For "{": where its "}" stands.
         public int End;
+        // For "addr,+N": the lines still to take.
+        public int Left;
+        // "a\" with no text only ends a last line that has no new line.
+        public bool Ends;
     }
 
     private Result Sed(List<string> args, string stdin, string user)
@@ -48,30 +52,46 @@ public sealed partial class SimCommands
         var (steps, problem) = SedParse(string.Join('\n', scripts), extended);
         if (problem is not null) return Fail($"sed: -e expression #1, {problem}");
 
-        if (files.Count == 0) return new Result(SedRun(steps, Lines(stdin), quiet));
+        if (files.Count == 0) return new Result(SedRun(steps, stdin, quiet));
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
         // Line numbers and $ run on across the files, unless each is edited where it is.
-        var all = new List<string>();
+        var all = new StringBuilder();
         foreach (var name in files)
         {
             var path = Full(name);
             var (content, error) = Read(path, user);
             if (error is not null) { errors.Append($"sed: can't read {name}: {error}\n"); code = 2; continue; }
-            if (!inPlace) { all.AddRange(Lines(content!)); continue; }
-            foreach (var step in steps) step.Inside = false;
-            var edited = SedRun(steps, Lines(content!), quiet);
+            if (!inPlace)
+            {
+                // A file with no new line at its end still ends its last line before the next file begins.
+                if (all.Length > 0 && all[^1] != '\n') all.Append('\n');
+                all.Append(content);
+                continue;
+            }
+            var edited = SedRun(steps, content!, quiet);
+            // sed -i renames a new file over the old one, which a sticky folder such as /tmp allows only the owner.
+            if (Stuck(path, user))
+                return Fail(backup is null ? $"sed: cannot rename {(name.LastIndexOf('/') is var slash and >= 0 ? name[..slash] : ".")}/sed{SimMachine.Sha256(path)[..6]}: Operation not permitted"
+                    : $"sed: cannot rename {name}: Operation not permitted", 4);
             if (backup is not null && Write(path + backup, content!, user) is { } no) return Fail($"sed: cannot rename {name}: {no}", 4);
             if (Write(path, edited, user) is { } why) return Fail($"sed: couldn't edit {name}: {why}", 4);
         }
-        if (!inPlace) output.Append(SedRun(steps, all, quiet));
+        if (!inPlace) output.Append(SedRun(steps, all.ToString(), quiet));
         return new Result(output.ToString(), code, errors.ToString());
     }
 
-    private static string SedRun(List<SedStep> steps, List<string> lines, bool quiet)
+    private static string SedRun(List<SedStep> steps, string text, bool quiet)
     {
+        var lines = Lines(text);
         var output = new StringBuilder();
+        // A last line with no new line at its end is written back that way, unless something follows it.
+        var unterminated = text.Length > 0 && text[^1] != '\n';
+        // The pattern an empty one stands for: the last that was used.
+        Regex? used = null;
+        // "0,/x/" is a range that is already open before the first line.
+        foreach (var step in steps) (step.Inside, step.Left) = (step.From is { Line: 0, Last: false, Pattern: null, Again: false }, 0);
         for (var n = 0; n < lines.Count; n++)
         {
             var line = lines[n];
@@ -82,7 +102,7 @@ public sealed partial class SimCommands
             {
                 var step = steps[at];
                 if (step.Command == '}') continue;
-                if (SedSelects(step, line, n + 1, n == lines.Count - 1) == step.Negated)
+                if (SedSelects(step, line, n + 1, n == lines.Count - 1, ref used) == step.Negated)
                 {
                     if (step.Command == '{') at = step.End;
                     continue;
@@ -92,7 +112,10 @@ public sealed partial class SimCommands
                     case 'd': deleted = true; break;
                     case 'p': output.Append(line).Append('\n'); break;
                     case 'i': output.Append(step.Replacement).Append('\n'); break;
-                    case 'a': after.Append(step.Replacement).Append('\n'); break;
+                    case 'a':
+                        if (step.Ends) unterminated = false;
+                        else after.Append(step.Replacement).Append('\n');
+                        break;
                     case 'c':
                         // A range is replaced once, at its last line.
                         deleted = true;
@@ -102,7 +125,9 @@ public sealed partial class SimCommands
                     case 's':
                         var seen = 0;
                         var changed = false;
-                        line = step.Find!.Replace(line, m =>
+                        var find = used = step.Find ?? used;
+                        if (find is null) break;
+                        line = find.Replace(line, m =>
                         {
                             seen++;
                             if (seen < step.Nth || (seen > step.Nth && !step.Global)) return m.Value;
@@ -114,28 +139,50 @@ public sealed partial class SimCommands
                 }
                 if (deleted || quit) break;
             }
-            if (!deleted && !quiet) output.Append(line).Append('\n');
+            var printed = !deleted && !quiet;
+            if (printed) output.Append(line).Append('\n');
             output.Append(after);
+            if (printed && unterminated && n == lines.Count - 1 && after.Length == 0) output.Length--;
             if (quit) break;
         }
         return output.ToString();
     }
 
-    private static bool SedSelects(SedStep step, string line, int number, bool last)
+    private static bool SedSelects(SedStep step, string line, int number, bool last, ref Regex? used)
     {
-        bool Is(SedAddress a) => a.Pattern?.IsMatch(line) ?? (a.Last ? last : a.Line == number);
-        if (step.From is null) return true;
-        if (step.To is null) return Is(step.From);
-        if (step.Inside)
+        var latest = used;
+        bool Is(SedAddress a)
         {
-            // A range ends on the line that matches its second address, or at once if that line number has gone by.
-            if (step.To is { Pattern: null, Last: false } to && number >= to.Line) step.Inside = false;
-            else if (Is(step.To)) step.Inside = false;
+            if (a.Pattern is not null || a.Again) return (latest = a.Pattern ?? latest)?.IsMatch(line) ?? false;
+            return a.Last ? last : a.Line == number;
+        }
+        var selected = Selects(step);
+        used = latest;
+        return selected;
+
+        bool Selects(SedStep step)
+        {
+            if (step.From is null) return true;
+            if (step.To is null) return Is(step.From);
+            // "addr,+2" takes the two lines that follow.
+            if (step.To.Plus is { } more)
+            {
+                if (step.Left > 0) { step.Left--; return true; }
+                if (!Is(step.From)) return false;
+                step.Left = more;
+                return true;
+            }
+            if (step.Inside)
+            {
+                // A range ends on the line that matches its second address, or at once if that line number has gone by.
+                if (step.To is { Pattern: null, Again: false, Last: false } to && number >= to.Line) step.Inside = false;
+                else if (Is(step.To)) step.Inside = false;
+                return true;
+            }
+            if (!Is(step.From)) return false;
+            step.Inside = !(step.To is { Pattern: null, Again: false, Last: false } end && end.Line <= number);
             return true;
         }
-        if (!Is(step.From)) return false;
-        step.Inside = !(step.To is { Pattern: null, Last: false } end && end.Line <= number);
-        return true;
     }
 
     private static (List<SedStep> Steps, string? Problem) SedParse(string script, bool extended)
@@ -184,11 +231,14 @@ public sealed partial class SimCommands
                 while (i < script.Length && char.IsAsciiDigit(script[i])) i++;
                 return int.TryParse(script[start..i], NumberStyles.None, CultureInfo.InvariantCulture, out var line) ? new(line, false, null) : null;
             }
-            // "\#/srv#d": after a backslash any character takes the place of the slashes.
-            var other = script[i] == '\\' && i + 1 < script.Length;
-            if (script[i] != '/' && !other) return null;
-            i += other ? 2 : 1;
-            return Until(script[i - 1]) is { } pattern && Compile(pattern, false) is { } regex ? new(0, false, regex) : null;
+            // An address may choose its own mark, written after a backslash, as in \|/srv/data|d.
+            var mark = '/';
+            if (script[i] == '\\' && i + 1 < script.Length) mark = script[++i];
+            else if (script[i] != '/') return null;
+            i++;
+            if (Until(mark) is not { } pattern) return null;
+            if (pattern.Length == 0) return new(0, false, null, Again: true);
+            return Compile(pattern, false) is { } regex ? new(0, false, regex) : null;
         }
 
         while (true)
@@ -199,8 +249,20 @@ public sealed partial class SimCommands
             if (step.From is not null && i < script.Length && script[i] == ',')
             {
                 i++;
-                step.To = Address();
+                if (i < script.Length && script[i] == '+')
+                {
+                    var start = ++i;
+                    while (i < script.Length && char.IsAsciiDigit(script[i])) i++;
+                    step.To = int.TryParse(script[start..i], NumberStyles.None, CultureInfo.InvariantCulture, out var more) ? new(0, false, null, Plus: more) : null;
+                }
+                else step.To = Address();
                 if (step.To is null) return (steps, At("unexpected `,'"));
+            }
+            // Line 0 only opens a range that a pattern ends.
+            if (step.From is { Line: 0, Last: false, Pattern: null, Again: false, Plus: null } && !(step.To is { } ends && (ends.Pattern is not null || ends.Again)))
+            {
+                if (i < script.Length) i++;
+                return (steps, At("invalid usage of line address 0"));
             }
             Spaces();
             if (i < script.Length && script[i] == '!') { step.Negated = true; i++; Spaces(); }
@@ -232,18 +294,29 @@ public sealed partial class SimCommands
                     else if (flag is >= '1' and <= '9') step.Nth = flag - '0';
                     else return (steps, At("unknown option to `s'"));
                 }
-                if (Compile(find, anyCase) is not { } regex) return (steps, At("Unmatched ( or \\("));
-                step.Find = regex;
+                // An empty pattern stands for the last one used, so there is nothing to compile.
+                if (find.Length > 0)
+                {
+                    if (Compile(find, anyCase) is not { } regex) return (steps, At("Unmatched ( or \\("));
+                    step.Find = regex;
+                }
                 step.Replacement = SedReplacement(with);
             }
             else if (step.Command is 'a' or 'i' or 'c')
             {
                 // "a text", or "a\" with the text on the next line. The text runs to the end of the line.
                 Spaces();
-                if (i < script.Length && script[i] == '\\')
+                var slashed = i < script.Length && script[i] == '\\';
+                if (slashed)
                 {
                     i++;
                     if (i < script.Length && script[i] == '\n') { i++; Spaces(); }
+                }
+                if (i >= script.Length && slashed && step.Command == 'a')
+                {
+                    step.Ends = true;
+                    steps.Add(step);
+                    continue;
                 }
                 if (i >= script.Length) return (steps, At("expected \\ after a, c or i"));
                 // A backslash at the end of a line carries the text on, and \n and \t are read as GNU sed reads them.
@@ -265,7 +338,13 @@ public sealed partial class SimCommands
             steps.Add(step);
         }
         if (open.Count > 0) return (steps, At("unmatched `{'"));
-        return (steps, steps.Count == 0 ? At("no previous regular expression") : null);
+        bool Empty(SedStep s) => (s.Command == 's' && s.Find is null) || s.From is { Again: true } || s.To is { Again: true };
+        if (steps.Any(Empty) && !steps.Any(s => s.Find is not null || s.From?.Pattern is not null || s.To?.Pattern is not null))
+        {
+            i = 0;
+            return (steps, At("no previous regular expression"));
+        }
+        return (steps, null);
     }
 
     /// <summary>

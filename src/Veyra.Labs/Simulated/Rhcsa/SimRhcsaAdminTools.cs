@@ -92,7 +92,6 @@ public sealed partial class SimCommands
             "gzip" or "gunzip" or "zcat" or "bzip2" or "bunzip2" or "bzcat" or "xz" or "unxz" or "xzcat" => Compressor(command, args, stdin, user),
             "file" => CompressedKind(args, user),
             "ln" when args.Any(a => a is "--no-dereference" || (a.Length > 1 && a[0] == '-' && a[1] != '-' && a.Contains('n'))) => ReplaceLink(args, user),
-            "info" => Fail("info: the practice server has manual pages (man) and /usr/share/doc, not info pages", 127),
             "namei" => Namei(args, user),
             "stat" => PracticeStat(args, user),
             "grep" or "egrep" or "fgrep" => PracticeGrep(command, args, stdin, user),
@@ -104,9 +103,9 @@ public sealed partial class SimCommands
     // Nobody takes away a file marked i or a, anything in such a folder, or a swap file that is in use.
     private bool Stuck(string path, string user)
     {
-        if (!machine.IsRhcsa) return false;
         machine.Files.TryGetValue(path, out var file);
         machine.Files.TryGetValue(Parent(path), out var folder);
+        // chattr and swap are the practice server's; the sticky bit, as on /tmp, works everywhere.
         if (file?.Attributes.AsSpan().ContainsAny('i', 'a') == true || folder?.Attributes.AsSpan().ContainsAny('i', 'a') == true) return true;
         if (machine.ActiveSwap().Contains(path)) return true;
         return user != "root" && folder is not null && file is not null && (folder.Mode & Sticky) != 0 && folder.Owner != user && file.Owner != user;
@@ -221,8 +220,7 @@ public sealed partial class SimCommands
     private Result? ScriptOnPath(string command, List<string> args, string stdin, string user)
     {
         if (command.Contains('/') || AllNames.Contains(command)) return null;
-        var home = HomeOf(user);
-        foreach (var folder in new[] { $"{home}/.local/bin", $"{home}/bin", "/usr/local/sbin", "/usr/local/bin" })
+        foreach (var folder in SearchPath(user).Where(f => f is not ("/usr/bin" or "/usr/sbin" or "/bin" or "/sbin")))
         {
             var path = Follow(folder + "/" + command);
             if (machine.Files.TryGetValue(path, out var file) && !file.IsDirectory && Reachable(path, user) && machine.Allows(file, user, 1)

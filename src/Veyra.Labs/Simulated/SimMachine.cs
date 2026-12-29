@@ -25,7 +25,10 @@ public sealed class SimFile
     internal string Attributes = "";
 }
 
-public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory, string? Link = null, DateTime? Modified = null, string? Label = null)
+public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Link = null,
+    DateTime? Modified = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Label = null)
 {
     /// <summary>Kept on the practice server, so that hard links are still one file after a save.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -49,6 +52,10 @@ public sealed record SimState(Dictionary<string, SimFileState> Files, string[] J
     /// <summary>The other machines on the practice network.</summary>
     public Dictionary<string, SimState>? Peers { get; init; }
     public string? MachineName { get; init; }
+    /// <summary>Primary groups that usermod -g has changed. Everyone else has the group named after them.</summary>
+    public Dictionary<string, string>? PrimaryGroups { get; init; }
+    /// <summary>The backup timer as systemd last read it, which an edit does not change until daemon-reload.</summary>
+    public string? LoadedTimer { get; init; }
 }
 
 /// <summary>
@@ -105,7 +112,7 @@ public sealed partial class SimMachine
         CronRanTo = Now;
         foreach (var dir in new[] { "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/opt", "/home", "/var", "/var/log", "/var/backups", "/srv", "/usr", "/usr/local", "/usr/local/bin", "/tmp", "/root" })
             Files[dir] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
-        Files["/tmp"].Mode = Octal("777");
+        Files["/tmp"].Mode = Octal("1777");
         Files["/root"].Mode = Octal("700");
         Files[$"/home/{Learner}"] = new SimFile { IsDirectory = true, Owner = Learner, Group = Learner, Mode = Octal("750"), Modified = Now };
         Put("/etc/hostname", HostName + "\n");
@@ -144,6 +151,8 @@ public sealed partial class SimMachine
     {
         Peers = Peers.Count == 0 ? null : Peers.ToDictionary(p => p.Key, p => p.Value.Export()),
         MachineName = IsRhcsa ? Name : null,
+        PrimaryGroups = PrimaryGroups.Count == 0 ? null : new(PrimaryGroups),
+        LoadedTimer = LoadedTimer,
     };
 
     public void Import(SimState state)
@@ -178,6 +187,9 @@ public sealed partial class SimMachine
         (TimerEnabled, TimerActive, BackupFailed) = (state.TimerEnabled, state.TimerActive, state.BackupFailed);
         Units.Clear();
         foreach (var (name, unit) in state.Units ?? []) Units[name] = unit;
+        PrimaryGroups.Clear();
+        foreach (var (u, g) in state.PrimaryGroups ?? []) PrimaryGroups[u] = g;
+        LoadedTimer = state.LoadedTimer;
         NamedGroups.Clear();
         NamedGroups.UnionWith(state.NamedGroups ?? []);
         LockedUsers.Clear();

@@ -156,7 +156,10 @@ public sealed partial class SimCommands
         var there = machine.Files.ContainsKey(Follow(target));
         if (there && Keeps(how.Replacing, "cp", operands[0], target, out var kept)) return kept is null ? new Result("") : Fail(kept);
         if (Write(target, content!, user) is { } why) return Fail($"cp: cannot create regular file '{operands[1]}': {why}");
-        if (target != "/dev/null" && (!there || how.Preserve)) Carry(machine.Files[source], Follow(target), user, how.Preserve);
+        if (target == "/dev/null") return new Result("");
+        // A file made by dd or fallocate has a length but no kept bytes, so the copy is given its length too.
+        machine.Files[Follow(target)].Size = machine.Files[source].Size;
+        if (!there || how.Preserve) Carry(machine.Files[source], Follow(target), user, how.Preserve);
         return new Result("");
     }
 
@@ -308,7 +311,9 @@ public sealed partial class SimCommands
                 return new Result("");
             case "start" or "restart":
                 return verb == "start" && unit.Active ? new Result("")
-                    : StartUnit(name) ? new Result("") : Fail($"Job for {name} failed. See: journalctl -u {name}");
+                    : StartUnit(name) ? new Result("")
+                    : BadSetting(unit, name) ? Fail($"Failed to {verb} {name}: Unit {name} has a bad unit file setting.\nSee system logs and 'systemctl status {name}' for details.")
+                    : Fail($"Job for {name} failed. See: journalctl -u {name}");
             case "stop":
                 machine.Units[name] = unit with { Active = false, Failed = false };
                 return new Result("");
@@ -316,6 +321,9 @@ public sealed partial class SimCommands
                 if (SimMachine.Setting(unit, "WantedBy") is null)
                     return Fail("The unit files have no installation config (WantedBy=). This means they cannot be enabled.");
                 var enable = verb == "enable";
+                // As systemd does, enable and disable reload the units, so a new WantedBy= counts from here on.
+                machine.ReloadUnits();
+                if (!machine.Units.TryGetValue(name, out unit)) return Fail($"Failed to {verb} unit: Unit file {name} does not exist.");
                 machine.Units[name] = unit with { Enabled = enable };
                 if (flags.Contains("--now"))
                 {
@@ -350,7 +358,8 @@ public sealed partial class SimCommands
                 var shown = unit.Active ? name.EndsWith(".timer") ? "active (waiting)" : "active (running)"
                     : unit.Failed ? "failed (Result: exit-code)" : "inactive (dead)";
                 var about = SimMachine.Setting(unit, "Description") is { Length: > 0 } text ? $" - {text}" : "";
-                return new Result($"{(unit.Active ? "●" : unit.Failed ? "×" : "○")} {name}{about}\n     Loaded: loaded ({path}; {(unit.Enabled ? "enabled" : "disabled")})\n     Active: {shown}\n{MainProcess(name)}\n"
+                var loaded = BadSetting(unit, name) ? $"bad-setting (Reason: Unit {name} has a bad unit file setting.)" : $"loaded ({path}; {(unit.Enabled ? "enabled" : "disabled")})";
+                return new Result($"{(unit.Active ? "●" : unit.Failed ? "×" : "○")} {name}{about}\n     Loaded: {loaded}\n     Active: {shown}\n{MainProcess(name)}\n"
                     + Join(UnitLines(name).TakeLast(6)), unit.Active ? 0 : 3);
             default: return Fail($"Unknown command verb {verb}.");
         }
@@ -403,6 +412,9 @@ public sealed partial class SimCommands
         return minutes == 0 ? rest : seconds == 0 ? $"{minutes}min" : $"{minutes}min {rest}";
     }
 
+    private static bool BadSetting(SimUnit unit, string name) => name.EndsWith(".service", StringComparison.Ordinal)
+        && SimMachine.Setting(unit, "Type") != "oneshot" && SimMachine.ExecStarts(unit).Count > 1;
+
     /// <summary>Starts a loaded unit, and records in the journal why it could not.</summary>
     private bool StartUnit(string name)
     {
@@ -410,6 +422,12 @@ public sealed partial class SimCommands
         var oneShot = SimMachine.Setting(unit, "Type") == "oneshot";
         // A new collector process opens a new file, and the deleted one is gone with the old process.
         if (name == Collector.Unit) machine.Files.Remove(SimMachine.CollectorOutput);
+        // systemd does not load a service with several ExecStart= lines unless it is Type=oneshot.
+        if (!oneShot && name.EndsWith(".service", StringComparison.Ordinal) && SimMachine.ExecStarts(unit).Count > 1)
+        {
+            machine.Log("systemd[1]", $"{name}: Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.");
+            return false;
+        }
         var fault = name == Collector.Unit ? null : name.EndsWith(".timer") ? TimerFault(name, unit) : ServiceFault(unit, oneShot);
         machine.Units[name] = unit with { Active = fault is null && !oneShot, Failed = fault is not null };
         var label = name.Split('.')[0];
@@ -456,8 +474,8 @@ public sealed partial class SimCommands
     private string? ServiceRunFault(SimUnit unit, bool oneShot, string user)
     {
         if (!machine.UserExists(user) && user != "nobody") return $"Failed at step USER: no user named {user}";
-        var command = SimMachine.Setting(unit, "ExecStart");
-        if (string.IsNullOrEmpty(command)) return "Service lacks an ExecStart= setting.";
+        var commands = SimMachine.ExecStarts(unit);
+        if (commands.Count == 0) return "Service lacks an ExecStart= setting.";
 
         MakeUnitFolders(unit, user);
         if (SimMachine.WebServerOf(unit) is { } server)
@@ -470,6 +488,17 @@ public sealed partial class SimCommands
                 && machine.CanReach(server.Directory + "/", user) ? null : $"FileNotFoundError or PermissionError: {server.Directory}";
         }
 
+        // Several ExecStart= lines run in order, and the first that fails ends the run. A "-" lets a line fail.
+        foreach (var line in commands)
+        {
+            var mayFail = line.StartsWith('-');
+            if (ExecFault(line.TrimStart('-'), user) is { } fault && !mayFail) return fault;
+        }
+        return null;
+    }
+
+    private string? ExecFault(string command, string user)
+    {
         if (command.Contains(Runaway.Loop, StringComparison.Ordinal)) return null;
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var interpreter = words[0] is "/bin/sh" or "/bin/bash" or "/usr/bin/bash";
@@ -477,7 +506,12 @@ public sealed partial class SimCommands
         if (interpreter && words[1] == "-c") return words.Length < 3 ? "-c: option requires an argument"
             : RunAs($"sh -c {command[(command.IndexOf(" -c ", StringComparison.Ordinal) + 4)..]}", user);
         if (!interpreter && !words[0].StartsWith('/')) return $"{words[0]}: ExecStart= needs a full path.";
-        if (!interpreter && words[0] is "/bin/cp" or "/usr/bin/cp") return RunAs("cp " + string.Join(' ', words.Skip(1)), user);
+        // The everyday programs, run as the commands they are.
+        var program = words[0].StartsWith("/usr/bin/", StringComparison.Ordinal) ? words[0][9..] : words[0].StartsWith("/bin/", StringComparison.Ordinal) ? words[0][5..] : "";
+        if (program == "true") return null;
+        if (program == "false") return $"{words[0]}: exit status 1";
+        if (program is "cp" or "mv" or "rm" or "touch" or "mkdir" or "chmod" or "chown" or "echo" or "sleep" or "rsync" or "install" or "ln")
+            return RunAs($"{program} {command[words[0].Length..].Trim()}", user);
 
         var path = interpreter ? words[1] : words[0];
         if (!machine.Files.TryGetValue(path, out var script) || script.IsDirectory) return $"Failed at step EXEC spawning {path}: No such file or directory";
@@ -486,7 +520,15 @@ public sealed partial class SimCommands
         if (!interpreter && !script.Content.StartsWith("#!")) return $"Failed at step EXEC spawning {path}: Exec format error";
 
         // The same interpreter as "bash FILE", so a script that works when typed works as a service.
-        var ran = new SimScriptHost(machine, Child(), user, "", Spent).Run(script.Content);
+        // systemd starts a service in /, whatever folder "systemctl start" was typed in.
+        var shell = Child(user);
+        if (machine.IsRhcsa)
+        {
+            shell.Cwd = "/";
+            shell.SetVariables([], []);
+            shell._variables["PATH"] = ServicePath;
+        }
+        var ran = new SimScriptHost(machine, shell, user, "", Spent).Run(script.Content);
         return ran.Code == 0 ? null : ran.Error.Trim().Length > 0 ? ran.Error.Trim().Split('\n')[^1] : $"{path}: exit status {ran.Code}";
     }
 

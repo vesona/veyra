@@ -8,7 +8,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimCommands
 {
     private static readonly string[] UnitVerbs =
-        ["start", "stop", "restart", "try-restart", "reload", "enable", "disable", "is-active", "is-enabled", "is-failed", "status"];
+        ["start", "stop", "restart", "try-restart", "reload", "enable", "disable", "reenable", "is-active", "is-enabled", "is-failed", "status"];
 
     private static readonly string[] LongOptions =
         ["--all", "--failed", "--full", "--no-legend", "--no-pager", "--now", "--plain", "--property", "--quiet", "--runtime", "--signal", "--state", "--type", "--value"];
@@ -91,6 +91,7 @@ public sealed partial class SimCommands
                 ? OneUnit(["restart", operands[1]], flags, args, user) : new Result("");
         if (verb == "reload" && operands[1] is not (NetworkFaults.Unit or NetworkFaults.Unit + ".service"))
             return Fail($"Failed to reload {operands[1]}: Job type reload is not applicable for this unit. Use restart.");
+        if (verb == "reenable") return Reenable(operands, flags, args, user);
         if (operands.Count > 1 && SshUnit(verb, operands[1], user) is { } ssh) return ssh;
 
         if (DataMountUnit(verb, operands) is { } mount) return mount;
@@ -98,9 +99,31 @@ public sealed partial class SimCommands
         if (StatusOfProcess(operands, flags, args, user) is { } process) return process;
         if (FirewallUnit(operands, flags, user) is { } firewall) return firewall;
         if (OwnUnit(operands, flags, args, user) is { } own) return own with { Error = ChangedOnDisk(operands) + own.Error };
-        if (BackupUnit(operands, flags, args, user) is { } backup) return backup;
+        if (BackupUnit(operands, flags, args, user) is { } backup)
+            return backup with { Error = TimerChangedOnDisk(operands) + backup.Error };
         return LabUnit(operands, flags, args, user);
     }
+
+    /// <summary>"reenable" takes the unit's links away and makes them anew, as its [Install] section now says.</summary>
+    private Result Reenable(List<string> operands, List<string> flags, List<string> args, string user)
+    {
+        var name = WithSuffix(operands[1]);
+        if (user != "root") return Fail($"Failed to reenable {name}: Interactive authentication required.");
+        if (name is "ssh.service" or "sshd.service") return new Result("");
+        if (OneUnit(["is-enabled", name], flags, args, user) is { Output: "not-found\n" })
+            return Fail($"Failed to reenable unit: Unit file {name} does not exist.");
+        var removed = OneUnit(["is-enabled", name], flags, args, user).Output == "enabled\n"
+            ? OneUnit(["disable", name], [.. flags.Where(f => f != "--now")], args, user) : new Result("");
+        if (removed.Code != 0) return removed;
+        var made = OneUnit(["enable", name], flags, args, user);
+        return made with { Output = removed.Output + made.Output };
+    }
+
+    private string TimerChangedOnDisk(List<string> operands) =>
+        operands is [("start" or "stop" or "restart" or "status"), BackupJob.Name + ".timer"] && machine.LoadedTimer is { } read
+            && machine.Files.TryGetValue(BackupJob.TimerPath, out var file) && file.Content != read
+                ? $"Warning: The unit file, source configuration file or drop-ins of {BackupJob.Name}.timer changed on disk. Run 'systemctl daemon-reload' to reload units.\n"
+                : "";
 
     private bool IsMasked(string name) =>
         machine.Files.TryGetValue(SimMachine.UnitFolder + name, out var file) && file.Link == "/dev/null";
@@ -112,7 +135,7 @@ public sealed partial class SimCommands
         return verb switch
         {
             "start" or "restart" or "try-restart" or "reload" => Fail($"Failed to {verb} {name}: Unit {name} is masked."),
-            "enable" => Fail($"Failed to enable unit: Unit file {SimMachine.UnitFolder}{name} is masked."),
+            "enable" or "reenable" => Fail($"Failed to {verb} unit: Unit file {SimMachine.UnitFolder}{name} is masked."),
             "is-enabled" => new Result("masked\n", 1),
             "status" => new Result($"○ {name}\n     Loaded: masked (Reason: Unit {name} is masked.)\n     Active: "
                 + (machine.Units.GetValueOrDefault(name) is { Active: true } ? "active (running)\n" : "inactive (dead)\n"), 3),
@@ -220,7 +243,8 @@ public sealed partial class SimCommands
             else if (!a.StartsWith('-')) units.Add(a);
         }
         string[] known = ["Id", "Description", "LoadState", "ActiveState", "SubState", "UnitFileState"];
-        if (units is not [var given] || asked.Any(p => !known.Contains(p))) return null;
+        const string Changed = "NeedDaemonReload";
+        if (units is not [var given] || asked.Any(p => p != Changed && !known.Contains(p))) return null;
         var name = WithSuffix(given == "sshd" ? "ssh" : given);
         var unit = AllUnits().FirstOrDefault(u => u.Name == name);
         var value = args.Contains("--value");
@@ -233,6 +257,8 @@ public sealed partial class SimCommands
                 "LoadState" => unit is null ? "not-found" : "loaded",
                 "ActiveState" => unit?.Active ?? "inactive",
                 "SubState" => unit?.Sub ?? "dead",
+                // Edited on disk since systemd last read it.
+                Changed => TimerChangedOnDisk(["status", name]).Length + ChangedOnDisk(["status", name]).Length > 0 ? "yes" : "no",
                 _ => unit?.Enabled ?? "",
             };
             return value ? held : $"{property}={held}";
@@ -267,8 +293,8 @@ public sealed partial class SimCommands
         var timers = machine.Units.Where(u => u.Key.EndsWith(".timer", StringComparison.Ordinal))
             .Select(u => (Name: u.Key, u.Value.Active, When: SimMachine.Setting(u.Value, "OnCalendar") ?? ""))
             .ToList();
-        if (machine.Files.TryGetValue(BackupJob.TimerPath, out var backup))
-            timers.Add((BackupJob.Name + ".timer", machine.TimerActive, backup.Content.Contains("*-*-01 ") ? "monthly" : "daily"));
+        if (machine.Files.ContainsKey(BackupJob.TimerPath))
+            timers.Add((BackupJob.Name + ".timer", machine.TimerActive, machine.BackupTimer.Contains("*-*-01 ") || machine.BackupTimer.Contains("=monthly") ? "monthly" : "daily"));
         var rows = timers.Where(t => all || t.Active).OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
         if (rows.Count == 0) return new Result("0 timers listed.\n" + (all ? "" : "Pass --all to see loaded but inactive timers, too.\n"));
 

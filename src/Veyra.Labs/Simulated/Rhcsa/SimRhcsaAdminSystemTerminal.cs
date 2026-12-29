@@ -22,8 +22,7 @@ public sealed partial class SimTerminal
             var owner = words.Count == 4 ? words[words.IndexOf("-u") + 1] : user;
             if (words.Count == 4 && user != "root" || !_commands.Machine.UserExists(owner) || !_commands.Machine.MaySchedule(user, "cron")) return false;
             var held = _commands.Machine.Text(SimMachine.CronSpool + owner);
-            _editor = new Editor(this, "/tmp/crontab." + owner, user, held, table => _commands.EditedCrontab(table, owner));
-            _editor.Draw();
+            OpenEditor("/tmp/crontab." + owner, user, held, table => _commands.EditedCrontab(table, owner));
             return true;
         }
         if (words.Count < 2 || words[0] != "at" || words[1].StartsWith('-') || line.IndexOfAny(['|', '<', '>', ';', '&']) >= 0) return false;

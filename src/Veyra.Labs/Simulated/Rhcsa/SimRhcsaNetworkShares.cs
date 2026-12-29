@@ -21,8 +21,7 @@ public sealed partial class SimMachine
     {
         if (Files.ContainsKey(AutofsBinary)) return;
         Put(AutofsBinary, "", mode: "755");
-        Put("/etc/auto.master", "# The master map: a mount point, and the map that fills it.\n/misc\t/etc/auto.misc\n+dir:/etc/auto.master.d\n+auto.master\n");
-        Put("/etc/auto.misc", "# Entries here are relative to /misc.\ncd\t-fstype=iso9660,ro,nosuid,nodev\t:/dev/cdrom\n");
+        foreach (var map in (string[])["/etc/auto.master", "/etc/auto.misc"]) Put(map, PackageTexts[map]);
         Put("/etc/auto.master.d/.keep", "");
         Files.Remove("/etc/auto.master.d/.keep");
         DefineUnit("autofs.service", "Automounts filesystems on demand");
@@ -82,7 +81,10 @@ public sealed partial class SimMachine
     }
 
     private static SimFile Clone(SimFile file) => new()
-    { Content = file.Content, Owner = file.Owner, Group = file.Group, Mode = file.Mode, IsDirectory = file.IsDirectory, Link = file.Link, Modified = file.Modified };
+    {
+        Content = file.Content, Owner = file.Owner, Group = file.Group, Mode = file.Mode, IsDirectory = file.IsDirectory, Link = file.Link,
+        Modified = file.Modified, Label = file.Label, Size = file.Size, Attributes = file.Attributes
+    };
 
     internal bool UnmountNfs(string target)
     {
@@ -121,9 +123,8 @@ public sealed partial class SimMachine
     }
 
     /// <summary>The NFS lines of /etc/fstab, as (source, folder, options).</summary>
-    internal IEnumerable<(string Source, string Target, string Options)> NfsFstab() => (Files.GetValueOrDefault("/etc/fstab")?.Content ?? "").Split('\n')
-        .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        .Where(w => w.Length >= 3 && w[2] is "nfs" or "nfs4").Select(w => (w[0], w[1].TrimEnd('/'), w.Length > 3 ? w[3] : "defaults"));
+    internal IEnumerable<(string Source, string Target, string Options)> NfsFstab() =>
+        FstabEntries().Where(e => e.IsShare).Select(e => (e.Spec, e.Folder.TrimEnd('/'), e.Options));
 
     private static bool NfsOption(string option) => option.Split('=')[0] is "defaults" or "ro" or "rw" or "noexec" or "exec" or "nosuid" or "suid"
         or "nodev" or "dev" or "noatime" or "atime" or "relatime" or "nodiratime" or "sync" or "async" or "nofail" or "noauto" or "auto" or "_netdev"
@@ -145,16 +146,15 @@ public sealed partial class SimMachine
         }
     }
 
-    // What a start does with shares: the ones in /etc/fstab, once the network is up.
+    // What a start does with shares, once the network is up: the ones in /etc/fstab and in mount units.
     private void BootRemoteMounts()
     {
-        foreach (var (source, target, options) in NfsFstab().ToList())
-            if (!options.Split(',').Contains("noauto") && NetworkMounts().All(m => m.Target != target) && MountNfs(source, target, options) is { } why)
-                Log("mount", why);
-        foreach (var (unit, source, target, options) in NfsUnits().Where(u => IsUnitEnabled(u.Unit)).ToList())
+        var named = NfsFstab().Where(f => !f.Options.Split(',').Contains("noauto"))
+            .Concat(NfsUnits().Where(u => IsUnitEnabled(u.Unit)).Select(u => (u.Source, u.Target, u.Options)));
+        foreach (var (source, target, options) in named.ToList())
         {
-            // systemd makes the folder a mount unit names.
-            if (!Files.ContainsKey(target)) Files[target] = new SimFile { IsDirectory = true, Owner = "root", Group = "root", Mode = Octal("755"), Modified = Now };
+            // systemd makes the folder a line or a mount unit names, as it does for a disk.
+            Folder(target);
             if (NetworkMounts().All(m => m.Target != target) && MountNfs(source, target, options) is { } why) Log("mount", why);
         }
         // autofs started before the network; its mount points are made now.
@@ -318,36 +318,15 @@ public sealed partial class SimCommands
         }
     }
 
-    // mount and showmount where one share is concerned. Null leaves the rest to the disk commands.
-    private Result? ShareCommand(string command, List<string> args, string user)
+    // The folders another server shares.
+    private Result ShowExports(List<string> args)
     {
-        var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] is not ("-t" or "-o" or "-O" or "--types" or "--options"))).ToList();
-        var type = Value("-t") ?? Value("--types");
-        if (command == "showmount")
-        {
-            var host = words.FirstOrDefault() ?? "localhost";
-            if (machine.Lookup(host) is not { } found || machine.PeerAt(found.Address) is not { } server || !server.IsUnitActive("nfs-server.service"))
-                return Fail("clnt_create: RPC: Unable to receive");
-            // Listing needs more ports than NFS 4 itself, so a server whose firewall only allows nfs does not answer.
-            if (!server.FirewallLets(machine.SourceTo(found.Address)!, 20048)) return Fail("clnt_create: RPC: Unable to receive");
-            return new Result($"Export list for {host}:\n" + string.Concat((server.Files.GetValueOrDefault("/etc/exports")?.Content ?? "")
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => $"{l.Split(' ')[0]} {l.Split(' ')[^1].Split('(')[0]}\n")));
-        }
-        if (command == "mount")
-        {
-            var options = Value("-o") ?? "";
-            string source, target;
-            if (words is [var from, var to] && (type is "nfs" or "nfs4" || type is null && from.Contains(':'))) (source, target) = (from, Full(to).TrimEnd('/'));
-            else if (words is [var only] && machine.NfsFstab().FirstOrDefault(f => f.Target == Full(only).TrimEnd('/') || f.Source == only) is { Target: not null } line)
-                (source, target, options) = (line.Source, line.Target, line.Options);
-            else if (words.Count == 0 && type is "nfs" or "nfs4")
-                return new Result(string.Concat(machine.NetworkMounts().Select(m => $"{m.Source} on {m.Target} type {m.Type} ({m.Options})\n")));
-            else return null;
-            if (user != "root") return Fail($"mount: {target}: must be superuser to use mount.", 32);
-            return machine.MountNfs(source, target, options) is { } why ? Fail(why, 32) : new Result("");
-        }
-        return null;
-
-        string? Value(string option) => args.IndexOf(option) is var at and >= 0 && at + 1 < args.Count ? args[at + 1] : null;
+        var host = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "localhost";
+        if (machine.Lookup(host) is not { } found || machine.PeerAt(found.Address) is not { } server || !server.IsUnitActive("nfs-server.service"))
+            return Fail("clnt_create: RPC: Unable to receive");
+        // Listing needs more ports than NFS 4 itself, so a server whose firewall only allows nfs does not answer.
+        if (!server.FirewallLets(machine.SourceTo(found.Address)!, 20048)) return Fail("clnt_create: RPC: Unable to receive");
+        return new Result($"Export list for {host}:\n" + string.Concat((server.Files.GetValueOrDefault("/etc/exports")?.Content ?? "")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => $"{l.Split(' ')[0]} {l.Split(' ')[^1].Split('(')[0]}\n")));
     }
 }

@@ -262,7 +262,7 @@ public sealed partial class SimCommands
             if (_at + 1 >= _words.Count) return Wrong($"find: missing argument to `{option}'");
             var value = _words[_at + 1];
             _at += 2;
-            if (machine.IsRhcsa && TimeTest(option, value) is { } timed) return timed;
+            if (TimeTest(option, value) is { } timed) return timed;
             return option switch
             {
                 "-maxdepth" or "-mindepth" => Depth(option, value),

@@ -39,7 +39,10 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
     private readonly BlockingCollection<Action> _work = [];
     private readonly ConcurrentDictionary<int, Handle> _handles = new();
     private readonly ConcurrentDictionary<string, FileDescriptor> _named = new(StringComparer.Ordinal);
-    private readonly StringBuilder _output = new(), _errors = new();
+    private readonly StringBuilder _output = new(), _errors = new(), _both = new();
+
+    /// <summary>What was printed on both streams, in the order it came, as a terminal shows it.</summary>
+    public string InOrder => _both.ToString();
     private readonly Lock _printed = new();
     private int _next = 10;
     private bool _flooded;
@@ -67,7 +70,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         var running = Task.Run(() =>
         {
             _clock.Started();
-            return BashScript.RunAsync(this, source, options, _stop.Token);
+            return BashScript.RunAsync(this, ExtendedGlobs.Rewrite(source), options, _stop.Token);
         }, _stop.Token);
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
         // The time is watched from this thread, since a timer needs a free thread too.
@@ -102,7 +105,9 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 : _stop.IsCancellationRequested ? "it ran too long. Look for a loop that never ends"
                 : fault is MemoryBudgetExceededException ? "it used too much memory"
                 : "the simulated server cannot run something in it";
-            return new SimScriptRun(_output.ToString(), _errors + $"The script was stopped: {why}.\n", 1);
+            var stopped = $"The script was stopped: {why}.\n";
+            _both.Append(stopped);
+            return new SimScriptRun(_output.ToString(), _errors + stopped, 1);
         }
         finally
         {
@@ -143,12 +148,29 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 
     public Task<IReadOnlyList<CommandLookupResult>> ResolveCommandsAsync(
         IReadOnlyList<string> commandNames, ShellPath currentDirectory, IReadOnlyList<EnvironmentVariable> environment,
-        CancellationToken cancellationToken) => OnMachine<IReadOnlyList<CommandLookupResult>>(() => [.. commandNames.Select(Lookup)]);
+        CancellationToken cancellationToken) => OnMachine<IReadOnlyList<CommandLookupResult>>(() => [.. commandNames.Select(n =>
+            _machine.IsRhcsa && !n.Contains('/') && _commands.FoundIn(n, _user) is { } folder ? new CommandLookupResult.Found($"{folder}/{n}") : Lookup(n))]);
 
     private CommandLookupResult Lookup(string name) =>
         name.Contains('/') ? new CommandLookupResult.Found(name)
-        : name is "bash" or "sh" || SimCommands.AllNames.Contains(name) || _machine.IsRhcsa && SimCommands.PracticeServerNames.Contains(name) ? new CommandLookupResult.Found("/usr/bin/" + name)
+        : name is "bash" or "sh" || SimCommands.Has(_machine, name) ? new CommandLookupResult.Found("/usr/bin/" + name)
         : new CommandLookupResult.Missing();
+
+    /// <summary>The script's name and its lines, for the messages that name them as bash does.</summary>
+    public (string Name, string Body)? Script { get; init; }
+
+    // A command the server only lacks says so. Anything else is a mistake, and reads as bash's own with its line.
+    private string NotFound(string name)
+    {
+        // The practice server's prompt runs its harder lines here too, where a mistake is told as at any prompt.
+        if (Script is null && _machine.IsRhcsa) return $"bash: {name}: command not found\n";
+        if (Script is not { } script || SimCommands.Lacks(name)) return $"{name}: command not found on the simulated server\n";
+        var lines = script.Body.Split('\n');
+        var sought = name.Length > 1 && name[0] == '[' ? "[$" : name;
+        var found = Array.FindIndex(lines, l => l.Contains(name, StringComparison.Ordinal));
+        if (found < 0) found = Array.FindIndex(lines, l => l.Contains(sought, StringComparison.Ordinal));
+        return $"{script.Name}: {(found < 0 ? "" : $"line {found + 1}: ")}{name}: command not found\n";
+    }
 
     public async Task<CommandExecutionResult> RunCommandAsync(
         CommandInvocation command, CommandLaunchFailureReporting failureReporting, CancellationToken cancellationToken)
@@ -163,9 +185,12 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
                 await _stop.CancelAsync().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing)
+            var environment = _machine.IsRhcsa ? Exported(command) : null;
+            // A script may also call another one that lies in a folder on its path.
+            if (!name.Contains('/') && Lookup(name) is CommandLookupResult.Missing
+                && (environment is null || !await OnMachine(() => _commands.CanFind(name, _user, environment)).ConfigureAwait(false)))
             {
-                await Say(command.StdErr, $"{name}: command not found on the simulated server\n", cancellationToken).ConfigureAwait(false);
+                await Say(command.StdErr, NotFound(name), cancellationToken).ConfigureAwait(false);
                 return new CommandExecutionResult.Completed(127);
             }
 
@@ -186,7 +211,7 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             {
                 result = await OnMachine(() =>
                 {
-                    var ran = _commands.ScriptCommand(words, input, _user, directory);
+                    var ran = _commands.ScriptCommand(words, input, _user, directory, environment);
                     foreach (var path in filled) _machine.Files.Remove(path);
                     return ran;
                 }).ConfigureAwait(false);
@@ -201,6 +226,14 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
             foreach (var descriptor in command.DescriptorsToClose)
                 await CloseDescriptorAsync(descriptor).ConfigureAwait(false);
         }
+    }
+
+    private static List<(string Name, string Value)> Exported(CommandInvocation command)
+    {
+        var all = new List<(string Name, string Value)>();
+        foreach (var each in command.Environment)
+            if (command.TryDecodeEnvironmentVariable(each, out var name, out var value, out _)) all.Add((name, value));
+        return all;
     }
 
     // A command that names a file leaves the input alone, so that "while read" keeps its list.
@@ -352,8 +385,9 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         lock (_printed)
         {
             var to = fileDescriptor.Id == 1 ? _output : _errors;
-            to.Append(Encoding.UTF8.GetString(content.Span));
-            if (_output.Length + _errors.Length <= MostOutput) return DescriptorWriteResult.Open;
+            var printed = Encoding.UTF8.GetString(content.Span);
+            to.Append(printed);
+            if (_output.Length + _errors.Length <= MostOutput) { _both.Append(printed); return DescriptorWriteResult.Open; }
             to.Length = Math.Max(0, to.Length - content.Length);
             _flooded = true;
         }

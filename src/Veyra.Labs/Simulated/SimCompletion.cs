@@ -6,7 +6,6 @@ namespace Veyra.Labs.Simulated;
 /// </summary>
 public sealed partial class SimTerminal
 {
-    private static readonly string[] Commands = [.. SimCommands.AllNames.Concat(["clear", "exit", "history", "nano"]).Distinct().Order(StringComparer.Ordinal)];
     private static readonly string[] Verbs = ["cat", "daemon-reload", "disable", "enable", "is-active", "is-enabled", "kill", "list-timers", "list-units",
         "reset-failed", "restart", "show", "start", "status", "stop"];
 
@@ -33,7 +32,7 @@ public sealed partial class SimTerminal
         IEnumerable<string> found;
         if (_machine.IsRhcsa && PracticeCompletions(words, word, sudo) is { } practice) found = practice;
         else if (words.Count == 0 && !word.Contains('/')) found = word.Length == 0 ? []
-            : _commands.Machine.IsRhcsa ? Commands.Concat(SimCommands.PracticeServerNames).Distinct().Order(StringComparer.Ordinal) : Commands;
+            : SimCommands.CommandsOn(_commands.Machine);
         else if (words is ["systemctl"]) found = Verbs;
         else if (words is ["systemctl", ..] && !word.StartsWith('-') || words is [.., "-u"] && words[0] == "journalctl") found = UnitNames();
         else found = Paths(word, sudo);

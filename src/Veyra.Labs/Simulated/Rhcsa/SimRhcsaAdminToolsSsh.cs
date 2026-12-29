@@ -214,9 +214,12 @@ public sealed partial class SimCommands
         Result In()
         {
             target.Log("sshd-session[1311]", $"Accepted login for {remoteUser} from {AddressOf(machine)} port 50522 ssh2");
-            var shell = (target.Files.GetValueOrDefault("/etc/passwd")?.Content ?? "").Split('\n')
-                .FirstOrDefault(l => l.StartsWith(remoteUser + ":", StringComparison.Ordinal))?.Split(':')[^1] ?? "";
-            if (shell.EndsWith("nologin", StringComparison.Ordinal) || shell.EndsWith("/false", StringComparison.Ordinal))
+            // The account is looked at after the key or password is accepted, as PAM does.
+            if (target.AccountRefusal(remoteUser) is { } refused)
+                return new Result("", 255, $"{warnings}{refused}\nConnection closed by {AddressOf(target)} port 22\n");
+            if (target.PasswordDue(remoteUser) is { } due)
+                return new Result("", 1, $"{warnings}{due}\nPassword change required. Log in at the console or use su to set a new one.\n");
+            if (target.FindUser(remoteUser) is { } entry && SimMachine.IsNoLoginShell(entry.Shell))
                 return new Result("This account is currently not available.\n", 1, warnings.ToString());
             var result = then(target, remoteUser);
             return result with { Error = warnings + result.Error };
@@ -289,9 +292,9 @@ public sealed partial class SimCommands
         {
             if (command.Length > 0) return On(target, remoteUser).Run(command, remoteUser, stdin);
             if (!CanAsk) return Fail("Pseudo-terminal will not be allocated because stdin is not a terminal.\nssh: inside a script, give ssh a command to run: ssh HOST COMMAND", 255);
-            Enter(target, remoteUser);
+            var hello = Enter(target, remoteUser);
             _sshLogins[_logins.Count] = named;
-            return new Result("");
+            return hello ?? new Result("");
         });
     }
 

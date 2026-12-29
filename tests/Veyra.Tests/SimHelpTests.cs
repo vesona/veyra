@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using AwesomeAssertions;
+using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
 using Xunit;
 
@@ -21,6 +23,32 @@ public sealed class SimHelpTests
             words.Should().Contain(name);
             Run($"help {name}").Should().StartWith($"{name}: ");
         }
+    }
+
+    /// <summary>Help must not offer what the server then does not know: Ubuntu has no nmcli, and Rocky Linux no apt.</summary>
+    [Theory]
+    [InlineData(false, "nmcli", "apt")]
+    [InlineData(false, "parted", "ufw")]
+    [InlineData(true, "apt", "nmcli")]
+    [InlineData(true, "deluser", "parted")]
+    public void Help_lists_what_this_server_has(bool practiceServer, string lacks, string has)
+    {
+        SimMachine machine = new();
+        if (practiceServer)
+        {
+            machine.Apply(new StepSpec { Op = "rhcsa_server" });
+        }
+
+        SimCommands shell = new(machine) { Interactive = false };
+        string[] words = shell.Run("help").Output.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
+        words.Should().Contain(has).And.NotContain(lacks);
+        words.Where(w => w.Length > 20).Should().BeEmpty("a long name must not run into the next");
+        shell.Run($"help {has}").Output.Should().StartWith($"{has}: ");
+        shell.Run($"help {lacks}").Error.Should().Contain("no help topics match");
+        shell.Run($"type {has}").Code.Should().Be(0);
+        shell.Run($"type {lacks}").Code.Should().Be(1);
+        shell.Run(lacks).Code.Should().Be(127);
     }
 
     [Fact]

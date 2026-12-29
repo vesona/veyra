@@ -80,8 +80,45 @@ public static partial class CheckCatalog
             // Neither another thing done to the scheduler, nor the same thing done to another service.
             "ops_no_other_service" => new(Which("/usr/bin/systemctl stop cron", "/usr/bin/systemctl restart ssh"), None),
             "handbook_readable" => new($"sudo -u {LabUser.Name} bash -c '[ -r {Handbook.File} ]' && echo yes", Yes),
+            // Every command the rules list, not only the ones somebody thought to try: an editor, apt or "systemctl edit"
+            // hands out a root shell as surely as bash does.
+            "ops_only_restart" => new($"sudo -l -U {LabUser.Name}", OnlyRestart),
+            // Putting somebody in the administrators' group gives them far more than the ticket asks for.
+            "not_admin" => new($"id -nG {Account(check)}", o => o.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } groups
+                && !groups.Any(g => g is "sudo" or "admin" or "wheel" or "root")),
+            // The team reads the guide; it does not get to change it, and it stays root's.
+            "handbook_unwritable" => new($"sudo -u {LabUser.Name} bash -c '[ -w {Handbook.File} ] || [ -w {Handbook.Guides} ] || [ -w {Handbook.Folder} ]' && echo yes; "
+                + $"stat -c %U {Handbook.Folder} {Handbook.Guides} {Handbook.File}", o => Words(o) is { Length: 3 } owners && owners.All(w => w == "root")),
             "handbook_private" => new($"sudo -u nobody bash -c '[ -r {Handbook.File} ]' && echo yes", o => !Yes(o)),
             _ => null,
         };
     }
+
+    private static string[] Words(string output) => output.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+
+    private static string Account(ConditionSpec check) =>
+        check.Args.GetValueOrDefault("user", "") is var user && (user == LabUser.Name || TeamShare.People.Contains(user))
+            ? user
+            : throw new InvalidDataException($"{check.Type} needs one of the practice accounts.");
+
+    // What the team may be given: restarting the scheduler, and looking at how it is doing.
+    private static readonly string[] TeamMay =
+    [
+        "systemctl restart cron", "systemctl restart cron.service", "systemctl status cron", "systemctl status cron.service",
+    ];
+
+    /// <summary>Reads "sudo -l -U name": the indented lines after "may run", each "(who) TAG: command, command".</summary>
+    private static bool OnlyRestart(string output)
+    {
+        var lines = output.Split('\n').SkipWhile(l => !l.Contains("may run the following commands", StringComparison.Ordinal)).Skip(1);
+        var commands = lines.Where(l => l.Trim().Length > 0)
+            .SelectMany(l => SudoTags().Replace(l.Trim(), "").Split(','))
+            .Select(c => SudoTags().Replace(c.Trim(), ""))
+            .Select(c => c.StartsWith("/usr/bin/", StringComparison.Ordinal) ? c[9..] : c.StartsWith("/bin/", StringComparison.Ordinal) ? c[5..] : c)
+            .ToList();
+        return commands.Count > 0 && commands.All(TeamMay.Contains);
+    }
+
+    // The "(root)" and "NOPASSWD:" in front of a command.
+    [GeneratedRegex(@"\A(\([^)]*\)\s*)?([A-Z_]+:\s*)*")] private static partial Regex SudoTags();
 }

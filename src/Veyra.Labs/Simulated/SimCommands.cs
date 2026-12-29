@@ -14,14 +14,30 @@ public sealed partial class SimCommands(SimMachine start)
     [
         "cat", "cd", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
-        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "chsh", "visudo", "usermod", "whoami",
+        "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
         "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
-    // Worked out when asked, since the lists live in several files whose static fields start in no set order.
-    public static IReadOnlyList<string> AllNames => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+    public static IReadOnlyList<string> AllNames => UbuntuCommands.Value;
+
+    // Worked out when first asked, since the lists live in several files whose static fields start in no set order.
+    private static readonly Lazy<string[]> UbuntuCommands = new(ListUbuntuCommands);
+    private static readonly Lazy<string[]> PracticeServerCommands = new(ListPracticeServerCommands);
+
+    private static string[] ListUbuntuCommands() => [.. Names.Concat(TextNames).Concat(SystemNames).Concat(NetworkNames).Distinct().Order(StringComparer.Ordinal)];
+
+    private static string[] ListPracticeServerCommands() => [.. AllNames.Concat(PracticeServerNames).Except(UbuntuOnlyNames).Distinct().Order(StringComparer.Ordinal)];
+
+    // What Ubuntu has and Rocky Linux, and so the practice server, has not.
+    private static readonly string[] UbuntuOnlyNames = ["apt", "apt-get", "dpkg", "ufw", "netplan", "addgroup", "delgroup", "deluser"];
+
+    /// <summary>Every command one server has, in order.</summary>
+    internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
+
+    /// <summary>Whether a server has a command. A package the learner installs is not looked at.</summary>
+    internal static bool Has(SimMachine machine, string command) => Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
     internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(RhcsaGapNames).Concat(["apropos", "mandb", "whatis"]);
@@ -37,7 +53,11 @@ public sealed partial class SimCommands(SimMachine start)
     // Where "cd -" goes back to.
     private string _previous = $"/home/{SimMachine.Learner}";
 
-    public sealed record Result(string Output, int Code = 0, string Error = "");
+    public sealed record Result(string Output, int Code = 0, string Error = "")
+    {
+        /// <summary>Both streams of a script in the order they were printed, for when both reach the terminal.</summary>
+        internal string? Mixed { get; init; }
+    }
 
     private static Result Fail(string message, int code = 1) => new("", code, message + "\n");
 
@@ -64,6 +84,7 @@ public sealed partial class SimCommands(SimMachine start)
                 if (Nesting == 0 && user == SimMachine.Learner) user = User;
                 if (Nesting == 0 && _program is { } waiting) return waiting(line);
                 SyncAccountFiles();
+                if (Nesting == 0 && machine.IsRhcsa && Interactive && FirstShell() is { } hello) return After(hello, Answering(line) ?? Interpret(line, User, input));
                 return Answering(line) ?? Interpret(line, user, input);
             }
 #pragma warning disable CA1031 // Whatever was typed, the learner gets a message and the next prompt.
@@ -75,6 +96,10 @@ public sealed partial class SimCommands(SimMachine start)
             }
         }
     }
+
+    // What the login files printed comes before the answer to the first line.
+    private static Result After(Result first, Result then) => new(first.Output + then.Output, then.Code, first.Error + then.Error)
+        { Mixed = first.Output + first.Error + (then.Mixed ?? then.Output + then.Error) };
 
     private static string Explain(string command, Exception fault) => fault switch
     {
@@ -95,6 +120,8 @@ public sealed partial class SimCommands(SimMachine start)
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var code = 0;
+        // Both streams as each command of the line wrote them, so that an error stays where it happened.
+        var inOrder = new StringBuilder();
         var tokens = Tokenize(line);
         if (SyntaxError(tokens) is { } bad)
         {
@@ -115,13 +142,14 @@ public sealed partial class SimCommands(SimMachine start)
                 if (not) result = result with { Code = result.Code == 0 ? 1 : 0 };
                 output.Append(result.Output);
                 errors.Append(result.Error);
+                inOrder.Append(result.Mixed ?? result.Output + result.Error);
                 _status = code = result.Code;
             }
             // A skipped command leaves the status alone, so "a && b || c" reads left to right.
             if (i < tokens.Count) run = tokens[i].Text switch { "&&" => code == 0, "||" => code != 0, _ => true };
             start = i + 1;
         }
-        return new Result(output.ToString(), code, errors.ToString());
+        return new Result(output.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? inOrder.ToString() : null };
     }
 
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
@@ -133,6 +161,7 @@ public sealed partial class SimCommands(SimMachine start)
         {
             if (i < tokens.Count && tokens[i] is not { Operator: true, Text: "|" }) continue;
             result = Stage(tokens.GetRange(start, i - start), stdin, user, piped: i < tokens.Count);
+            if (result.Mixed is { } mixed) result = result with { Mixed = errors + mixed };
             errors += result.Error;
             stdin = result.Output;
             start = i + 1;
@@ -144,12 +173,16 @@ public sealed partial class SimCommands(SimMachine start)
     private Result Execute(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
-        var command = args[0];
+        var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
         var rest = args.Skip(1).ToList();
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         // The practice server, and Rocky Linux, answer some commands their own way.
-        if (machine.IsRhcsa) { if (Rhcsa(command, rest, stdin, user) is { } practice) return practice; }
+        if (machine.IsRhcsa)
+        {
+            if (command == args[0] && OffPath(command, user)) return Fail($"{command}: command not found", 127);
+            if (Rhcsa(command, rest, stdin, user) is { } practice) return practice;
+        }
         else if (machine.IsRocky && Rocky(command, rest, user) is { } rocky) return rocky;
         if (UnknownOptions(command, flags) is { } refused) return refused;
         if (rest is ["--help"] && ShortHelp(command) is { } help) return help;
@@ -164,7 +197,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
-                return Child().RunScript(inner, user);
+                return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);
             case "help": return Help(operands);
@@ -199,6 +232,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "groupadd": return GroupAdd(rest, user);
             case "addgroup": return rest.Count(a => !a.StartsWith('-')) == 2 ? AddUser(rest, user) : GroupAdd(rest, user);
             case "deluser": return DelUser(rest, user);
+            case "userdel" when !machine.IsRhcsa: return UserDel(rest, user);
             case "visudo": return Visudo(rest, user);
             case "getent": return Getent(operands);
 
@@ -329,10 +363,13 @@ public sealed partial class SimCommands(SimMachine start)
         if (!machine.UserExists(who)) return Fail($"id: ‘{who}’: no such user");
         if (flags.Contains("-nG") || flags.Contains("-Gn")) return new Result(string.Join(' ', machine.GroupsOf(who)) + "\n");
         if (flags.Contains("-G")) return new Result(string.Join(' ', machine.GroupsOf(who).Select(Id)) + "\n");
-        if (flags.Contains("-u") || flags.Contains("-g")) return new Result($"{Id(who)}\n");
-        if (flags.Contains("-un") || flags.Contains("-gn")) return new Result($"{who}\n");
+        var first = machine.GroupsOf(who).First();
+        if (flags.Contains("-u")) return new Result($"{Id(who)}\n");
+        if (flags.Contains("-g")) return new Result($"{Id(first)}\n");
+        if (flags.Contains("-un")) return new Result($"{who}\n");
+        if (flags.Contains("-gn")) return new Result($"{first}\n");
         var groups = string.Join(',', machine.GroupsOf(who).Select(g => $"{Id(g)}({g})"));
-        return new Result($"uid={Id(who)}({who}) gid={Id(who)}({machine.GroupsOf(who).First()}) groups={groups}\n");
+        return new Result($"uid={Id(who)}({who}) gid={Id(first)}({first}) groups={groups}\n");
     }
 
     private Result GroupsCommand(List<string> operands, string user)
@@ -352,10 +389,13 @@ public sealed partial class SimCommands(SimMachine start)
         return new Result(stdin, unwritten.Length > 0 ? 1 : 0, unwritten.ToString());
     }
 
+    /// <summary>Whether a name is a real command that the simulated server does not have.</summary>
+    internal static bool Lacks(string command) => NotSimulated.Contains(command);
+
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
         "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
-        "lastlog", "mtr", "nohup", "openssl", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
+        "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
         "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
     };
 
@@ -452,7 +492,7 @@ public sealed partial class SimCommands(SimMachine start)
             if (!Reachable(path, user) || !machine.Allows(dir, user, 2)) return "Permission denied";
             if (dir.Attributes.Contains('i')) return "Operation not permitted";
             // A setgid folder hands its group to what is made inside it.
-            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user;
+            var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : machine.PrimaryGroup(user);
             machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
             if (machine.IsRhcsa) machine.Files[path].Mode = NewMode(user, folder: false);
             return null;
@@ -496,7 +536,7 @@ public sealed partial class SimCommands(SimMachine start)
     }
 
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        .Where(k => k != directory && Parent(k) == directory).Order(StringComparer.Ordinal);
+        .Where(k => k != directory && Parent(k) == directory).Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
 
     // ---- errors and lines --------------------------------------------------------------------
 
@@ -532,5 +572,5 @@ public sealed partial class SimCommands(SimMachine start)
     private static List<string> Lines(string text) => text.Length == 0 ? [] : (text.EndsWith('\n') ? text[..^1] : text).Split('\n').ToList();
     private static string Join(IEnumerable<string> lines) => string.Concat(lines.Select(l => l + "\n"));
 
-    [GeneratedRegex(@"\A\d+(\.\d+)?[smhd]?\z")] private static partial Regex SleepTime();
+    [GeneratedRegex(@"\A(\d+(\.\d+)?[smhd]?|inf|infinity)\z")] private static partial Regex SleepTime();
 }

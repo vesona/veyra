@@ -111,6 +111,8 @@ public sealed partial class SimMachine
 
         /// <summary>The "pri=" of a swap line. The kernel uses the swap with the highest number first.</summary>
         public int? Priority => Options.Split(',').FirstOrDefault(o => o.StartsWith("pri=", StringComparison.Ordinal)) is { } set && int.TryParse(set[4..], out var number) ? number : null;
+        /// <summary>A folder that another server shares, so there is no disk behind it here.</summary>
+        public bool IsShare => Type is "nfs" or "nfs4";
     }
 
     internal List<FstabEntry> FstabEntries() =>
@@ -142,9 +144,13 @@ public sealed partial class SimMachine
     private static string? UnknownOption(FstabEntry entry) => entry.Options.Split(',').FirstOrDefault(o => !(MountOptions.Contains(o)
         || o.StartsWith("x-", StringComparison.Ordinal) || o.IndexOf('=') is var at and > 0 && ValuedOptions.Contains(o[..at])));
 
-    /// <summary>Why a filesystem entry cannot be mounted, or null when it can or has been.</summary>
-    internal string? MountEntry(FstabEntry entry)
+    /// <summary>
+    /// Mounts one entry, a disk or a share. Null when that worked, or the reason why not. At a start systemd makes a missing folder
+    /// itself, which the mount command does not (seen on Rocky 10.3).
+    /// </summary>
+    internal string? MountEntry(FstabEntry entry, bool starting = false)
     {
+        if (entry.IsShare) return MountNfs(entry.Spec, entry.Folder.TrimEnd('/'), entry.Options);
         var disks = ReadDisks();
         var device = disks.Resolve(entry.Spec);
         if (device.Length == 0) return $"mount: {entry.Folder}: can't find {entry.Spec}.";
@@ -155,6 +161,7 @@ public sealed partial class SimMachine
             return $"mount: {entry.Folder}: fsconfig system call failed: {sig.Type}: Unknown parameter '{UnknownOption(entry)}'.";
         if (sig is null || sig.Type is "swap" or "LVM2_member" || !KnownOptions(entry) || (entry.Type != "auto" && entry.Type != sig.Type))
             return $"mount: {entry.Folder}: wrong fs type, bad option, bad superblock on {DiskSet.PathOf(device)}, missing codepage or helper program, or other error.";
+        if (starting && !Files.ContainsKey(entry.Folder)) Folder(entry.Folder);
         if (Files.GetValueOrDefault(entry.Folder) is not { IsDirectory: true }) return $"mount: {entry.Folder}: mount point does not exist.";
         if (Mounted().Any(m => m.Device == device && m.Folder == entry.Folder)) return null;
         Attach(device, sig.Uuid, entry.Folder, sig.Type, entry.Options);
@@ -180,11 +187,13 @@ public sealed partial class SimMachine
         SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
         {
-            var error = entry.Type != "swap" ? MountEntry(entry) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec, entry.Priority) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
+            var error = entry.Type != "swap" ? MountEntry(entry, starting: true) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec, entry.Priority) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
             if (error is null || entry.Has("nofail")) continue;
             Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
             Log("mount", error);
             Log("systemd[1]", $"Dependency failed for {(entry.Type == "swap" ? "Swaps" : entry.Folder)}.");
+            // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
+            if (entry.Type == "swap") continue;
             Log("systemd[1]", "Dependency failed for Local File Systems.");
             SetBootStage("emergency");
         }
@@ -282,6 +291,9 @@ public sealed partial class SimMachine
         var disks = ReadDisks();
         long Number(string key) => long.Parse(args[key], CultureInfo.InvariantCulture);
         bool Between(long bytes) => bytes >= Number("min") * DiskSet.MiB && bytes <= Number("max") * DiskSet.MiB;
+        // When the task says which disk a volume group is to use.
+        bool OnDisk() => !args.TryGetValue("disk", out var disk)
+            || disks.Groups.Any(g => g.Name == args["group"] && g.Pvs.All(pv => pv.StartsWith(disk, StringComparison.Ordinal)));
         var mounted = args.ContainsKey("folder") ? Mounted().LastOrDefault(m => m.Folder == args["folder"]) : default;
         switch (type)
         {
@@ -290,9 +302,9 @@ public sealed partial class SimMachine
             case "rhcsa_storage_partition":
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_vg":
-                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent"));
+                return disks.Groups.Any(g => g.Name == args["group"] && g.ExtentMiB == Number("extent")) && OnDisk();
             case "rhcsa_storage_lv":
-                return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB);
+                return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB) && OnDisk();
             case "rhcsa_storage_lv_extents":
                 return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (_, counted) && counted.Extents == Number("extents");
             // Mounted after a restart, of the right type and, when asked, on the right volume and named in fstab as asked.

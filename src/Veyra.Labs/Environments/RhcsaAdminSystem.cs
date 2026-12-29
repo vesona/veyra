@@ -27,7 +27,8 @@ public static partial class RhcsaCatalog
     internal static string OneShotUnit(string name) =>
         $"[Unit]\nDescription={name} job\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/{name}\n\n[Install]\nWantedBy=multi-user.target\n";
 
-    internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\ndate >> /var/log/{name}.log\n";
+    // Written to the system journal, which any account may do.
+    internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\nlogger -t {name} {name}-ran\n";
 
     private static string WriteFile(string path, string content, string mode = "644") =>
         $"mkdir -p \"$(dirname {path})\"\ncat > {path} <<\"VEYRA_END\"\n{content}VEYRA_END\nchmod {mode} {path}\n";
@@ -66,7 +67,7 @@ public static partial class RhcsaCatalog
         var (name, unit, path, user) = (Arg("name"), Arg("unit"), Arg("path"), Arg("user"));
         // The process of a program, whether a shell runs its script or it is named itself. The bracket keeps grep from finding itself.
         var running = name.Length > 1 ? $"ps -eo ni=,args= | grep -E \"/usr/local/bin/[{name[0]}]{name[1..]}( |$)\"" : "";
-        var tables = $"{{ sed \"s/^/{user} /\" /var/spool/cron/{user} 2>/dev/null; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
+        var tables = $"{{ grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | sed \"s/^/{user} /\"; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
         return type switch
         {
             "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",

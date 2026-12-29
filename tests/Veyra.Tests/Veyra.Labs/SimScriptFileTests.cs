@@ -43,6 +43,11 @@ public sealed class SimScriptFileTests
     [InlineData("while true; do ls; done", "too many commands")]
     public void Stops_a_script_that_would_not_end(string script, string why) => Run(script).Error.Should().Contain(why);
 
+    // The terminal shows both streams in order, and the reason a script was stopped must be among them.
+    [Fact]
+    public void Shows_why_it_stopped_a_script_at_the_terminal() =>
+        Run("echo start; nosuch; while true; do ls; done").Mixed.Should().StartWith("start\n").And.Contain("nosuch: command not found").And.Contain("too many commands");
+
     [Fact]
     public void Never_reaches_past_the_simulated_server()
     {

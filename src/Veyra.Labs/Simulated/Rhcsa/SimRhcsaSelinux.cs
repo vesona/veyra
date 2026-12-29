@@ -57,6 +57,9 @@ public sealed partial class SimMachine
         return "default_t";
     }
 
+    /// <summary>True when the shipped policy gives some file this type.</summary>
+    internal static bool PolicyUses(string type) => Policy.Any(p => p.Type == type);
+
     /// <summary>The type a file has now.</summary>
     internal string TypeOf(string path)
     {
@@ -70,8 +73,26 @@ public sealed partial class SimMachine
         return PolicyType(path);
     }
 
-    internal string ContextOf(string path) =>
-        $"{(path.StartsWith("/home/", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal) ? "unconfined_u" : "system_u")}:object_r:{TypeOf(path)}:s0";
+    internal string ContextOf(string path) => Context(path, TypeOf(path));
+
+    /// <summary>The whole context of a file with this type.</summary>
+    internal static string Context(string path, string type) =>
+        $"{(path.StartsWith("/home/", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal) ? "unconfined_u" : "system_u")}:object_r:{type}:s0";
+
+    /// <summary>
+    /// Gives one file or folder a type. What a folder holds already keeps the type it had: only files made in it later
+    /// take the folder's. That is why restorecon and chcon need -R for a whole folder.
+    /// </summary>
+    internal void SetType(string path, string type)
+    {
+        var folder = Files[path];
+        var inside = folder.IsDirectory
+            ? Under(path).Where(f => f.Key != path && f.Value.Label is null).Select(f => (Path: f.Key, File: f.Value, Had: TypeOf(f.Key))).ToList()
+            : [];
+        folder.Label = type;
+        foreach (var (at, file, had) in inside)
+            if (TypeOf(at) != had) file.Label = had;
+    }
 
     /// <summary>Fixes the label a file and what is in it have now, before it is moved somewhere else.</summary>
     internal void KeepLabels(string root)
@@ -119,21 +140,21 @@ public sealed partial class SimMachine
         catch (RegexMatchTimeoutException) { return false; }
     }
 
-    /// <summary>Puts the expected type on one file. False when it already had it.</summary>
-    internal bool Restore(string path)
+    /// <summary>Puts the expected type on one file or folder, not on what the folder holds.</summary>
+    internal void Restore(string path)
     {
-        if (!Files.TryGetValue(path, out var file)) return false;
-        var wanted = ExpectedType(path);
-        var had = TypeOf(path);
-        file.Label = wanted;
-        return had != wanted;
+        if (Files.ContainsKey(path)) SetType(path, ExpectedType(path));
     }
 
     internal void RelabelAll()
     {
-        // Folders first, so nothing is left inheriting a label its folder is about to lose.
+        // Folders first, because a file with no label of its own shows its folder's.
         foreach (var (path, file) in Files.Where(f => f.Key.StartsWith('/') && !f.Key.StartsWith("/run/", StringComparison.Ordinal)).OrderBy(f => f.Key.Length))
-            file.Label = ExpectedType(path) is var wanted && wanted != PolicyType(path) ? wanted : null;
+        {
+            var wanted = ExpectedType(path);
+            file.Label = null;
+            if (TypeOf(path) != wanted) file.Label = wanted;
+        }
     }
 
     // ---- ports -----------------------------------------------------------------------------------
@@ -248,6 +269,8 @@ public sealed partial class SimMachine
             Put(AutoRelabel, "");
             return;
         }
+        // The kernel line wins over the configuration file.
+        if (KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         if (!Files.ContainsKey(AutoRelabel)) return;
         RelabelAll();
         Files.Remove(AutoRelabel);

@@ -32,6 +32,16 @@ public sealed partial class SimMachine
 
     internal static readonly string[] RhcsaZones = ["block", "dmz", "drop", "external", "home", "internal", "public", "trusted", "work"];
 
+    /// <summary>The stock zones and any made with --new-zone, which are in force only after a reload.</summary>
+    internal string[] FirewallZoneNames(bool permanent)
+    {
+        var folder = permanent ? PermanentZones : RuntimeZones;
+        var made = Files.Keys.Where(k => k.StartsWith(folder, StringComparison.Ordinal) && k.EndsWith(".xml", StringComparison.Ordinal)).Select(k => k[folder.Length..^4]);
+        return [.. RhcsaZones.Union(made).Order(StringComparer.Ordinal)];
+    }
+
+    internal void DeleteZone(string name) => Files.Remove(PermanentZones + name + ".xml");
+
     internal static readonly Dictionary<string, string[]> FirewallServices = new(StringComparer.Ordinal)
     {
         ["cockpit"] = ["9090/tcp"], ["dhcpv6-client"] = ["546/udp"], ["dns"] = ["53/tcp", "53/udp"], ["ftp"] = ["21/tcp"],
@@ -101,7 +111,7 @@ public sealed partial class SimMachine
     internal string? LoadFirewall()
     {
         DropFirewall();
-        foreach (var name in RhcsaZones)
+        foreach (var name in FirewallZoneNames(permanent: true))
         {
             var zone = Zone(name, permanent: true);
             SaveZone(name, zone, permanent: false);
@@ -119,9 +129,9 @@ public sealed partial class SimMachine
     private string ZoneFor(string? from, string device, bool permanent)
     {
         if (from is not null)
-            foreach (var name in RhcsaZones)
+            foreach (var name in FirewallZoneNames(permanent))
                 if (Zone(name, permanent).Sources.Any(s => SameSubnet(from, s))) return name;
-        return RhcsaZones.FirstOrDefault(n => Zone(n, permanent).Interfaces.Contains(device)) ?? PracticeZone(permanent);
+        return FirewallZoneNames(permanent).FirstOrDefault(n => Zone(n, permanent).Interfaces.Contains(device)) ?? PracticeZone(permanent);
     }
 
     /// <summary>Whether a connection from an address gets through the firewall in force. Without firewalld all do.</summary>
@@ -173,7 +183,7 @@ public sealed partial class SimMachine
         if (type == "rhcsa_network_firewall_running") return IsUnitActive("firewalld.service") && IsUnitEnabled("firewalld.service");
         var port = int.Parse(args["port"], CultureInfo.InvariantCulture);
         var from = args.GetValueOrDefault("from", "172.25.250.11");
-        var lets = IsUnitActive("firewalld.service") && FirewallLets(from, port, args.GetValueOrDefault("proto", "tcp"));
+        var lets = IsUnitActive("firewalld.service") && FirewallLets(from, port, args.GetValueOrDefault("proto", "tcp"), args.GetValueOrDefault("device", "enp1s0"));
         return type switch
         {
             "rhcsa_network_firewall_open" => lets,
@@ -196,7 +206,7 @@ public sealed partial class SimCommands
         var zoneArg = args.FirstOrDefault(a => a.StartsWith("--zone=", StringComparison.Ordinal))?[7..];
         var zoneAt = args.IndexOf("--zone");
         if (zoneAt >= 0 && zoneAt + 1 < args.Count) zoneArg = args[zoneAt + 1];
-        if (zoneArg is not null && !SimMachine.RhcsaZones.Contains(zoneArg)) return Fail($"Error: INVALID_ZONE: {zoneArg}", 112);
+        if (zoneArg is not null && !machine.FirewallZoneNames(permanent).Contains(zoneArg)) return Fail($"Error: INVALID_ZONE: {zoneArg}", 112);
         var zoneName = zoneArg ?? machine.PracticeZone(permanent);
         // firewalld takes one kind of change in a command: the same option may be repeated, two different ones may not.
         var changes = args.Select(a => a.Split('=', 2)[0])
@@ -226,7 +236,7 @@ public sealed partial class SimCommands
             }
             if (name == "--runtime-to-permanent")
             {
-                foreach (var each in SimMachine.RhcsaZones) machine.SaveZone(each, machine.Zone(each, permanent: false), permanent: true);
+                foreach (var each in machine.FirewallZoneNames(permanent: false)) machine.SaveZone(each, machine.Zone(each, permanent: false), permanent: true);
                 machine.SetDefaultZone(machine.PracticeZone(permanent: false));
                 said.Append("success\n");
                 continue;
@@ -235,7 +245,7 @@ public sealed partial class SimCommands
             if (name == "--set-default-zone")
             {
                 value ??= i + 1 < args.Count ? args[++i] : "";
-                if (!SimMachine.RhcsaZones.Contains(value)) return Fail($"Error: INVALID_ZONE: {value}", 112);
+                if (!machine.FirewallZoneNames(permanent: false).Contains(value)) return Fail($"Error: INVALID_ZONE: {value}", 112);
                 if (value == machine.PracticeZone(permanent: false)) errors.Append($"Warning: ZONE_ALREADY_SET: {value}\n");
                 machine.SetDefaultZone(value);
                 said.Append("success\n");
@@ -248,15 +258,35 @@ public sealed partial class SimCommands
                 said.Append($"{value}\n  ports: {string.Join(' ', ports)}\n  protocols: \n  source-ports: \n  modules: \n  destination: \n  includes: \n  helpers: \n");
                 continue;
             }
-            if (name == "--get-zones") { said.Append(string.Join(' ', SimMachine.RhcsaZones) + "\n"); continue; }
+            if (name == "--get-zones") { said.Append(string.Join(' ', machine.FirewallZoneNames(permanent)) + "\n"); continue; }
+            if (name is "--new-zone" or "--delete-zone")
+            {
+                value ??= i + 1 < args.Count ? args[++i] : "";
+                if (!permanent) return Fail($"usage: see firewall-cmd --help\nfirewall-cmd: error: {name} needs --permanent", 2);
+                var there = machine.FirewallZoneNames(permanent: true).Contains(value);
+                if (name == "--new-zone")
+                {
+                    if (there) return Fail($"Error: NAME_CONFLICT: new_zone(): '{value}'", 26);
+                    if (!Regex.IsMatch(value, "^[A-Za-z0-9_-]{1,17}$")) return Fail($"Error: INVALID_NAME: '{value}'", 36);
+                    machine.SaveZone(value, new PracticeFirewallZone { Target = "default" }, permanent: true);
+                }
+                else
+                {
+                    if (!there) return Fail($"Error: INVALID_ZONE: {value}", 112);
+                    if (SimMachine.RhcsaZones.Contains(value)) return Fail($"Error: BUILTIN_ZONE: '{value}' is built-in", 3);
+                    machine.DeleteZone(value);
+                }
+                said.Append("success\n");
+                continue;
+            }
             if (name == "--get-services") { said.Append(string.Join(' ', SimMachine.FirewallServices.Keys.Order()) + "\n"); continue; }
             if (name == "--get-active-zones")
             {
-                foreach (var each in SimMachine.RhcsaZones)
+                foreach (var each in machine.FirewallZoneNames(permanent: false))
                 {
                     var z = machine.Zone(each, permanent: false);
                     var on = SimMachine.Interfaces.Where(d => machine.ActiveOn(d) is not null
-                        && (z.Interfaces.Contains(d) || each == machine.PracticeZone(false) && !SimMachine.RhcsaZones.Any(o => machine.Zone(o, false).Interfaces.Contains(d)))).ToList();
+                        && (z.Interfaces.Contains(d) || each == machine.PracticeZone(false) && !machine.FirewallZoneNames(permanent: false).Any(o => machine.Zone(o, false).Interfaces.Contains(d)))).ToList();
                     if (on.Count == 0 && z.Sources.Count == 0) continue;
                     said.Append($"{each}{(each == machine.PracticeZone(false) ? " (default)" : "")}\n");
                     if (on.Count > 0) said.Append($"  interfaces: {string.Join(' ', on)}\n");
@@ -266,7 +296,7 @@ public sealed partial class SimCommands
             }
             if (name is "--list-all" or "--list-all-zones")
             {
-                foreach (var each in name == "--list-all" ? [zoneName] : SimMachine.RhcsaZones) Describe(each);
+                foreach (var each in name == "--list-all" ? [zoneName] : machine.FirewallZoneNames(permanent)) Describe(each);
                 continue;
             }
             if (name is "--list-services" or "--list-ports" or "--list-sources" or "--list-interfaces" or "--list-rich-rules")
@@ -304,7 +334,7 @@ public sealed partial class SimCommands
             else
             {
                 if (what is "source" or "interface")
-                    foreach (var other in SimMachine.RhcsaZones.Where(n => n != zoneName))
+                    foreach (var other in machine.FirewallZoneNames(permanent).Where(n => n != zoneName))
                     {
                         var z = machine.Zone(other, permanent);
                         if (!z.Of(what).Contains(value)) continue;
@@ -326,7 +356,7 @@ public sealed partial class SimCommands
             var z = machine.Zone(each, permanent);
             var isDefault = each == machine.PracticeZone(permanent);
             var on = SimMachine.Interfaces.Where(d => z.Interfaces.Contains(d)
-                || !permanent && isDefault && machine.ActiveOn(d) is not null && !SimMachine.RhcsaZones.Any(o => machine.Zone(o, false).Interfaces.Contains(d))).ToList();
+                || !permanent && isDefault && machine.ActiveOn(d) is not null && !machine.FirewallZoneNames(permanent: false).Any(o => machine.Zone(o, false).Interfaces.Contains(d))).ToList();
             var tags = new[] { isDefault ? "default" : "", !permanent && (on.Count > 0 || z.Sources.Count > 0) ? "active" : "" }.Where(t => t.Length > 0).ToList();
             said.Append($"{each}{(tags.Count > 0 ? $" ({string.Join(", ", tags)})" : "")}\n  target: {z.Target}\n  ingress-priority: 0\n  egress-priority: 0\n  icmp-block-inversion: no\n"
                 + $"  interfaces: {string.Join(' ', on)}\n  sources: {string.Join(' ', z.Sources)}\n  services: {string.Join(' ', z.Services.Order())}\n"

@@ -210,10 +210,13 @@ public static partial class CheckCatalog
             {
                 var (data, unit) = (Data(), Unit());
                 var (source, copy, held) = (BackupJob.Source(data), ProjectNames.Copy(data), "/tmp/veyra-export.held");
+                var earlier = ProjectNames.EarlierCopy(data);
                 return new($"systemctl reset-failed {unit}; sudo systemctl start {unit} && sudo cp {source} {held} && sudo truncate -s 0 {source}; "
-                    + $"sudo systemctl start {unit} || echo refused; sudo cmp -s {held} {copy} && echo kept; "
+                    // The older copy is marked, so that a job which moves the good one over it before looking is caught.
+                    + $"echo older | sudo tee {earlier} >/dev/null; "
+                    + $"sudo systemctl start {unit} || echo refused; sudo cmp -s {held} {copy} && echo kept; sudo grep -qx older {earlier} && echo untouched; "
                     + $"sudo test -s {held} && sudo cp {held} {source}; sudo rm -f {held}; sudo systemctl reset-failed {unit}",
-                    o => Words(o) is var said && said.Contains("refused") && said.Contains("kept"));
+                    o => Words(o) is var said && said.Contains("refused") && said.Contains("kept") && said.Contains("untouched"));
             }
             case "export_copy_private":
                 return new($"stat -c %a /var/backups/{Data()}", o => o.Trim() is { Length: >= 3 } m && m[^1] == '0');
@@ -221,6 +224,15 @@ public static partial class CheckCatalog
             {
                 var heading = ProjectNames.PageHeading(Team());
                 return new($"curl -s --max-time 5 http://127.0.0.1:{PortArg()}/index.html", o => o.Contains(heading, StringComparison.Ordinal));
+            }
+            case "page_from_folder":
+            {
+                const string held = "/tmp/veyra-page.held";
+                const string mark = "<!-- veyra-check -->";
+                var page = ProjectNames.LivePage;
+                return new($"sudo cp {page} {held} && echo '{mark}' | sudo tee -a {page} >/dev/null; "
+                    + $"curl -s --max-time 5 http://127.0.0.1:{PortArg()}/index.html; sudo test -s {held} && sudo cp {held} {page}; sudo rm -f {held}",
+                    o => o.Contains(mark, StringComparison.Ordinal));
             }
             // Every listener on the port is on 127.0.0.1, so no other computer can reach it.
             case "listens_locally":
@@ -266,7 +278,7 @@ public static partial class CheckCatalog
             case "unit_enabled": return new($"systemctl is-enabled {Unit()}", o => o.Trim() == "enabled");
             case "timer_unit_active": return new($"systemctl is-active {Unit()}.timer", o => o.Trim() == "active");
             case "timer_unit_enabled": return new($"systemctl is-enabled {Unit()}.timer", o => o.Trim() == "enabled");
-            case "timer_unit_daily": return new($"systemctl cat {Unit()}.timer", RunsDaily);
+            case "timer_unit_daily": return Nightly($"{Unit()}.timer");
             case "unit_not_root":
                 // DynamicUser=yes makes up an account for the service, and then User= may be left out.
                 return new($"systemctl show -p User --value {Unit()}; systemctl show -p DynamicUser --value {Unit()}", o => o.Split('\n') is [var named, var made, ..]
@@ -319,6 +331,10 @@ public static partial class CheckCatalog
         .Where(l => l != "stale").ToArray();
 
     [GeneratedRegex(@"\b200\b")] private static partial Regex Ok();
+
+    // What systemd has read, not only what is on disk: an edit without daemon-reload changes nothing yet.
+    private static CheckProbe Nightly(string timer) => new($"systemctl show -p NeedDaemonReload --value {timer}; systemctl cat {timer}",
+        o => o.TrimStart().StartsWith("no", StringComparison.Ordinal) && RunsDaily(o));
 
     /// <summary>
     /// Whether a timer runs once every day, at whatever time and however that is written. An extra run on some dates,

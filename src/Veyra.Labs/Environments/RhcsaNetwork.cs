@@ -16,7 +16,7 @@ public static partial class RhcsaCatalog
             + (args.ContainsKey("gateway") ? $" ipv4.gateway {args["gateway"]}" : "")
             + $" connection.autoconnect {args.GetValueOrDefault("autoconnect", "yes")}",
         "rhcsa_network_name" => $"hostnamectl set-hostname {args["name"]}",
-        "rhcsa_network_hosts" => $"echo {args["address"]} {args["name"]} >> /etc/hosts",
+        "rhcsa_network_hosts" => $"sed -i \"/[[:space:]]{args["name"]}\\b/d\" /etc/hosts && echo {args["address"]} {args["name"]} >> /etc/hosts",
         "rhcsa_network_zone" => "true"
             + (args.TryGetValue("service", out var s) ? $" && firewall-cmd --permanent --zone={args["zone"]} --add-service={s}" : "")
             + (args.TryGetValue("port", out var p) ? $" && firewall-cmd --permanent --zone={args["zone"]} --add-port={p}" : "")
@@ -29,7 +29,7 @@ public static partial class RhcsaCatalog
         "rhcsa_network_local_user" => $"id {args["user"]} || useradd {args["user"]}",
         "rhcsa_network_remote_user" => $"{OnPeer} \"id {args["user"]} || useradd {args["user"]}; echo {args["user"]}:redhat-lab | chpasswd\"",
         "rhcsa_network_key_setup" =>
-            $"runuser -l {args["user"]} -c \"test -f .ssh/id_ed25519 || ssh-keygen -q -N \\\"\\\" -f .ssh/id_ed25519\""
+            $"runuser -l {args["user"]} -c \"mkdir -p -m 700 .ssh && test -f .ssh/id_ed25519 || ssh-keygen -q -N \\\"\\\" -f .ssh/id_ed25519\""
             + $" && runuser -l {args["user"]} -c \"ssh-keyscan serverb >> .ssh/known_hosts\""
             + $" && k=$(cat /home/{args["user"]}/.ssh/id_ed25519.pub) && {OnPeer} \"install -d -m 700 -o {args["to"]} -g {args["to"]} /home/{args["to"]}/.ssh"
             + $" && echo $k > /home/{args["to"]}/.ssh/authorized_keys && chown {args["to"]}: /home/{args["to"]}/.ssh/authorized_keys"
@@ -58,14 +58,14 @@ public static partial class RhcsaCatalog
         "rhcsa_network_dns" => $"grep -qx \"nameserver {args["server"]}\" /etc/resolv.conf",
         "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}",
         "rhcsa_network_hostname" => $"test \"$(cat /etc/hostname)\" = {args["name"]}",
-        "rhcsa_network_resolves" => $"getent ahosts {args["name"]} | grep -qw ^{args["address"]}",
+        "rhcsa_network_resolves" => $"[ \"$(getent ahosts {args["name"]} | awk \"NR==1 {{print \\$1}}\")\" = {args["address"]} ]",
         "rhcsa_network_profile_untouched" => $"nmcli -g ipv4.addresses con show {args["name"]} | grep -qw {args["address"]}",
         "rhcsa_network_firewall_running" => "systemctl is-active -q firewalld && systemctl is-enabled -q firewalld",
         // The firewall is asked what it would do with each way in; rich rules are matched as written.
         "rhcsa_network_firewall_open" => PortOpen(args),
         "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && ! {PortOpen(args)}",
         "rhcsa_network_web" =>
-            $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/ | grep -q {args.GetValueOrDefault("page", "")}",
+            $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/{args.GetValueOrDefault("file", "")} | grep -q {args.GetValueOrDefault("page", "")}",
         "rhcsa_network_key_login" =>
             $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true\"",
         "rhcsa_network_remote_has" => $"{OnPeer} \"grep -q \\\"{args.GetValueOrDefault("text", "")}\\\" {args["path"]}\"",
@@ -89,7 +89,7 @@ public static partial class RhcsaCatalog
         var (port, from) = (args["port"], args.GetValueOrDefault("from", "172.25.250.11"));
         var proto = args.GetValueOrDefault("proto", "tcp");
         // Braces, so that what follows the last line of the program still reads as shell.
-        return $"{{ python3 - {port} {proto} {from} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n}";
+        return $"{{ python3 - {port} {proto} {from} {args.GetValueOrDefault("device", "enp1s0")} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n}";
     }
 
     private const string FirewallJudge = """
@@ -115,7 +115,7 @@ public static partial class RhcsaCatalog
             return bool(found) and any(covers(p) for p in found.group(1).split())
 
         zone = next((z for z in ask("--get-zones").split() if any(within(s) for s in ask("--zone=" + z, "--list-sources").split())), "")
-        zone = zone or ask("--get-zone-of-interface=enp1s0") or ask("--get-default-zone")
+        zone = zone or ask("--get-zone-of-interface=" + sys.argv[4]) or ask("--get-default-zone")
         rules = ask("--zone=" + zone, "--list-rich-rules").splitlines()
         for rule in sorted(rules, key=lambda r: r.endswith("accept")):
             at = re.search(r"source (NOT )?address=\"([^\"]+)\"", rule)

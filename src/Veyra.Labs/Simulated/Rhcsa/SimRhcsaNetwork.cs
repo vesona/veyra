@@ -96,6 +96,8 @@ public sealed partial class SimMachine
         .Where(p => p.StartsWith(ProfileFolder, StringComparison.Ordinal) && p.EndsWith(".nmconnection", StringComparison.Ordinal))
         .Order(StringComparer.Ordinal).Select(p => ParseKeyfile(Files[p].Content, p));
 
+    internal bool ProfileFileTaken(string id) => Files.ContainsKey($"{ProfileFolder}{id}.nmconnection");
+
     internal Dictionary<string, string>? Profile(string id) => Profiles().FirstOrDefault(p => p["connection.id"] == id || p.GetValueOrDefault("connection.uuid") == id);
 
     private static Dictionary<string, string> ParseKeyfile(string text, string path)
@@ -115,6 +117,13 @@ public sealed partial class SimMachine
             var (key, value) = (line[..at].Trim(), line[(at + 1)..].Trim());
             if (key.StartsWith("address", StringComparison.Ordinal) && key[7..].All(char.IsDigit))
             {
+                // The older form puts the gateway after the address.
+                if (value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is [var first, var gateway, ..])
+                {
+                    value = first;
+                    settings.TryAdd($"{section}.gateway", gateway);
+                }
+                else value = value.TrimEnd(';');
                 var had = settings.GetValueOrDefault($"{section}.addresses");
                 settings[$"{section}.addresses"] = had is null ? value : $"{had},{value}";
             }
@@ -275,7 +284,11 @@ public sealed partial class SimMachine
         {
             var domains = resolv.Where(w => w[0] == "search").SelectMany(w => w.Skip(1)).ToList();
             foreach (var full in name.Contains('.') ? [name] : domains.Select(d => $"{name}.{d}").ToList())
+            {
                 if (ConfigWords(LabDns).FirstOrDefault(w => w[0].Equals(full, StringComparison.OrdinalIgnoreCase)) is { } record) return (record[1], record[0]);
+                // The time servers chronyc reaches by name have an address too.
+                if (full.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase) && TimeServerAnswers(full)) return ("172.25.250.254", full);
+            }
         }
         var own = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() ?? Name;
         return name == own || name == Name ? (OwnAddresses().FirstOrDefault() ?? "127.0.0.2", own) : null;
@@ -304,7 +317,8 @@ public sealed partial class SimMachine
                 if (HostLabel(args["name"].Split('.')[0])) Name = args["name"].Split('.')[0];
                 return true;
             case "rhcsa_network_hosts":
-                Files["/etc/hosts"].Content += $"{args["address"]} {args["name"]}\n";
+                Files["/etc/hosts"].Content = string.Concat(Files["/etc/hosts"].Content.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(line => !line.Split((char[])[' ', '\t']).Contains(args["name"])).Append($"{args["address"]} {args["name"]}").Select(line => line + "\n"));
                 return true;
             case "rhcsa_network_dns_record":
                 var peer = Peers[PeerName];

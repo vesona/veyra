@@ -37,6 +37,7 @@ public sealed partial class SimCommands
         return command switch
         {
             "man" => ManPage(args),
+            "info" => machine.IsInstalled("info") ? InfoPage(args) : Fail("bash: info: command not found", 127),
             "apropos" => Apropos(args, "apropos"),
             "whatis" => Whatis(args, "whatis"),
             "mandb" => user == "root" ? new Result("") : Fail("mandb: can't write to /var/cache/man: Permission denied"),
@@ -112,6 +113,27 @@ public sealed partial class SimCommands
             }
         }
         return new Result(said.ToString(), code, errors.ToString());
+    }
+
+    // The programs that come in coreutils, whose info pages are nodes of one manual.
+    private static readonly HashSet<string> Coreutils = new(StringComparer.Ordinal)
+    {
+        "basename", "cat", "chcon", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname", "du", "echo", "env", "head", "id", "ln", "ls",
+        "md5sum", "mkdir", "mv", "nproc", "pwd", "readlink", "rm", "rmdir", "sort", "stat", "tail", "tee", "touch", "tr", "uname", "uniq", "wc", "whoami",
+    };
+
+    // info, for one program. The words under its heading are the manual page's: the practice server has no info files.
+    private Result InfoPage(List<string> args)
+    {
+        var names = args.Where(a => !a.StartsWith('-')).ToList();
+        if (names.Count == 0)
+            return new Result("File: dir,  Node: Top,  This is the top of the INFO tree.\n\nType info NAME for one program, such as info ls or info tar.\n");
+        if (names[0] == "coreutils" && names.Count > 1) names.RemoveAt(0);
+        var name = names[0];
+        var found = Pages(name, null);
+        if (found.Count == 0) return Fail($"info: No menu item '{name}' in node '(dir)Top'", 1);
+        var head = Coreutils.Contains(name) ? $"File: coreutils.info,  Node: {name} invocation,  Up: Top" : $"File: *manpages*,  Node: {name},  Up: (dir)";
+        return Read($"{head}\n\n{RhcsaManualPages.Entry("man/" + found[0].Page)}", $"/usr/share/info/{(Coreutils.Contains(name) ? "coreutils" : name)}.info.gz", $"info {name}");
     }
 
     private static bool IsSection(string word) => word.Length is 1 or 2 && char.IsAsciiDigit(word[0]);
