@@ -140,8 +140,7 @@ public sealed partial class SimMachine
 
     private void Account(string name)
     {
-        Groups.TryAdd(name, []);
-        UserShells[name] = "/bin/bash";
+        AddNetworkUser(name);
         Folder("/home/" + name, name, "700");
     }
 

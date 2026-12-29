@@ -14,7 +14,7 @@ public sealed partial class SimMachine
         switch (step.Op)
         {
             case "rhcsa_system_user":
-                Groups.TryAdd(Arg("name"), []);
+                AddNetworkUser(Arg("name"));
                 MakeFolder("/home/" + Arg("name"), Arg("name"), Arg("name"), "700");
                 return true;
             case "rhcsa_system_program":
