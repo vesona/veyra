@@ -46,6 +46,15 @@ public sealed class SimRhcsaNearMissTests
     public void Ssh_keygen_makes_the_ssh_folder_for_a_key_with_its_own_name() =>
         AsRoot("ssh-keygen -N \"\" -f ~/.ssh/jobkey", "ls ~/.ssh").Should().Contain("jobkey.pub");
 
+    [Fact]
+    public void A_runtime_mask_is_gone_after_a_restart() =>
+        AsRoot("systemctl mask --runtime --now chronyd", "systemctl is-enabled chronyd", "reboot", "sudo systemctl is-enabled chronyd").Should()
+            .MatchRegex(@"/run/systemd/system/chronyd.service[\s\S]*masked[\s\S]*\r\nenabled");
+
+    [Fact]
+    public void Getent_ahosts_lists_every_address_of_a_name() =>
+        AsRoot("echo '10.0.0.1 box' >> /etc/hosts", "echo '10.0.0.2 box' >> /etc/hosts", "getent ahostsv4 box").Should().Contain("10.0.0.1 ").And.Contain("10.0.0.2 ");
+
     /// <summary>The checks for a real server, as shell text. bash -n reads them without running anything.</summary>
     [Theory]
     [InlineData("rhcsa_accounts_sudo_only", "user=ann;commands=/usr/sbin/useradd,/usr/bin/passwd")]
@@ -53,6 +62,8 @@ public sealed class SimRhcsaNearMissTests
     [InlineData("rhcsa_accounts_umask_new", "value=0027")]
     [InlineData("rhcsa_system_file_lacks", "path=/root/a;text=one,two")]
     [InlineData("rhcsa_system_file_names", "path=/root/a;text=one")]
+    [InlineData("rhcsa_system_file_has", "path=/root/a;text=one;owner=root")]
+    [InlineData("rhcsa_depth_script_args", "path=/usr/local/bin/a")]
     [InlineData("rhcsa_system_timer", "path=/usr/local/bin/a;minutes=15;user=root")]
     [InlineData("rhcsa_network_search", "domain=lab.example;device=enp2s0")]
     [InlineData("rhcsa_network_only_address", "device=enp2s0;address=192.168.50.10/24")]

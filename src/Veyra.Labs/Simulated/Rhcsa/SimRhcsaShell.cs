@@ -202,14 +202,15 @@ public sealed partial class SimCommands
                     if (now) machine.StopUnit(name);
                     break;
                 case "mask":
+                    var folder = args.Contains("--runtime") ? SimMachine.RuntimeUnits : SimMachine.UnitFolder;
                     if (machine.Files.ContainsKey(SimMachine.UnitFolder + name) && !masked) { errors.Append($"Failed to mask unit: File '{SimMachine.UnitFolder}{name}' already exists.\n"); code = 1; break; }
                     if (now) machine.StopUnit(name);
-                    machine.Put(SimMachine.UnitFolder + name, "", "root", "root", "777");
-                    machine.Files[SimMachine.UnitFolder + name].Link = "/dev/null";
-                    said.Append($"Created symlink '{SimMachine.UnitFolder}{name}' → '/dev/null'.\n");
+                    machine.Put(folder + name, "", "root", "root", "777");
+                    machine.Files[folder + name].Link = "/dev/null";
+                    said.Append($"Created symlink '{folder}{name}' → '/dev/null'.\n");
                     break;
                 case "unmask":
-                    if (masked) { machine.Files.Remove(SimMachine.UnitFolder + name); said.Append($"Removed '{SimMachine.UnitFolder}{name}'.\n"); }
+                    if (masked) { machine.Files.Remove(SimMachine.UnitFolder + name); machine.Files.Remove(SimMachine.RuntimeUnits + name); said.Append($"Removed '{SimMachine.UnitFolder}{name}'.\n"); }
                     break;
                 case "is-active":
                     var active = machine.IsUnitActive(name);

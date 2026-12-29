@@ -40,7 +40,10 @@ public sealed partial class SimCommands
         foreach (var name in names)
             if (machine.Lookup(name) is not { } found) missing = true;
             else if (database == "hosts") said.Append($"{found.Address,-15} {found.Name}{(found.Name == name ? "" : " " + name)}\n");
-            else said.Append($"{found.Address,-15} STREAM {found.Name}\n{found.Address,-15} DGRAM  \n{found.Address,-15} RAW    \n");
+            else
+                // Every line of /etc/hosts that names the host gives an address, not only the first.
+                foreach (var address in machine.AddressesInHosts(name).DefaultIfEmpty(found.Address).Where(a => database != "ahostsv4" || !a.Contains(':')))
+                    said.Append($"{address,-15} STREAM {found.Name}\n{address,-15} DGRAM  \n{address,-15} RAW    \n");
         return new Result(said.ToString(), missing ? 2 : 0);
     }
 

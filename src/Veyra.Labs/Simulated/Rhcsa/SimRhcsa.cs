@@ -164,7 +164,10 @@ public sealed partial class SimMachine
     internal string? UnitFileOf(string name) =>
         Files.ContainsKey(UnitFolder + name) ? UnitFolder + name : Files.ContainsKey(VendorUnits + name) ? VendorUnits + name : null;
 
-    internal bool IsUnitMasked(string name) => Files.TryGetValue(UnitFolder + name, out var file) && file.Link == "/dev/null";
+    /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
+    internal const string RuntimeUnits = "/run/systemd/system/";
+
+    internal bool IsUnitMasked(string name) => new[] { UnitFolder, RuntimeUnits }.Any(f => Files.TryGetValue(f + name, out var file) && file.Link == "/dev/null");
 
     internal bool IsUnitActive(string name) => Files.ContainsKey(ActiveUnits + name);
 

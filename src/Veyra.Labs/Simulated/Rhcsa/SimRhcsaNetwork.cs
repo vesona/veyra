@@ -289,6 +289,9 @@ public sealed partial class SimMachine
         .Select(l => l.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Where(w => w.Length > 1);
 
     /// <summary>The address a name stands for: /etc/hosts first, then the DNS server, then the machine's own name.</summary>
+    internal IEnumerable<string> AddressesInHosts(string name) => ConfigWords("/etc/hosts")
+        .Where(w => w.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)).Select(w => w[0]).Distinct();
+
     internal (string Address, string Name)? Lookup(string name)
     {
         if (IPAddress.TryParse(name, out _)) return (name, name);
