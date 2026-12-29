@@ -10,7 +10,14 @@ internal sealed record SudoGrant(string RunAs, string Command, bool NoPassword, 
 /// <summary>What is wrong with a line of a sudo file, as visudo says it.</summary>
 internal sealed record SudoMistake(string Path, int Line, int Column, string Reason, string Text)
 {
-    public override string ToString() => $"{Path}:{Line}:{Column}: {Reason}\n{Text}\n{new string(' ', Math.Max(0, Column - 1))}^";
+    public override string ToString()
+    {
+        // The line under it points at the word that is wrong and runs on to its end.
+        var from = Math.Max(0, Column - 1);
+        var length = 1;
+        while (from + length < Text.Length && Text[from + length] is not (' ' or '\t' or ',')) length++;
+        return $"{Path}:{Line}:{Column}: {Reason}\n{Text}\n{new string(' ', from)}^{new string('~', length - 1)}";
+    }
 }
 
 // sudo's rules and the umask a login starts with.

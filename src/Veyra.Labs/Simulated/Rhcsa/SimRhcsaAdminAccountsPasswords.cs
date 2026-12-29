@@ -252,7 +252,7 @@ public sealed partial class SimCommands
             if (!shell.StartsWith('/')) return Fail("chsh: shell must be a full path name");
             if (!shells.Contains(shell))
             {
-                if (user != "root" || !SimMachine.IsNoLoginShell(shell)) return Fail($"chsh: \"{shell}\" does not exist");
+                if (user != "root" || !SimMachine.IsNoLoginShell(shell)) return new Result(said, 1, $"chsh: \"{shell}\" does not exist\n");
                 said += $"chsh: Warning: \"{shell}\" is not listed in /etc/shells.\n";
             }
             machine.SaveUser(account with { Shell = shell });

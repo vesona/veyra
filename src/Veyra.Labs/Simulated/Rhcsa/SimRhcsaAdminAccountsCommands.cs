@@ -264,7 +264,8 @@ public sealed partial class SimCommands
             ("append", 'a'), ("comment", 'c'), ("home", 'd'), ("move-home", 'm'), ("expiredate", 'e'), ("inactive", 'f'), ("gid", 'g'), ("groups", 'G'), ("login", 'l'),
             ("password", 'p'), ("shell", 's'), ("uid", 'u'), ("lock", 'L'), ("unlock", 'U'), ("non-unique", 'o'), ("remove", 'r'));
         if (error is not null) return BadUsage("usermod", error, usage);
-        if (operands is not [var name] || options.Count == 0) return Fail($"Usage: {usage}", 2);
+        if (operands is not [var name]) return Fail($"Usage: {usage}", 2);
+        if (options.Count == 0) return Fail($"usermod: no options\nUsage: {usage}", 2);
         var given = new Dictionary<char, string>();
         foreach (var (option, value) in options) given[option] = value;
         if ((given.ContainsKey('a') || given.ContainsKey('r')) && !given.ContainsKey('G'))
@@ -330,12 +331,12 @@ public sealed partial class SimCommands
         if (given.ContainsKey('U') && shadow.Hash.StartsWith('!'))
         {
             if (shadow.Hash.TrimStart('!').Length == 0)
-                return Fail("usermod: unlocking the user's password would result in a passwordless account.\nYou should set a password with usermod -p to unlock this user's password.");
+                return new Result("", 0, "usermod: unlocking the user's password would result in a passwordless account.\nYou should set a password with usermod -p to unlock this user's password.\n");
             shadow = shadow with { Hash = shadow.Hash[1..] };
         }
         if ((given.ContainsKey('l') || given.ContainsKey('u') || given.ContainsKey('d')) && HasSession(name))
             return Fail($"usermod: user {name} is currently used by process 1204", 8);
-        if (next == account && shadow == entry && !given.ContainsKey('G')) return new Result("usermod: no changes\n", 0, said.ToString());
+        if (next == account && shadow == entry && !given.ContainsKey('G') && !given.ContainsKey('L')) return new Result("usermod: no changes\n", 0, said.ToString());
 
         if (next != account) machine.SaveUser(next, name);
         if (shadow != entry) machine.SaveShadow(shadow, name);

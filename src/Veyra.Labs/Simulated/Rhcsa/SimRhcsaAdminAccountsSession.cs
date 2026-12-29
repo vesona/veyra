@@ -12,6 +12,9 @@ public sealed partial class SimCommands
     // Who has given their password to sudo in this terminal.
     private readonly HashSet<string> _sudoers = new(StringComparer.Ordinal);
 
+    // A restart forgets who has proved themselves.
+    private string SudoKey(string user) => $"{machine.Boots}:{user}";
+
     private int Umask(string user)
     {
         // Run as somebody else by sudo: the caller's own mask, and never looser than 022.
@@ -97,6 +100,8 @@ public sealed partial class SimCommands
             child.Cwd = login ? homeThere ? home : "/" : Cwd;
             child.KeepMask(account.Name, mask);
             var result = child.RunScript(run, account.Name);
+            // A question asked inside is answered at this terminal.
+            Pending = child.Pending;
             return new Result(said + result.Output, result.Code, warning + result.Error);
         }
         if (Nesting == 0)
@@ -159,7 +164,7 @@ public sealed partial class SimCommands
                 else if (letter == 'S') piped = true;
                 else if (letter == 'i') loginShell = true;
                 else if (letter == 's') shellOnly = true;
-                else if (letter is 'k' or 'K') { _sudoers.Remove(user); if (rest.Count == 0 && option.Length == 2) return new Result(""); }
+                else if (letter is 'k' or 'K') { _sudoers.Remove(SudoKey(user)); if (rest.Count == 0 && option.Length == 2) return new Result(""); }
                 else if (letter is not ('v' or 'E' or 'H' or 'b' or 'P')) return Fail($"sudo: invalid option -- '{letter}'");
             }
         }
@@ -213,7 +218,7 @@ public sealed partial class SimCommands
         }
 
         var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }
-            || (list || args.Contains("-v")) && grants.Any(g => g.NoPassword) || _sudoers.Contains(user);
+            || (list || args.Contains("-v")) && grants.Any(g => g.NoPassword) || _sudoers.Contains(SudoKey(user));
         Result Answer()
         {
             if (free) return Go(stdin);
@@ -223,7 +228,7 @@ public sealed partial class SimCommands
             {
                 if (machine.PasswordMatches(user, password) && machine.AccountRefusal(user) is null)
                 {
-                    _sudoers.Add(user);
+                    _sudoers.Add(SudoKey(user));
                     return Go(piped ? "" : stdin);
                 }
                 return ++tries < 3 ? Question("Sorry, try again.\n", "") : Fail("sudo: 3 incorrect password attempts");
@@ -367,7 +372,8 @@ public sealed partial class SimCommands
                 else if (given is null && file.Mode != SimMachine.Octal("440")) errors.Append($"{each}: bad permissions, should be mode 0440\n");
                 else output.Append(each).Append(": parsed OK\n");
             }
-            return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
+            // With a mistake anywhere, only the mistakes are reported.
+            return errors.Length > 0 ? new Result("", 1, errors.ToString()) : new Result(output.ToString());
         }
         PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text =>
         {
