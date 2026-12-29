@@ -1274,6 +1274,8 @@ static Veyra.Core.Definitions.ScenarioListing.operator !=(Veyra.Core.Definitions
 static Veyra.Core.Definitions.ScenarioListing.operator ==(Veyra.Core.Definitions.ScenarioListing? left, Veyra.Core.Definitions.ScenarioListing? right) -> bool
 Veyra.Core.Scenarios.RunSpecification.NaturalDays.get -> bool
 Veyra.Core.Scenarios.RunSpecification.NaturalDays.init -> void
+Veyra.Core.Scenarios.RunSpecification.RemoteWorkerStaysHome.get -> bool
+Veyra.Core.Scenarios.RunSpecification.RemoteWorkerStaysHome.init -> void
 Veyra.Core.Scenarios.StepReport.After.get -> string?
 Veyra.Core.Scenarios.StepReport.After.init -> void
 Veyra.Core.Scenarios.StepReport.Within.get -> string?

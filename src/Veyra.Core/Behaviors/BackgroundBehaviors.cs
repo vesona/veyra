@@ -38,14 +38,20 @@ internal static class BackgroundBehaviors
     }
 
     /// <summary>Plans one local day of ordinary activity. Called from a day-start callback.</summary>
-    public static void PlanDay(PlanningContext planning, WorldModel world, BehaviorSet behaviors, DateOnly date, RandomStreamKey root, SimInstant planFrom, bool natural = false)
+    public static void PlanDay(PlanningContext planning, WorldModel world, BehaviorSet behaviors, DateOnly date, RandomStreamKey root, SimInstant planFrom, bool natural = false, bool remoteWorkerStaysHome = false)
     {
         bool workday = date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !(world.Holidays?.IsHoliday(date) ?? false);
         if (workday)
         {
+            DateOnly? homeDay = world.RemoteWorkerHomeDay;
+            if (homeDay is null && remoteWorkerStaysHome && world.RdpExposed && WorksFromHome(behaviors.RemoteWorker, date, root))
+            {
+                homeDay = date;
+            }
+
             foreach (WorldAccount account in world.Accounts)
             {
-                if (account.Workstation is { } workstation && !(world.RemoteWorkerHomeDay == date && account.SamAccountName == world.RemoteWorkerAccount))
+                if (account.Workstation is { } workstation && !(homeDay == date && account.SamAccountName == world.RemoteWorkerAccount))
                 {
                     PlanWorkday(planning, world, behaviors.Employee, date, root, account, workstation, planFrom, natural ? Habits.For(world, root, date, account) : null);
                 }
@@ -155,9 +161,16 @@ internal static class BackgroundBehaviors
         Schedule(planning, logoff, planFrom, new SessionCommandAction(workstation, account.SamAccountName, SessionCommand.EndShift, string.Empty, string.Empty, null), cause);
     }
 
+    private static DeterministicRandom RemoteWorkerDay(RandomStreamKey root, DateOnly date) =>
+        DeterministicRandom.Open(root / "remote-worker" / date.DayNumber);
+
+    /// <summary>The same first draw as <see cref="PlanRemoteWorker"/>, so both agree about the day.</summary>
+    private static bool WorksFromHome(RemoteWorkerBehavior profile, DateOnly date, RandomStreamKey root) =>
+        RemoteWorkerDay(root, date).NextBoolean(profile.ProbabilityPerWorkday);
+
     private static void PlanRemoteWorker(PlanningContext planning, WorldModel world, RemoteWorkerBehavior profile, DateOnly date, RandomStreamKey root, SimInstant planFrom)
     {
-        var random = DeterministicRandom.Open(root / "remote-worker" / date.DayNumber);
+        DeterministicRandom random = RemoteWorkerDay(root, date);
         if (!random.NextBoolean(profile.ProbabilityPerWorkday))
         {
             return;
