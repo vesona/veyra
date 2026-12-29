@@ -20,7 +20,7 @@ public sealed partial class SimMachine
 
     private bool? ExamHolds(string type, IReadOnlyDictionary<string, string> args) => type switch
     {
-        RhcsaCatalog.ExamCron => CronMatches(args["user"], args["path"], Numbers(args["minutes"]), Numbers(args["hours"]), Numbers(args["days"])),
+        RhcsaCatalog.ExamCron => CronMatches(args["user"], args["path"], Numbers(args["minutes"]), Numbers(args["hours"]), WeekDays(args["days"])),
         RhcsaCatalog.ExamTimer => ActiveTimers().Where(IsUnitEnabled).Any(t => TimerTarget(t) == args["unit"]
             && UnitSettingsOf(t).GetValueOrDefault("Persistent") is "true" or "yes" or "1" or "on"
             && Triggers(t).Calendar.Any(c => c.Normal == $"*-*-* {args["at"]}:00")),
@@ -33,6 +33,13 @@ public sealed partial class SimMachine
         var said = RunAs("bash " + ExamScriptFile, "root");
         Files.Remove(ExamScriptFile);
         return said;
+    }
+
+    // "1-5" as the days of the week it stands for. Day 0 is Sunday.
+    private static Func<DateTime, bool> WeekDays(string list)
+    {
+        var days = Numbers(list);
+        return day => days.Contains((int)day.DayOfWeek);
     }
 
     // "0,20,40" or "6-18" as the numbers they stand for.

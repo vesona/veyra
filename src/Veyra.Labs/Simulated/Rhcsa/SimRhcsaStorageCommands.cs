@@ -23,9 +23,9 @@ public sealed partial class SimCommands
         switch (command)
         {
             case "lsblk": return ExamLsblk(args);
-            // Shares first: a share in /etc/fstab is mounted by its folder's name too.
-            case "mount" or "umount" when ShareCommand(command, args, user) is { } share: return share;
-            case "findmnt" when !args.Contains("nfs") && !args.Contains("nfs4"): return ExamFindmnt(args);
+            // One share at a time is the network area's, also by its folder's name from /etc/fstab.
+            case "mount" when ShareCommand(command, args, user) is { } share: return share;
+            case "findmnt": return ExamFindmnt(args);
             case "df": return ExamDf(args);
             case "free": return ExamFree(args);
             case "blkid": return user == "root" ? ExamBlkid(args) : new Result("", 2);
@@ -263,6 +263,8 @@ public sealed partial class SimCommands
             var (size, used, available) = SpaceOn(disks, m.Device);
             all.Add((DiskSet.PathOf(m.Device), m.Type, size, used, available, m.Folder));
         }
+        foreach (var path in named) machine.Automount(path + "/.");
+        foreach (var m in machine.NetworkMounts()) all.Add((m.Source, m.Type, 10_475_520, 1_258_292, 9_217_228, m.Target));
         if (named.Count > 0)
         {
             List<(string, string, long, long, long, string)> picked = [];
@@ -328,16 +330,19 @@ public sealed partial class SimCommands
     private Result ExamMountList()
     {
         var text = new StringBuilder("/dev/vda4 on / type xfs (rw,relatime,seclabel,attr2,inode64,logbufs=8,logbsize=32k,noquota)\n/dev/vda2 on /boot/efi type vfat (rw,relatime,fmask=0077)\n");
-        foreach (var m in machine.Mounted()) text.Append($"{DiskSet.PathOf(m.Device)} on {m.Folder} type {m.Type} ({ShownOptions(m.Options)})\n");
+        foreach (var m in machine.Mounted()) text.Append($"{DiskSet.PathOf(m.Device)} on {m.Folder} type {m.Type} ({ShownOptions(m.Type, m.Options)})\n");
         foreach (var m in machine.NetworkMounts()) text.Append($"{m.Source} on {m.Target} type {m.Type} ({m.Options})\n");
         return new Result(text.ToString());
     }
 
-    // The options in force: what fstab or mount -o named, after the usual ones.
-    private static string ShownOptions(string given)
+    // The options as mount and findmnt show them: what is in force, not what only says when to mount.
+    private static string ShownOptions(string type, string given)
     {
-        var named = given.Split(',').Where(o => o is not ("defaults" or "rw" or "ro" or "exec" or "suid" or "dev" or "auto" or "noauto" or "nofail" or "_netdev" or "relatime") && !o.StartsWith("x-", StringComparison.Ordinal)).ToList();
-        return string.Join(',', new[] { given.Split(',').Contains("ro") ? "ro" : "rw" }.Concat(named).Append("relatime").Append("seclabel"));
+        var options = given.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var kept = options.Where(o => o is "nosuid" or "nodev" or "noexec" or "sync" or "dirsync" or "nodiratime" or "discard");
+        var own = options.Where(o => o.Split('=')[0] is "uid" or "gid" or "umask" or "fmask" or "dmask");
+        return string.Join(',', [options.LastOrDefault(o => o is "ro" or "rw") ?? "rw", .. kept,
+            options.LastOrDefault(o => o is "noatime" or "relatime" or "strictatime") ?? "relatime", .. type == "vfat" ? own : ["seclabel"]]);
     }
 
     private Result ExamMount(List<string> args)
@@ -363,8 +368,8 @@ public sealed partial class SimCommands
         {
             var errors = new StringBuilder(string.Concat(UnreadableLines(listed).Select(n => $"mount: {table}: parse error at line {n} -- ignored\n")));
             var failed = false;
-            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type is not ("swap" or "nfs" or "nfs4") && !e.Has("noauto")))
-                if (machine.MountEntry(each) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
+            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type != "swap" && !e.Has("noauto")))
+                if ((IsShare(each) ? MountShare(each) : machine.MountEntry(each)) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
             return new Result("", failed ? 32 : 0, errors.ToString());
         }
         if (rest is [var one])
@@ -383,6 +388,11 @@ public sealed partial class SimCommands
         return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(Said(error), 32) : new Result("");
     }
 
+    private static bool IsShare(SimMachine.FstabEntry entry) => entry.Type is "nfs" or "nfs4";
+
+    private string? MountShare(SimMachine.FstabEntry entry) => machine.NetworkMounts().Any(m => m.Target == entry.Folder.TrimEnd('/')) ? null
+        : machine.MountNfs(entry.Spec, entry.Folder.TrimEnd('/'), entry.Options);
+
     private Result ExamUmount(List<string> args)
     {
         var disks = machine.ReadDisks();
@@ -390,6 +400,13 @@ public sealed partial class SimCommands
         foreach (var named in args.Where(a => !a.StartsWith('-')))
         {
             var full = Full(named);
+            var share = machine.NetworkMounts().FirstOrDefault(m => m.Source == named || m.Target == full.TrimEnd('/')).Target;
+            if (share is not null)
+            {
+                if (Cwd == share || Cwd.StartsWith(share + "/", StringComparison.Ordinal)) errors.Append($"umount.nfs4: {share}: device is busy\n");
+                else machine.UnmountNfs(share);
+                continue;
+            }
             var device = disks.Short(full);
             var at = machine.Mounted().LastOrDefault(m => m.Folder == full || (device.Length > 0 && m.Device == device));
             if (at.Folder is null) { errors.Append($"umount: {named}: not mounted.\n"); continue; }
@@ -407,6 +424,7 @@ public sealed partial class SimCommands
         bool fstab = false, headings = true;
         string[] columns = ["TARGET", "SOURCE", "FSTYPE", "OPTIONS"];
         var named = new List<string>();
+        string[]? types = null;
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -416,13 +434,15 @@ public sealed partial class SimCommands
             {
                 if (a.Contains('n')) headings = false;
                 if (a.EndsWith('o') && i + 1 < args.Count) columns = args[++i].ToUpperInvariant().Split(',');
+                else if (a.EndsWith('t') && i + 1 < args.Count) types = args[++i].Split(',');
             }
             else named.Add(a.StartsWith('/') ? Full(a) : a);
         }
         var entries = fstab
             ? SimMachine.ReadFstab(machine.Files.GetValueOrDefault(table)?.Content ?? "").Select(e => (Target: e.Folder, Source: e.Spec, Type: e.Type, Options: e.Options)).ToList()
-            : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, ShownOptions(m.Options))),
+            : [("/", "/dev/vda4", "xfs", "rw,relatime,seclabel"), .. machine.Mounted().Select(m => (m.Folder, DiskSet.PathOf(m.Device), m.Type, ShownOptions(m.Type, m.Options))),
                 .. machine.NetworkMounts().Select(m => (m.Target, m.Source, m.Type, m.Options))];
+        if (types is not null) entries = [.. entries.Where(e => types.Contains(e.Type))];
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
         if (entries.Count == 0) return new Result("", 1);
         List<string[]> rows = headings ? [columns] : [];

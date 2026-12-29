@@ -212,6 +212,9 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         if (at < words.Count && words[at] == "tar")
             return !words.Skip(at + 1).Where((a, i) => i == 0 || a.StartsWith('-')).Any(a => a.Contains('f', StringComparison.Ordinal))
                 || words.Skip(at + 1).Any(a => a == "-" || a.EndsWith("f-", StringComparison.Ordinal));
+        // "sudo -u NAME command": the name belongs to the option.
+        if (at > 1 && words[at - 1] == "-u" && at + 1 < words.Count) at++;
+        if (at < words.Count && AsksForInput(words[at], words.Skip(at + 1).ToList())) return true;
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
         if (name is "tr" or "tee" or "xargs") return true;
@@ -220,6 +223,17 @@ internal sealed class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
         if (name is "grep" or "awk" or "sed") operands = operands.Skip(1);
         return operands.All(a => a == "-" || !_machine.Files.ContainsKey(_commands.Follow(a.StartsWith('/') ? a : directory.TrimEnd('/') + "/" + a)));
     }
+
+    // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
+    private static bool AsksForInput(string name, List<string> args) => name switch
+    {
+        "crontab" => args.Count == 0 || args[^1] == "-",
+        "chpasswd" => true,
+        "fdisk" => !args.Contains("-l"),
+        "passwd" => args.Contains("--stdin"),
+        "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
+        _ => false,
+    };
 
     private async Task<string> Drain(FileDescriptor descriptor, CancellationToken cancel)
     {

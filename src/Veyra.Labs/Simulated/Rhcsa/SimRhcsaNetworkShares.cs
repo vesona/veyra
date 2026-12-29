@@ -318,7 +318,7 @@ public sealed partial class SimCommands
         }
     }
 
-    // mount, umount, findmnt, df and showmount where a share is concerned. Null leaves the rest to local disks.
+    // mount and showmount where one share is concerned. Null leaves the rest to the disk commands.
     private Result? ShareCommand(string command, List<string> args, string user)
     {
         var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] is not ("-t" or "-o" or "-O" or "--types" or "--options"))).ToList();
@@ -333,16 +333,6 @@ public sealed partial class SimCommands
             return new Result($"Export list for {host}:\n" + string.Concat((server.Files.GetValueOrDefault("/etc/exports")?.Content ?? "")
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => $"{l.Split(' ')[0]} {l.Split(' ')[^1].Split('(')[0]}\n")));
         }
-        if (command == "umount")
-        {
-            if (words is not [var what]) return null;
-            var target = machine.NetworkMounts().FirstOrDefault(m => m.Source == what).Target ?? Full(what).TrimEnd('/');
-            if (!machine.NetworkMounts().Any(m => m.Target == target)) return null;
-            if (user != "root") return Fail($"umount: {target}: must be superuser to unmount.", 32);
-            if (Cwd == target || Cwd.StartsWith(target + "/", StringComparison.Ordinal)) return Fail($"umount.nfs4: {target}: device is busy", 32);
-            machine.UnmountNfs(target);
-            return new Result("");
-        }
         if (command == "mount")
         {
             var options = Value("-o") ?? "";
@@ -350,27 +340,13 @@ public sealed partial class SimCommands
             if (words is [var from, var to] && (type is "nfs" or "nfs4" || type is null && from.Contains(':'))) (source, target) = (from, Full(to).TrimEnd('/'));
             else if (words is [var only] && machine.NfsFstab().FirstOrDefault(f => f.Target == Full(only).TrimEnd('/') || f.Source == only) is { Target: not null } line)
                 (source, target, options) = (line.Source, line.Target, line.Options);
-            else if (args is ["-a"] or ["-av"] or ["-va"])
-            {
-                var errors = new StringBuilder();
-                foreach (var f in machine.NfsFstab().ToList())
-                    if (!f.Options.Split(',').Contains("noauto") && machine.NetworkMounts().All(m => m.Target != f.Target)
-                        && user == "root" && machine.MountNfs(f.Source, f.Target, f.Options) is { } failed) errors.Append(failed + "\n");
-                return errors.Length > 0 ? new Result("", 32, errors.ToString()) : null;
-            }
             else if (words.Count == 0 && type is "nfs" or "nfs4")
                 return new Result(string.Concat(machine.NetworkMounts().Select(m => $"{m.Source} on {m.Target} type {m.Type} ({m.Options})\n")));
             else return null;
             if (user != "root") return Fail($"mount: {target}: must be superuser to use mount.", 32);
             return machine.MountNfs(source, target, options) is { } why ? Fail(why, 32) : new Result("");
         }
-        // findmnt and df about one share, or about all shares.
-        var about = words.Count == 1 ? Full(words[0]).TrimEnd('/') : null;
-        var shown = machine.NetworkMounts().Where(m => about is not null ? m.Target == about : type is "nfs" or "nfs4").ToList();
-        if (shown.Count == 0) return null;
-        return command == "findmnt"
-            ? new Result("TARGET SOURCE FSTYPE OPTIONS\n" + string.Concat(shown.Select(m => $"{m.Target} {m.Source} {m.Type} {m.Options}\n")))
-            : new Result("Filesystem                 Size  Used Avail Use% Mounted on\n" + string.Concat(shown.Select(m => $"{m.Source,-27}10G  1.2G  8.8G  12% {m.Target}\n")));
+        return null;
 
         string? Value(string option) => args.IndexOf(option) is var at and >= 0 && at + 1 < args.Count ? args[at + 1] : null;
     }

@@ -161,7 +161,7 @@ public sealed partial class SimCommands
     }
 
     private static bool IsFileType(string type) => type is "admin_home_t" or "bin_t" or "default_t" or "etc_t" or "home_root_t" or "mnt_t"
-        or "public_content_t" or "public_content_rw_t" or "ssh_home_t" or "tmp_t" or "user_home_dir_t" or "user_home_t" or "usr_t"
+        or "public_content_t" or "public_content_rw_t" or "samba_share_t" or "ssh_home_t" or "tmp_t" or "user_home_dir_t" or "user_home_t" or "usr_t"
         or "var_t" or "var_lib_t" or "var_log_t" or "var_run_t"
         || type.StartsWith("httpd_", StringComparison.Ordinal) && type.EndsWith("_t", StringComparison.Ordinal) && type != "httpd_t";
 

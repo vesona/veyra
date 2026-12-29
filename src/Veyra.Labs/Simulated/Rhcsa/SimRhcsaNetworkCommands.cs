@@ -28,7 +28,7 @@ public sealed partial class SimCommands
             "firewall-cmd" => Firewalld(args, user),
             "curl" => CurlCommand(args),
             "ss" or "netstat" => Sockets(args, user),
-            "mount" or "umount" or "findmnt" or "showmount" or "df" => ShareCommand(command, args, user),
+            "showmount" => ShareCommand(command, args, user),
             _ => null,
         };
     }
@@ -46,21 +46,26 @@ public sealed partial class SimCommands
 
     private Result? HostnameCommand(List<string> args, string user) => args switch
     {
-        [] => new Result(StaticName() + "\n"),
+        [] => new Result(RunningName() + "\n"),
         ["-s"] => new Result(machine.Name + "\n"),
-        ["-f"] => new Result((machine.Lookup(StaticName())?.Name ?? StaticName()) + "\n"),
+        ["-f"] => new Result((machine.Lookup(RunningName())?.Name ?? RunningName()) + "\n"),
         ["-I"] => new Result(string.Join(' ', machine.OwnAddresses()) + " \n"),
         _ => Fail("hostname: you must be root to change the host name. To change it for good, use hostnamectl."),
     };
 
     private string StaticName() => machine.Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() is { Length: > 0 } name ? name : "localhost";
 
+    // A name given with --transient, which is under /run and so gone after a restart.
+    private const string TransientName = "/run/veyra/hostname";
+
+    private string RunningName() => machine.Files.GetValueOrDefault(TransientName)?.Content.Trim() ?? StaticName();
+
     private Result Hostnamectl(List<string> args, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words is [] or ["status"])
             return new Result(args.Contains("--static") ? StaticName() + "\n"
-                : $" Static hostname: {StaticName()}\n       Icon name: computer-vm\n         Chassis: vm\n  Virtualization: kvm\n"
+                : $" Static hostname: {StaticName()}\n{(RunningName() == StaticName() ? "" : $"Transient hostname: {RunningName()}\n")}       Icon name: computer-vm\n         Chassis: vm\n  Virtualization: kvm\n"
                     + "Operating System: Rocky Linux 10.3 (Red Quartz)\n          Kernel: Linux 6.12.0-124.el10.x86_64\n    Architecture: x86-64\n");
         if (words is ["hostname"]) return new Result(StaticName() + "\n");
         if (words is not ["set-hostname" or "hostname", var name]) return Fail($"Unknown command verb '{words[0]}'.");
@@ -68,7 +73,10 @@ public sealed partial class SimCommands
         var label = name.Split('.')[0].ToLowerInvariant();
         if (!SimMachine.HostLabel(label) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             return Fail($"Could not set static hostname: Invalid hostname '{name}'");
-        machine.Put("/etc/hostname", name + "\n");
+        // A pretty name is only a description.
+        if (args.Contains("--pretty")) return new Result("");
+        machine.Files.Remove(TransientName);
+        machine.Put(args.Contains("--transient") ? TransientName : "/etc/hostname", name + "\n");
         machine.Rename(label);
         return new Result("");
     }

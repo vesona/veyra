@@ -91,7 +91,7 @@ public sealed partial class SimMachine
             case "rhcsa_system_tuned":
                 return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
-            case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), Numbers(Arg("days")));
+            case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), WeekDays(Arg("days")));
             case "rhcsa_system_cron_line":
                 return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
             case "rhcsa_system_at":
@@ -109,8 +109,8 @@ public sealed partial class SimMachine
         }
     }
 
-    // Day 0 is Sunday. Every line for this program together must give exactly those times.
-    private bool CronMatches(string user, string path, int[] minutes, int[] hours, int[] days)
+    // Every line for this program together must give exactly these times of day, on exactly these days.
+    private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on)
     {
         if (!IsUnitActive("crond.service") || !IsUnitEnabled("crond.service")) return false;
         var lines = CronLines().Where(l => l.User == user && l.Line.Contains(path, StringComparison.Ordinal)).Select(l => l.Line).ToList();
@@ -132,7 +132,7 @@ public sealed partial class SimMachine
                     if (due.Count > 366 * minutes.Length * hours.Length) return false;
                 }
         }
-        var wanted = Enumerable.Range(0, 364).Select(d => sunday.AddDays(d)).Where(d => days.Contains((int)d.DayOfWeek))
+        var wanted = Enumerable.Range(0, 364).Select(d => sunday.AddDays(d)).Where(on)
             .SelectMany(d => hours.SelectMany(h => minutes.Select(m => d.AddMinutes(h * 60 + m)))).ToHashSet();
         return due.SetEquals(wanted);
     }

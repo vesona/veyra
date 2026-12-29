@@ -107,6 +107,7 @@ public sealed partial class SimCommands
             : statement.StartsWith("[[", StringComparison.Ordinal) ? "[[ ]]"
             : statement.StartsWith("((", StringComparison.Ordinal) ? "(( ))"
             : statement.StartsWith('(') ? "subshells in ( )"
+            : FirstWord(statement) == "{" ? "groups in { }"
             : FunctionStart().IsMatch(bare) ? "functions"
             : HereDocument().IsMatch(bare) ? "here-documents (<<)"
             : bare.Contains("<(", StringComparison.Ordinal) ? "<( )"
