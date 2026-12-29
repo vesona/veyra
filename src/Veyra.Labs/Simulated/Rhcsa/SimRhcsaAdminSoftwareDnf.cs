@@ -244,7 +244,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder();
         var errors = new StringBuilder(warnings);
         var skipped = new List<string>();
-        var excluded = Excluded(o).ToList();
+        var excluded = (o.Set.GetValueOrDefault("excludepkgs") is { } asked ? o.Exclude.Concat(asked.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)) : Excluded(o)).ToList();
         foreach (var repo in enabled)
         {
             var cached = machine.Files.ContainsKey(CacheName(repo));

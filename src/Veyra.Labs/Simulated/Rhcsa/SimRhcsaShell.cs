@@ -79,7 +79,7 @@ public sealed partial class SimCommands
             "systemctl" => RhcsaSystemctl(args, user),
             "service" => Service(args, user),
             "httpd" or "apachectl" => WebServer(command, args, user),
-            "uname" => new Result(args.Contains("-r") ? "6.12.0-124.el10.x86_64\n" : args.Contains("-a") ? $"Linux {machine.Name} 6.12.0-124.el10.x86_64 #1 SMP x86_64 GNU/Linux\n" : "Linux\n"),
+            "uname" => Uname(args, SimMachine.Kernel, "#1 SMP PREEMPT_DYNAMIC Sat Nov 15 13:41:11 UTC 2025", "unknown"),
             _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),
             _ => null,
         };

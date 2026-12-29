@@ -143,6 +143,7 @@ public sealed partial class SimMachine
     /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
     private void StartServices()
     {
+        BootTmpfiles();
         foreach (var unit in UnitNamesOnDisk().Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
         ReadUnitsAgain();
         BootNetwork();

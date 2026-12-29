@@ -91,6 +91,7 @@ public sealed partial class SimMachine
         SetUpTimeAndTuning();
         SetUpLogs();
         SetUpSchedules();
+        SetUpTmpfiles();
     }
 
     // Called by Reboot() once the enabled units have started.
@@ -139,7 +140,7 @@ public sealed partial class SimCommands
     internal static string[] RhcsaSystemNames =>
     [
         "at", "atq", "atrm", "bg", "chronyc", "chrt", "crontab", "disown", "fg", "jobs", "journalctl", "killall", "logger", "nice",
-        "nohup", "renice", "systemd-analyze", "timedatectl", "tuned-adm",
+        "nohup", "renice", "systemd-analyze", "systemd-tmpfiles", "timedatectl", "tuned-adm",
     ];
 
     private Result? RhcsaSystem(string command, List<string> args, string stdin, string user) => command switch
@@ -167,6 +168,7 @@ public sealed partial class SimCommands
         "atq" => Atq(user),
         "atrm" => Atrm(args, user),
         "tuned-adm" => Tuned(args, user),
+        "systemd-tmpfiles" => SystemdTmpfiles(args, user),
         "timedatectl" => Timedatectl(args, user),
         "chronyc" => Chronyc(args, user),
         "systemd-analyze" => Analyze(args),

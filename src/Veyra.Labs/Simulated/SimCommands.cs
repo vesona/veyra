@@ -215,6 +215,12 @@ public sealed partial class SimCommands(SimMachine start)
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
                 return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
+                // With something in the pipe, the interpreter hands it to the first command inside that reads.
+                if (machine.IsRhcsa && stdin.Length > 0)
+                {
+                    var piped = new SimScriptHost(machine, Child(user), user, stdin, Spent).Run(inner);
+                    return new Result(piped.Output, piped.Code, piped.Error);
+                }
                 return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);

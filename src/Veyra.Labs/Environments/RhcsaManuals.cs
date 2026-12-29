@@ -18,7 +18,7 @@ public static partial class RhcsaCatalog
         // The ticket asks for exactly this size.
         "rhcsa_docs_journal_size" =>
             "b=$(systemd-analyze cat-config systemd/journald.conf | sed -n \"s/^SystemMaxUse=//p\" | tail -n1 | numfmt --from=iec) && "
-            + $"[ \"$b\" -eq $(({a["mib"]} * 1048576)) ]",
+            + $"[ \"$b\" -gt 0 ] && [ \"$b\" -{(a.ContainsKey("most") ? "le" : "eq")} $(({a["mib"]} * 1048576)) ]",
         "rhcsa_docs_time_source" =>
             // A pool line that names this one server does the same work as a server line.
             $"[ \"$(awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{ print \\$2 }}\" /etc/chrony.conf)\" = {a["server"]} ] && "

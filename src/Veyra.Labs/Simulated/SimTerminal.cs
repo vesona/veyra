@@ -31,6 +31,8 @@ public sealed class SimulatedLab : ILab
     {
         var copy = Copy();
         copy.Reboot();
+        // The boot menu waits only for a learner who lost the root password. With nobody at the screen it runs out, and the server starts.
+        if (copy.BootStage == "grub") copy.SetBootStage("");
         return copy;
     }
 
