@@ -24,7 +24,18 @@ public sealed partial class SimCommands
             ("kill", "send a signal"), ("pkill", "signal by name"), ("lsof", "open files and ports"), ("free", "memory use"), ("uptime", "time since start")]),
         ("Network", [("ip", "addresses and routes"), ("ss", "listening ports"), ("netstat", "listening ports"), ("ping", "is a host answering"), ("traceroute", "the way to a host"), ("curl", "request a page"),
             ("wget", "download"), ("dig", "ask DNS"), ("host", "name to address"), ("nslookup", "name to address"), ("resolvectl", "name resolution settings"),
-            ("hostnamectl", "the server's name"), ("nc", "test a port"), ("nft", "firewall rules"), ("ufw", "simple firewall")]),
+            ("hostnamectl", "the server's name"), ("nc", "test a port"), ("nft", "firewall rules"), ("ufw", "simple firewall"),
+            ("nmcli", "set up network connections"), ("firewall-cmd", "open and close the firewall"), ("showmount", "what a server shares"), ("automount", "mount folders when used")]),
+        ("Remote", [("ssh", "sign in to another server"), ("ssh-keygen", "make a key pair"), ("ssh-copy-id", "put your key on a server"), ("scp", "copy files to another server"), ("sftp", "move files to or from another server")]),
+        ("Disks", [("findmnt", "what is mounted where"), ("umount", "take a filesystem off"), ("blkid", "what is on each device"), ("wipefs", "remove what is on a device"),
+            ("parted", "partition a disk"), ("fdisk", "partition a disk"), ("partprobe", "reread partition tables"), ("udevadm", "wait for new devices"),
+            ("pvcreate", "prepare a volume"), ("pvs", "list physical volumes"), ("pvdisplay", "details of physical volumes"), ("pvremove", "take a physical volume off"),
+            ("vgcreate", "make a volume group"), ("vgs", "list volume groups"), ("vgdisplay", "details of volume groups"), ("vgextend", "add to a volume group"), ("vgreduce", "take from a volume group"), ("vgremove", "delete a volume group"),
+            ("lvcreate", "make a logical volume"), ("lvs", "list logical volumes"), ("lvdisplay", "details of logical volumes"), ("lvextend", "grow a logical volume"), ("lvreduce", "shrink a logical volume"), ("lvremove", "delete a logical volume"),
+            ("mkfs", "make a filesystem"), ("mkfs.xfs", "make an XFS filesystem"), ("mkfs.ext4", "make an ext4 filesystem"), ("mkfs.ext3", "make an ext3 filesystem"), ("mkfs.vfat", "make a VFAT filesystem"),
+            ("mkswap", "make swap space"), ("swapon", "turn swap on"), ("swapoff", "turn swap off"), ("xfs_growfs", "grow an XFS filesystem"), ("xfs_admin", "label an XFS filesystem"),
+            ("resize2fs", "resize an ext filesystem"), ("e2label", "label an ext filesystem"), ("tune2fs", "settings of an ext filesystem")]),
+        ("Boot", [("reboot", "restart the server"), ("grubby", "change what kernels start with"), ("grub2-mkconfig", "rebuild the boot menu")]),
         ("System", [("hostname", "show the server's name"), ("uname", "kernel and system"), ("date", "date and time"), ("lsblk", "disks"), ("mount", "what is mounted"),
             ("env", "environment variables"), ("printenv", "environment variables"), ("sleep", "wait a moment"), ("which", "where a program is"), ("type", "what a name runs"), ("man", "manual page"), ("apt", "packages"), ("apt-get", "packages")]),
         ("Shell", [("cd", "change folder"), ("pwd", "current folder"), ("echo", "print text"), ("printf", "print with a format"), ("history", "what you typed"),
@@ -89,7 +100,7 @@ public sealed partial class SimCommands
                 if (title.Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 {
                     text.Append(Heading(title)).Append('\n');
-                    foreach (var (name, does) in commands) text.Append("  ").Append(Bold(name.PadRight(13))).Append(does).Append('\n');
+                    foreach (var (name, does) in commands) text.Append("  ").Append(Bold(name.PadRight(Math.Max(13, name.Length + 1)))).Append(does).Append('\n');
                     return new Result(text.ToString());
                 }
                 if (commands.FirstOrDefault(c => c.Name == wanted) is { Name: not null } found)
