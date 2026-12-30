@@ -106,7 +106,7 @@ public sealed partial class SimMachine
         // A filesystem may be mounted in two places. The second one shows the same files.
         if (mounts.LastOrDefault(m => m.Device == device).Folder is { } first) ShareTree(first, folder);
         else MoveTree($"vol:{uuid}", folder);
-        if (!Files.ContainsKey(folder)) Files[folder] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
+        if (!Files.ContainsKey(folder)) Files[folder] = NewRoot(type);
         mounts.Add((device, folder, type, options));
         SaveMounts(mounts);
         NoteMountUnit(folder, true);
@@ -116,6 +116,18 @@ public sealed partial class SimMachine
             sig.Unchecked = true;
             WriteDisks(disks);
         }
+    }
+
+    // The top folder of a new filesystem has no SELinux label until restorecon gives it one, wherever it is mounted.
+    private SimFile NewRoot(string type = "") =>
+        new() { IsDirectory = true, Mode = Octal("755"), Modified = Now, Label = type is "vfat" or "msdos" ? "dosfs_t" : "unlabeled_t" };
+
+    // Takes a filesystem out of its folder. Labels are kept on the disk, so it has them wherever it is mounted next.
+    private void PutAway(string folder, string uuid)
+    {
+        KeepLabels(folder);
+        MoveTree(folder, $"vol:{uuid}");
+        MoveTree($"under:{folder}", folder);
     }
 
     internal void Detach(string folder)
@@ -129,9 +141,9 @@ public sealed partial class SimMachine
             // It stays mounted in the other place, which gets what is new here.
             ShareTree(folder, other);
             foreach (var path in Files.Keys.Where(p => p == folder || p.StartsWith(folder + "/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
+            MoveTree($"under:{folder}", folder);
         }
-        else MoveTree(folder, $"vol:{uuid}");
-        MoveTree($"under:{folder}", folder);
+        else PutAway(folder, uuid);
         mounts.RemoveAt(at);
         SaveMounts(mounts);
         NoteMountUnit(folder, false);
@@ -160,7 +172,7 @@ public sealed partial class SimMachine
     /// <summary>Puts a file into a filesystem that is not mounted, for a task that starts with data on a disk.</summary>
     internal void PutOnVolume(string uuid, string name, string content)
     {
-        if (!Files.ContainsKey($"vol:{uuid}")) Files[$"vol:{uuid}"] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
+        if (!Files.ContainsKey($"vol:{uuid}")) Files[$"vol:{uuid}"] = NewRoot();
         if (name.EndsWith('/')) Files[$"vol:{uuid}/{name.TrimEnd('/')}"] = new SimFile { IsDirectory = true, Mode = Octal("700"), Modified = Now };
         else if (name.Length > 0) Files[$"vol:{uuid}/{name}"] = new SimFile { Content = content, Modified = Now };
     }
@@ -241,8 +253,7 @@ public sealed partial class SimMachine
         // /run is already gone, so the table of mounts is empty. Files left in mounted places go back to their volumes first.
         foreach (var (folder, uuid) in MountedBeforeRestart())
         {
-            MoveTree(folder, $"vol:{uuid}");
-            MoveTree($"under:{folder}", folder);
+            PutAway(folder, uuid);
         }
         SaveMounts([]);
         NameDevices(ReadDisks());

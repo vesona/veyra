@@ -282,4 +282,15 @@ public sealed class SimRhcsaExamRunTests
         Root(lab, "systemctl status crond").Split("Started crond.service").Should().HaveCount(2);
         Root(lab, "journalctl -u crond").Split("Started crond.service").Length.Should().BeGreaterThan(2);
     }
+
+    [Fact]
+    public void A_new_filesystem_has_no_label_until_restorecon_and_keeps_it_on_the_disk()
+    {
+        SimulatedLab lab = Server();
+        Root(lab, "mkfs.xfs -q /dev/vdb; mkdir -p /srv/www /mnt/b; mount /dev/vdb /srv/www; echo hi > /srv/www/index.html");
+        Root(lab, "ls -dZ /srv/www /srv/www/index.html").Should().Contain("unlabeled_t:s0 /srv/www\n").And.Contain("unlabeled_t:s0 /srv/www/index.html\n");
+        Root(lab, "restorecon -R /srv/www; ls -dZ /srv/www/index.html").Should().Contain("httpd_sys_content_t");
+        Root(lab, "umount /srv/www; mount /dev/vdb /mnt/b; ls -Z /mnt/b").Should().Contain("httpd_sys_content_t");
+        Root(lab, "umount /mnt/b; ls -dZ /srv/www").Should().NotContain("unlabeled_t");
+    }
 }
