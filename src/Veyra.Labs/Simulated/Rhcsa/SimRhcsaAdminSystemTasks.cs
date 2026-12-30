@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -17,7 +18,7 @@ public sealed partial class SimMachine
                 AddRhcsaUser(Arg("name"));
                 return true;
             case "rhcsa_system_program":
-                InstallProgram(Arg("name"), Arg("kind"), Arg("start", "service"), Arg("user", "root"));
+                InstallProgram(Arg("name"), Arg("kind"), Arg("start", "service"), Arg("user", "root"), Arg("notes") == "yes");
                 return true;
             case "rhcsa_system_errors":
                 var errors = Arg("name");
@@ -25,6 +26,7 @@ public sealed partial class SimMachine
                 Put($"{UnitFolder}{errors}.service", RhcsaCatalog.OneShotUnit(errors));
                 EnableUnit(errors + ".service", true);
                 StartUnit(errors + ".service");
+                if (Arg("other").Length > 0) Note("disk-watch", RhcsaCatalog.OtherError(Arg("other")), 3);
                 return true;
             case "rhcsa_system_volatile_journal":
                 Put("/etc/systemd/journald.conf", "[Journal]\nStorage=volatile\n");
@@ -50,10 +52,10 @@ public sealed partial class SimMachine
         }
     }
 
-    private void InstallProgram(string name, string kind, string start, string user)
+    private void InstallProgram(string name, string kind, string start, string user, bool notes)
     {
         var path = ProgramFolder + name;
-        Put(path, RhcsaCatalog.ProgramScript(name, kind), mode: "755");
+        Put(path, RhcsaCatalog.ProgramScript(name, kind, notes), mode: "755");
         if (kind == "signal") MakeFolder("/var/lib/" + name, user, user);
         if (start == "service")
         {
@@ -69,6 +71,10 @@ public sealed partial class SimMachine
         }
     }
 
+    // What a program that notes its starts has written: the start of the server, and its process number.
+    private List<(string Boot, string Pid)> StartsOf(string name) =>
+        [.. Text($"/var/lib/{name}.starts").Split('\n').Select(l => l.Split(' ')).Where(w => w.Length == 2).Select(w => (w[0], w[1]))];
+
     private bool? SystemHolds(string type, IReadOnlyDictionary<string, string> args)
     {
         string Arg(string name) => args.GetValueOrDefault(name) ?? "";
@@ -76,26 +82,29 @@ public sealed partial class SimMachine
         {
             case "rhcsa_system_unit_off": return UnitFileOf(Arg("unit")) is null || IsUnitMasked(Arg("unit")) || !IsUnitActive(Arg("unit")) && !IsUnitEnabled(Arg("unit"));
             case "rhcsa_system_unit_on": return IsUnitActive(Arg("unit")) && IsUnitEnabled(Arg("unit"));
-            case "rhcsa_system_no_process": return Procs().All(p => !p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) && p.Comm != Arg("name"));
+            case "rhcsa_system_no_process": return Procs().All(p => !p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) && p.Comm != Arg("name"))
+                && (Arg("user").Length == 0 || !Files.ContainsKey(ProgramFolder + Arg("name")) || !CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("name"), StringComparison.Ordinal)));
+            case "rhcsa_system_not_restarted":
+                return StartsOf(Arg("name")) is { Count: > 0 } starts && starts.Select(s => s.Boot).Distinct().Count() == starts.Count;
             case "rhcsa_system_file_has":
-                return Text(Arg("path")).Contains(Arg("text"), StringComparison.Ordinal) && (Arg("owner").Length == 0 || Files[Arg("path")].Owner == Arg("owner"));
-            case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Arg("text").Split(',').Any(t => Text(Arg("path")).Contains(t, StringComparison.Ordinal));
+                return Text(Arg("path")).Contains(Arg("text").Replace('+', ' '), StringComparison.Ordinal) && (Arg("owner").Length == 0 || Files[Arg("path")].Owner == Arg("owner"));
+            case "rhcsa_system_file_lacks": return Files.ContainsKey(Arg("path")) && Text(Arg("path")).Length > 0 && !Arg("text").Replace('+', ' ').Split(',').Any(t => Text(Arg("path")).Contains(t, StringComparison.Ordinal));
             case "rhcsa_system_file_names":
-                return Text(Arg("path")).Split('\n', StringSplitOptions.RemoveEmptyEntries) is [var named] && named.Contains(Arg("text"), StringComparison.Ordinal);
+                return Text(Arg("path")).Split('\n', StringSplitOptions.RemoveEmptyEntries) is [var named]
+                    && Regex.IsMatch(named, $"^{RhcsaCatalog.NamesProgram(Regex.Escape(Arg("text"))).Replace("[[:space:]]", "\\s", StringComparison.Ordinal)}$", RegexOptions.None, TimeSpan.FromSeconds(1));
             case "rhcsa_system_nice":
                 var found = Procs().Where(p => p.Args.Contains(ProgramFolder + Arg("name"), StringComparison.Ordinal) || p.Comm == Arg("name")).ToList();
                 return found.Count > 0 && found.All(p => p.Nice.ToString(CultureInfo.InvariantCulture) == Arg("nice"));
             case "rhcsa_system_nice_report":
-                return Text(Arg("path")).Split('\n').Any(l => l.Contains($"new priority {Arg("nice")}", StringComparison.Ordinal)
-                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is var words && words.Contains(Arg("nice")) && l.Contains(Arg("name"), StringComparison.Ordinal)
-                    // "ps -o pid,ni": the process number and its niceness.
-                    || l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries) is [var pid, var ni] && int.TryParse(pid, out _) && ni == Arg("nice"));
+                var numbers = StartsOf(Arg("name")).Select(s => s.Pid).ToHashSet();
+                return Text(Arg("path")).Split('\n').Select(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+                    .Any(words => words.Any(numbers.Contains) && words.Contains(Arg("nice")));
             case "rhcsa_system_tuned":
-                return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == Arg("profile");
+                return IsUnitActive("tuned.service") && IsUnitEnabled("tuned.service") && Text("/run/veyra/tuned").Trim() == (Arg("profile") == "recommended" ? RecommendedProfile : Arg("profile"));
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
             case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), WeekDays(Arg("days")));
             case "rhcsa_system_cron_line":
-                return CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
+                return (Arg("runs") != "yes" || IsUnitActive("crond.service") && IsUnitEnabled("crond.service")) && CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
             case "rhcsa_system_at":
                 bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time") && (commands.Contains(Arg("path"), StringComparison.Ordinal)
                     || string.Join('\n', Text(Arg("path")).Split('\n').Where(l => !l.StartsWith("#!", StringComparison.Ordinal))).Trim() is { Length: > 0 } body && commands.Contains(body, StringComparison.Ordinal));

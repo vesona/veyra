@@ -28,10 +28,11 @@ public sealed partial class SimCommands
         "user" or "euser" => ("USER", false, p => p.User),
         "uid" or "euid" => ("UID", true, p => $"{Id(p.User)}"),
         "group" => ("GROUP", false, p => p.User),
-        "ni" or "nice" => ("NI", true, p => $"{p.Nice}"),
-        "pri" => ("PRI", true, p => $"{19 - p.Nice}"),
-        "cls" or "class" or "policy" => ("CLS", true, _ => "TS"),
-        "rtprio" => ("RTPRIO", true, _ => "-"),
+        // The nice value does not count for a real-time process, so ps leaves it out.
+        "ni" or "nice" => ("NI", true, p => p.RealTime > 0 ? "-" : $"{p.Nice}"),
+        "pri" => ("PRI", true, p => $"{(p.RealTime > 0 ? 40 + p.RealTime : 19 - p.Nice)}"),
+        "cls" or "class" or "policy" => ("CLS", true, p => p.Policy switch { "FIFO" => "FF", "RR" => "RR", "BATCH" => "B", "IDLE" => "IDL", _ => "TS" }),
+        "rtprio" => ("RTPRIO", true, p => p.RealTime > 0 ? $"{p.RealTime}" : "-"),
         "stat" => ("STAT", false, Stat),
         "s" or "state" => ("S", false, p => p.State),
         "%cpu" or "pcpu" => ("%CPU", true, p => One(p.State == "T" ? 0 : p.Cpu)),
@@ -203,7 +204,7 @@ public sealed partial class SimCommands
                 if (fullFormat && name == "user") column.Header = "UID";
                 if ((fullFormat || longFormat) && !userFormat && name == "%cpu") column = ("C", true, p => $"{(int)p.Cpu}");
                 if (fullFormat && name == "start") column.Header = "STIME";
-                if (longFormat && !userFormat && name == "pri") column = ("PRI", true, p => $"{80 + p.Nice}");
+                if (longFormat && !userFormat && name == "pri") column = ("PRI", true, p => $"{(p.RealTime > 0 ? 59 - p.RealTime : 80 + p.Nice)}");
                 if (longFormat && fullFormat && name == "comm") column.Value = p => p.Args;
                 if (name is "comm" or "command" && column.Header != "CMD" && !userFormat && !bsdAll && !bsdNoTty) column.Header = "CMD";
                 if (minutes && name == "time") column.Value = p => CpuTime(p).Split(':') is [var h, var m, var sec] ? $"{int.Parse(h, CultureInfo.InvariantCulture) * 60 + int.Parse(m, CultureInfo.InvariantCulture)}:{sec}" : "0:00";
@@ -341,7 +342,7 @@ public sealed partial class SimCommands
         {
             var time = TimeSpan.FromSeconds(Math.Max(0, (machine.Now - p.Started).TotalSeconds) * p.Cpu / 100);
             var owned = p.User.Length > 8 ? p.User[..7] + "+" : p.User;
-            text.Append($"{p.Pid,7} {owned,-8} {20 + p.Nice,3} {p.Nice,3} {p.Kib * 3,7} {p.Kib,6} {Math.Min(p.Kib, 2800),6} {p.State} {One(p.State == "T" ? 0 : p.Cpu),5} {One(MemShare(p)),5} {$"{(int)time.TotalMinutes}:{time.Seconds:00}.00",9} {p.Comm}\n");
+            text.Append($"{p.Pid,7} {owned,-8} {(p.RealTime > 0 ? -1 - p.RealTime : 20 + p.Nice),3} {p.Nice,3} {p.Kib * 3,7} {p.Kib,6} {Math.Min(p.Kib, 2800),6} {p.State} {One(p.State == "T" ? 0 : p.Cpu),5} {One(MemShare(p)),5} {$"{(int)time.TotalMinutes}:{time.Seconds:00}.00",9} {p.Comm}\n");
         }
         return new Result(string.Join('\n', Enumerable.Repeat(text.ToString(), batch ? times : 1)), 0, batch || !_toTerminal ? "" : "top: the simulated server shows one screen and returns. On a real server press q to leave, P or M to sort, k to kill, r to renice.\n");
     }

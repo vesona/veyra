@@ -20,8 +20,11 @@ public sealed partial class SimMachine
         ("network-throughput", "Optimize for streaming network throughput, generally only necessary on older CPUs or 40G+ networks"),
         ("optimize-serial-console", "Optimize for serial console use."), ("powersave", "Optimize for low power consumption"),
         ("throughput-performance", "Broadly applicable tuning that provides excellent performance across a variety of common server workloads"),
-        ("virtual-guest", "Optimize for running inside a virtual guest"), ("virtual-host", "Optimize for running KVM guests"),
+        (RecommendedProfile, "Optimize for running inside a virtual guest"), ("virtual-host", "Optimize for running KVM guests"),
     ];
+
+    /// <summary>What tuned recommends here: this server is a virtual machine.</summary>
+    internal const string RecommendedProfile = "virtual-guest";
 
     internal static readonly string[] Zones = [.. (
         "Africa/Abidjan Africa/Accra Africa/Addis_Ababa Africa/Algiers Africa/Cairo Africa/Casablanca Africa/Johannesburg Africa/Lagos Africa/Nairobi Africa/Tunis "
@@ -220,7 +223,7 @@ public sealed partial class SimCommands
 
     private Result Tuned(List<string> args, string user)
     {
-        const string recommended = "virtual-guest";
+        const string recommended = SimMachine.RecommendedProfile;
         var verb = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "";
         var running = machine.IsUnitActive("tuned.service");
         var preset = machine.Text(SimMachine.TunedActive).Trim();
@@ -244,6 +247,9 @@ public sealed partial class SimCommands
             case "list":
                 return new Result("Available profiles:\n" + Join(TunedKnown().Select(p => $"- {p.Name,-27} - {p.Summary}"))
                     + (running && current.Length > 0 ? $"Current active profile: {current}\n" : "No current active profile.\n"));
+            // Without root and without its service it cannot see that this is a virtual machine.
+            case "recommend" when !running && user != "root":
+                return new Result("throughput-performance\n", 0, down + "\nWARNING  tuned.utils.profile_recommender: Profile recommender is running without root privileges. Profiles with virt recommendation condition will be omitted.\n");
             case "recommend": return new Result(recommended + "\n");
             case "profile_mode": return new Result($"Profile selection mode: {machine.Text("/etc/tuned/profile_mode").Trim()}\n");
             case "profile_info":

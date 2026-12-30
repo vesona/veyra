@@ -32,6 +32,7 @@ public sealed partial class SimMachine
     private static long Bytes(string? size)
     {
         if (size is not { Length: > 0 }) return 0;
+        size = size.Replace(" ", "", StringComparison.Ordinal);
         var step = "KMGT".IndexOf(size[^1]);
         return long.TryParse(step < 0 ? size : size[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < 1 << 20
             ? n << (10 * (step + 1)) : 0;

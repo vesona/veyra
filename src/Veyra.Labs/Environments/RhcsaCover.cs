@@ -17,8 +17,10 @@ public static partial class RhcsaCatalog
             "rhcsa_cover_file" => WriteFile(A("path"), A("text").Replace('+', ' ') + "\n", A("mode")) + $"chown {A("owner")}:{A("group")} {A("path")}\n",
             // Errors of yesterday, at three times of the day, and one of now. The clock is set back for them for a moment.
             "rhcsa_cover_journal" => "mkdir -p /var/log/journal\nsystemd-tmpfiles --create --prefix /var/log/journal\njournalctl --flush\nsystemctl stop chronyd\nnow=$(date +%s)\n"
-                + string.Concat(JournalErrors(args).Select(e => $"date -s \"$(date -d @$(( now - 86400 )) +%F) {e.At}\" >/dev/null\n{LogError(A("name"), e.Code)}sleep 1\n"))
-                + $"date -s @$now >/dev/null\nsystemctl start chronyd\n{LogError(A("name"), A("last"))}journalctl --sync\n",
+                + string.Concat(JournalErrors(args).Select(e => $"date -s \"$(date -d @$(( now - 86400 )) +%F) {e.At}\" >/dev/null\n{LogError(A("name"), e.Code)}journalctl --sync\n"))
+                + $"date -s @$now >/dev/null\nsystemctl start chronyd\n{LogError(A("name"), A("last"))}journalctl --sync\n"
+                // The clock went back, so today's older lines stand before yesterday's, and a search by time stops at them. They go.
+                + "journalctl -q --vacuum-files=1\n",
             // Somebody planned to switch the server off, five hours from now.
             "rhcsa_cover_power_off_plan" => "shutdown -h +300 2>/dev/null\n",
             "rhcsa_cover_info" => "rpm -q info >/dev/null || dnf -y -q install info\n",

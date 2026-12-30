@@ -177,7 +177,7 @@ public sealed partial class SimCommands
         {
             if (!machine.IsUnitActive(unit + ".service")) continue;
             foreach (var port in machine.PortsOf(unit))
-                said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"{name}\",pid={800 + port % 97},fd=4))" : "")}\n");
+                said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"{name}\",pid={MainProcessOf(unit + ".service")?.Pid ?? 800 + port % 97},fd=4))" : "")}\n");
         }
         return new Result(said.ToString());
     }

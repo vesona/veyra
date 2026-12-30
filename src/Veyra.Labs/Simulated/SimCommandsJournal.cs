@@ -45,6 +45,8 @@ public sealed partial class SimCommands
         // sshd gives up at "crit", and pam_unix records a refused account at "notice".
         if (Source(line).StartsWith("sshd", StringComparison.Ordinal))
             return message.StartsWith("fatal: ", StringComparison.Ordinal) ? 2 : message.EndsWith("(account expired)", StringComparison.Ordinal) ? 5 : 6;
+        if (Source(line).StartsWith("sudo[", StringComparison.Ordinal))
+            return message.Contains(" : user NOT in sudoers ; ", StringComparison.Ordinal) || message.Contains(" : command not allowed ; ", StringComparison.Ordinal) ? 1 : 5;
         if (!Source(line).StartsWith("systemd", StringComparison.Ordinal)) return 6;
         return message.StartsWith("Failed to ", StringComparison.Ordinal) || message.Contains(": Failed to ", StringComparison.Ordinal) ? 3
             : message.Contains(": Failed with result", StringComparison.Ordinal) ? 4

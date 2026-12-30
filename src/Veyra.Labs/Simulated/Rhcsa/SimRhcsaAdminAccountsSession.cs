@@ -247,10 +247,17 @@ public sealed partial class SimCommands
             }
             if (user != "root" && target != user)
             {
-                if (grants.Count == 0) return Fail($"{user} is not in the sudoers file.");
                 var locked = target == "root" && machine.Files.ContainsKey(SimMachine.RootLockedFile);
-                if (locked) return Fail($"{user} is not in the sudoers file.");
-                if (decision is not { Denied: false }) return Fail($"Sorry, user {user} is not allowed to execute '{line}' as {target} on {machine.Name}.");
+                if (grants.Count == 0 || locked)
+                {
+                    machine.NoteSudo(user, target, Cwd, rest.Skip(1).Prepend(path), "user NOT in sudoers ; ");
+                    return Fail($"{user} is not in the sudoers file.");
+                }
+                if (decision is not { Denied: false })
+                {
+                    machine.NoteSudo(user, target, Cwd, rest.Skip(1).Prepend(path), "command not allowed ; ");
+                    return Fail($"Sorry, user {user} is not allowed to execute '{line}' as {target} on {machine.Name}.");
+                }
             }
             // Only a rule for every command, or one with SETENV, lets the caller set variables that sudo does not keep itself.
             if (user != "root" && decision is { SetsVariables: false } && given.Select(g => g.Name).Where(n => !KeptBySudo(n)).ToList() is { Count: > 0 } unwanted)
@@ -259,8 +266,10 @@ public sealed partial class SimCommands
             if (loginShell)
             {
                 var account = machine.FindUser(target)!;
+                machine.NoteSudo(user, target, account.Home, rest.Count == 0 ? [account.Shell] : [account.Shell, "-c", string.Join(' ', rest)]);
                 return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"));
             }
+            machine.NoteSudo(user, target, Cwd, rest.Count == 0 ? ["/bin/bash"] : rest.Skip(1).Prepend(path));
             if (shellOnly && rest.Count == 0)
             {
                 if (Nesting == 0)

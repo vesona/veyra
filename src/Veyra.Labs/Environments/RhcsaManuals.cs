@@ -17,7 +17,8 @@ public static partial class RhcsaCatalog
             $"[ \"$(awk \"\\$1 == \\\"{a["key"]}\\\" {{ print \\$2; exit }}\" /etc/login.defs)\" = \"{a["value"]}\" ]",
         // The ticket asks for exactly this size, or for no more than it ("most").
         "rhcsa_docs_journal_size" =>
-            "b=$(systemd-analyze cat-config systemd/journald.conf | sed -n \"s/^SystemMaxUse=//p\" | tail -n1 | numfmt --from=iec) && "
+            // Read as journald reads it: only under [Journal], blanks do not count, and the last line wins.
+            """b=$(systemd-analyze cat-config systemd/journald.conf | awk "{gsub(/[ \t]/,\"\")} /^#\/.*conf\$/{s=0} /^\[/{s=\$0==\"[Journal]\"} s&&sub(/^SystemMaxUse=/,\"\"){v=\$0} END{print v}" | numfmt --from=iec) && """
             + $"[ \"$b\" -gt 0 ] && [ \"$b\" -{(a.ContainsKey("most") ? "le" : "eq")} $(({a["mib"]} * 1048576)) ]",
         "rhcsa_docs_time_source" =>
             // A pool line that names this one server does the same work as a server line.

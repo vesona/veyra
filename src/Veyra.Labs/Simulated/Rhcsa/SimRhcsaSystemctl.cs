@@ -220,8 +220,14 @@ public sealed partial class SimCommands
         {
             if (machine.IsUnitMasked(name)) { said.Add($"# Unit {name} is masked.\n"); continue; }
             if (machine.UnitFileOf(name) is not { } path) { errors.Append($"No files found for {name}.\n"); continue; }
+            if (machine.UnitChangedOnDisk(name))
+            {
+                // A real server writes this to standard error, where it shows first.
+                var warning = $"# Warning: {name} changed on disk, the version systemd has loaded is outdated.\n# This output shows the current version of the unit's original fragment and drop-in files.\n"
+                    + "# If fragments or drop-ins were added or removed, they are not properly reflected in this output.\n# Run 'systemctl daemon-reload' to reload units.\n";
+                if (_toTerminal) said.Add(warning.TrimEnd('\n')); else errors.Append(warning);
+            }
             said.AddRange(machine.DropInsOf(name).Prepend(path).Select(f => $"# {f}\n{machine.Text(f).TrimEnd('\n')}\n"));
-            if (machine.UnitChangedOnDisk(name)) errors.Append(ChangedOnDisk(name));
         }
         return new Result(string.Join('\n', said), errors.ToString().Contains("No files found", StringComparison.Ordinal) ? 1 : 0, errors.ToString());
     }
@@ -527,6 +533,11 @@ public sealed partial class SimCommands
     // Whole families of settings that are not worth listing one by one.
     private static readonly string[] UnitKeyFamilies = ["Condition", "Assert", "Environment", "Standard", "Limit", "Private", "Protect", "Restrict", "Memory", "CPU", "IO", "Tasks", "Timeout", "X-", "ReadWrite", "ReadOnly", "Runtime", "State", "Cache", "Logs", "Configuration", "SystemCall", "Lock", "NoNew", "Device", "Dynamic", "Load", "Bind", "Propagates", "Keyring", "PAM", "TTY", "Inaccessible", "Exec", "Remove"];
 
+    internal static IEnumerable<string> UnitSections => UnitKeys.Keys;
+
+    internal static bool BelongsIn(string section, string key) =>
+        !UnitKeys.TryGetValue(section, out var keys) || keys.Contains(key) || UnitKeyFamilies.Any(f => key.StartsWith(f, StringComparison.Ordinal));
+
     private Result VerifyUnits(List<string> files)
     {
         var errors = new StringBuilder();
@@ -548,7 +559,7 @@ public sealed partial class SimCommands
                 }
                 else if (line.IndexOf('=') is var at && at < 0) errors.Append($"{where}Missing '=', ignoring line.\n");
                 else if (section.Length == 0) errors.Append($"{where}Assignment outside of section. Ignoring.\n");
-                else if (UnitKeys.TryGetValue(section, out var keys) && line[..at].Trim() is var key && !keys.Contains(key) && !UnitKeyFamilies.Any(f => key.StartsWith(f, StringComparison.Ordinal)))
+                else if (line[..at].Trim() is var key && !BelongsIn(section, key))
                     errors.Append($"{where}Unknown key '{key}' in section [{section}], ignoring.\n");
                 else if (section == "Timer" && line.StartsWith("OnCalendar=", StringComparison.Ordinal) && line.Length > 11 && CalendarSpec.Parse(line[11..].Trim()) is null)
                     errors.Append($"{where}Failed to parse calendar specification, ignoring: {line[11..].Trim()}\n");

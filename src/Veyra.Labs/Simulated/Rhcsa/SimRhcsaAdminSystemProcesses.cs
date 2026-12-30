@@ -8,6 +8,9 @@ namespace Veyra.Labs.Simulated;
 internal sealed class Proc
 {
     public int Pid, Parent = 1, Nice, Job;
+    /// <summary>The scheduling policy, and its priority from 1 to 99 when it is a real-time one.</summary>
+    public string Policy = "OTHER";
+    public int RealTime;
     public string User = "root", Comm = "", Args = "", Tty = "?", Unit = "", State = "S", Script = "";
     public double Cpu;
     /// <summary>Whether it runs in the foreground of the terminal, which only ps and what it is piped to do here.</summary>
@@ -33,7 +36,7 @@ public sealed partial class SimMachine
             DateTime When(string key, DateTime other) => DateTime.TryParse(Get(key), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : other;
             var process = new Proc
             {
-                Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
+                Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Policy = Get("policy"), RealTime = Number("realtime"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
                 Args = Get("args"), Tty = Get("tty"), Unit = Get("unit"), State = Get("state"), Script = Get("script"), Kib = Number("kib"),
                 Cpu = double.Parse(Get("cpu"), CultureInfo.InvariantCulture), Started = When("started", now), Ends = When("ends", DateTime.MaxValue),
             };
@@ -46,7 +49,7 @@ public sealed partial class SimMachine
 
     // One line for each value, so a command typed over several lines is written on one.
     internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
-        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\npolicy={p.Policy}\nrealtime={p.RealTime}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
 
     private int NextPid()
     {
@@ -83,18 +86,20 @@ public sealed partial class SimMachine
         var content = script.Length > 0 ? Text(script) : args;
         var comm = (script.Length > 0 ? script[(script.LastIndexOf('/') + 1)..] : name);
         if (comm.Length > 15) comm = comm[..15];
-        if (script.Length > 0 && name is not ("bash" or "sh")) args = "/bin/bash " + script + string.Concat(words.Skip(1).Select(w => " " + w));
+        var reader = content.StartsWith("#!/", StringComparison.Ordinal) ? content[2..].Split('\n')[0].Trim() : "/bin/bash";
+        if (script.Length > 0 && name is not ("bash" or "sh")) args = reader + " " + script + string.Concat(words.Skip(1).Select(w => " " + w));
         var busy = BusyLoop().IsMatch(content) || content.Contains("if=/dev/zero of=/dev/null", StringComparison.Ordinal) || name == "yes"
             || name.EndsWith("sum", StringComparison.Ordinal) && words.Contains("/dev/zero");
         var kib = 3200;
         var hoard = Hoard().Match(content);
         if (hoard.Success)
-            kib = hoard.Groups[3].Success ? int.Parse(hoard.Groups[3].Value, CultureInfo.InvariantCulture) * 1024
-                : int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
+            kib = int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
+        var held = HoardInPython().Match(content);
+        if (held.Success) kib = int.Parse(held.Groups[1].Value, CultureInfo.InvariantCulture) * 1024;
         var ends = DateTime.MaxValue;
         if (name == "sleep" && words.Count > 1 && words[1] != "infinity" && double.TryParse(words[1].TrimEnd('s'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
             ends = Now.AddSeconds(Math.Min(seconds, 1e8));
-        var stays = busy || hoard.Success || name is "sleep" or "yes" || program.StartsWith("/usr/sbin/", StringComparison.Ordinal)
+        var stays = busy || hoard.Success || held.Success || name is "sleep" or "yes" || program.StartsWith("/usr/sbin/", StringComparison.Ordinal)
             || name == "tail" && words.Contains("-f") || LongLoop().IsMatch(content);
         return (comm, args, script, busy ? 99.3 : 0, kib, stays, ends);
     }
@@ -117,7 +122,10 @@ public sealed partial class SimMachine
     internal Dictionary<string, string> UnitSettingsOf(string unit)
     {
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (key, value) in UnitLinesOf(unit)) settings[key] = value;
+        // systemd ignores a setting under the wrong heading, such as Nice= under [Unit].
+        foreach (var section in SimCommands.UnitSections)
+            foreach (var (key, value) in UnitLinesOf(unit, $"[{section}]"))
+                if (SimCommands.BelongsIn(section, key)) settings[key] = value;
         return settings;
     }
 
@@ -167,9 +175,14 @@ public sealed partial class SimMachine
             return null;
         }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // "nice -n 10 PROGRAM" makes way for the program itself, which then has that niceness.
+        if (words is ["nice" or "/usr/bin/nice" or "/bin/nice", "-n", var added, _, ..] && int.TryParse(added, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var more))
+            (nice, words) = (nice + more, words[3..]);
         if (!oneshot && Shape(words, "/").Stays)
         {
-            Spawn(words, user, nice, unit);
+            var started = Spawn(words, user, nice, unit);
+            if (StartNote().Match(Text(started.Script)) is { Success: true } note)
+                Put(note.Groups[1].Value, Text(note.Groups[1].Value) + $"{Text(BootTimeFile)} {started.Pid}\n");
             return null;
         }
         // A program that does its work and ends.
@@ -219,8 +232,9 @@ public sealed partial class SimMachine
     }
 
     [GeneratedRegex(@"while\s+(:|true)\s*;?\s*do\s*(:|true)?\s*;?\s*done")] private static partial Regex BusyLoop();
-    // Reads that many zeros, or keeps that many parts of 1 MiB in an array.
-    [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero|in \{1\.\.(\d{1,4})\}; do printf -v ""\w+\[\w+\]"" '%\*s' \$\(\(1024 \* 1024\)\)")] private static partial Regex Hoard();
+    [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero")] private static partial Regex Hoard();
+    [GeneratedRegex(@"b""x"" \* \((\d{1,4}) \* 1024 \* 1024\)")] private static partial Regex HoardInPython();
+    [GeneratedRegex(@"boot_id\) \$\$"" >> (\S+)")] private static partial Regex StartNote();
     [GeneratedRegex(@"(?m)(^|;)\s*(while|until)\s|sleep\s+infinity")] private static partial Regex LongLoop();
     [GeneratedRegex(@"\A/(usr/)?s?bin/(?=(echo|bash|sh|date|logger|touch|cp|cat|tee|printf|mkdir|rm|mv|tar|find)\b)")] private static partial Regex SystemPath();
 }

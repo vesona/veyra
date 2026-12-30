@@ -156,7 +156,7 @@ public sealed partial class SimCommands
         "killall" => RhcsaKillall(args, user),
         "nice" => Nice(args, stdin, user),
         "renice" => Renice(args, user),
-        "chrt" => Chrt(args),
+        "chrt" => Chrt(args, user),
         "nohup" => args.Count == 0 ? Fail("nohup: missing operand", 125) : Execute(args, stdin, user),
         "jobs" => Jobs(args),
         "bg" => Background(args),

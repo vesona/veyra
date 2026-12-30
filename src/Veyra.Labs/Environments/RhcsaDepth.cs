@@ -77,7 +77,7 @@ public static partial class RhcsaCatalog
           printf "PRIORITY=%s\nSYSLOG_IDENTIFIER=%s\n_SYSTEMD_UNIT=%s\n_PID=812\n_TRANSPORT=stdout\nMESSAGE=%s\n\n" $1 $2 "$3" "$4"
         }
         start() {
-          boot=$(tr -d - < /proc/sys/kernel/random/uuid); at=$(($(date +%s) - $1 * 86400)); up=1
+          boot=$(tr -d - < /proc/sys/kernel/random/uuid); at=$(date -d "$1 days ago 02:00" +%s); up=1
           entry 5 kernel "" "Linux version $(uname -r)" 0
           entry 6 {{job}} {{job}}.service "starting nightly synchronisation" 41
           entry 3 {{job}} {{job}}.service "synchronisation failed with error $2: price list is locked" 9
@@ -86,6 +86,7 @@ public static partial class RhcsaCatalog
         }
         { start 2 {{older}}; start 1 {{last}}; } | /usr/lib/systemd/systemd-journal-remote -o $folder/earlier.journal - 2>/dev/null
         chown root:systemd-journal $folder/earlier.journal; chmod 640 $folder/earlier.journal; restorecon -R $folder
+        systemctl start {{job}}.service
         journalctl -b -1 -q | grep -q {{last}}
         """;
 

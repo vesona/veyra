@@ -136,7 +136,7 @@ public sealed partial class SimCommands
         return string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} {ZoneLabel()}, use 'shutdown -c' to cancel.\n");
     }
 
-    // "systemctl show [-p NAME] [--value] UNIT": anyone may ask.
+    // "systemctl show [-p NAME] [--value] UNIT", or -P NAME for both: anyone may ask.
     private Result UnitProperties(List<string> args)
     {
         var asked = new List<string>();
@@ -144,7 +144,7 @@ public sealed partial class SimCommands
         for (var i = args.IndexOf("show") + 1; i < args.Count; i++)
         {
             var a = args[i];
-            if (a is "-p" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
+            if (a is "-p" or "-P" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
             else if (a.StartsWith("--property=", StringComparison.Ordinal)) asked.AddRange(a["--property=".Length..].Split(','));
             else if (a.StartsWith("-p", StringComparison.Ordinal) && a.Length > 2) asked.AddRange(a[2..].Split(','));
             else if (!a.StartsWith('-')) units.Add(a);
@@ -174,7 +174,7 @@ public sealed partial class SimCommands
         known = [.. known, ("WantedBy", string.Join(' ', Wants(name).Select(w => w[SimMachine.UnitFolder.Length..w.IndexOf(".wants/", StringComparison.Ordinal)])))];
         var main = MainProcessOf(name);
         known = [.. known, ("MainPID", (main?.Pid ?? 0).ToString(CultureInfo.InvariantCulture))];
-        var value = args.Contains("--value");
+        var value = args.Contains("--value") || args.Contains("-P");
         var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
         return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));
     }
