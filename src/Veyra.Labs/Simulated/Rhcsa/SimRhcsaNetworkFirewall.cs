@@ -118,7 +118,63 @@ public sealed partial class SimMachine
             SaveZone(name, zone, permanent: false);
         }
         Put(RuntimeDefault, PracticeZone(permanent: true) + "\n");
+        PlaceCards();
         return null;
+    }
+
+    /// <summary>The zone a card's connection asks for, or null when it leaves that to the firewall or names one that does not exist.</summary>
+    private string? ZoneOfConnection(string device) =>
+        ActiveOn(device)?.GetValueOrDefault("connection.zone") is { Length: > 0 } zone && FirewallZoneNames(permanent: false).Contains(zone) ? zone : null;
+
+    // NetworkManager tells the firewall in which zone each card belongs, whenever either of the two starts or changes.
+    private void PlaceCards()
+    {
+        if (!Files.ContainsKey(RuntimeDefault)) return;
+        foreach (var device in Interfaces)
+        {
+            if (ZoneOfConnection(device) is not { } wanted) continue;
+            foreach (var name in FirewallZoneNames(permanent: false))
+            {
+                var zone = Zone(name, permanent: false);
+                if (name == wanted == zone.Interfaces.Contains(device)) continue;
+                if (name == wanted) zone.Interfaces.Add(device); else zone.Interfaces.Remove(device);
+                SaveZone(name, zone, permanent: false);
+            }
+        }
+    }
+
+    /// <summary>Writes a zone into the connection a card uses.</summary>
+    internal void SetZoneOfCard(string device, string zone)
+    {
+        if (ActiveOn(device) is not { } active || Profile(active.GetValueOrDefault("connection.uuid", "")) is not { } profile) return;
+        profile["connection.zone"] = zone;
+        SaveProfile(profile);
+        ZoneChanged(profile);
+    }
+
+    /// <summary>A new zone counts for the card at once, unlike the other settings of a connection.</summary>
+    internal void ZoneChanged(IReadOnlyDictionary<string, string> profile)
+    {
+        foreach (var device in Interfaces)
+        {
+            if (ActiveOn(device) is not { } active || active.GetValueOrDefault("connection.uuid") != profile.GetValueOrDefault("connection.uuid")) continue;
+            var (before, after) = (active.GetValueOrDefault("connection.zone", ""), profile.GetValueOrDefault("connection.zone", ""));
+            if (before == after) continue;
+            active["connection.zone"] = after;
+            Put(ActiveLinks + device, string.Concat(active.Select(s => $"{s.Key}={s.Value}\n")));
+            // Without a zone of its own the card goes back to the default zone.
+            foreach (var name in FirewallZoneNames(permanent: false))
+                if (Zone(name, permanent: false) is var zone && zone.Interfaces.Remove(device) && Files.ContainsKey(RuntimeDefault)) SaveZone(name, zone, permanent: false);
+            PlaceCards();
+        }
+    }
+
+    /// <summary>The cards in a zone: those bound to it, and in the default zone all that are bound to none.</summary>
+    internal List<string> CardsIn(string zone, bool permanent)
+    {
+        if (permanent) return [.. Interfaces.Where(d => (ZoneOfConnection(d) ?? (Zone(zone, true).Interfaces.Contains(d) ? zone : null)) == zone)];
+        var bound = FirewallZoneNames(permanent: false).SelectMany(n => Zone(n, false).Interfaces.Select(d => (Zone: n, Device: d))).ToList();
+        return [.. Interfaces.Where(d => bound.Contains((zone, d)) || zone == PracticeZone(false) && ActiveOn(d) is not null && bound.All(b => b.Device != d))];
     }
 
     private void DropFirewall()
@@ -132,7 +188,7 @@ public sealed partial class SimMachine
         if (from is not null)
             foreach (var name in FirewallZoneNames(permanent))
                 if (Zone(name, permanent).Sources.Any(s => SameSubnet(from, s))) return name;
-        return FirewallZoneNames(permanent).FirstOrDefault(n => Zone(n, permanent).Interfaces.Contains(device)) ?? PracticeZone(permanent);
+        return FirewallZoneNames(permanent).FirstOrDefault(n => CardsIn(n, permanent).Contains(device)) ?? PracticeZone(permanent);
     }
 
     /// <summary>Whether a connection from an address gets through the firewall in force. Without firewalld all do.</summary>
@@ -287,14 +343,21 @@ public sealed partial class SimCommands
                 said.Append("success\n");
                 continue;
             }
+            if (name == "--get-zone-of-interface")
+            {
+                value ??= i + 1 < args.Count ? args[++i] : "";
+                var holds = machine.FirewallZoneNames(permanent).FirstOrDefault(n => machine.CardsIn(n, permanent).Contains(value));
+                if (holds is null) return Fail("no zone", 2);
+                said.Append(holds + "\n");
+                continue;
+            }
             if (name == "--get-services") { said.Append(string.Join(' ', SimMachine.FirewallServices.Keys.Order()) + "\n"); continue; }
             if (name == "--get-active-zones")
             {
                 foreach (var each in machine.FirewallZoneNames(permanent: false))
                 {
                     var z = machine.Zone(each, permanent: false);
-                    var on = SimMachine.Interfaces.Where(d => machine.ActiveOn(d) is not null
-                        && (z.Interfaces.Contains(d) || each == machine.PracticeZone(false) && !machine.FirewallZoneNames(permanent: false).Any(o => machine.Zone(o, false).Interfaces.Contains(d)))).ToList();
+                    var on = machine.CardsIn(each, permanent: false).Where(d => machine.ActiveOn(d) is not null).ToList();
                     if (on.Count == 0 && z.Sources.Count == 0) continue;
                     said.Append($"{each}{(each == machine.PracticeZone(false) ? " (default)" : "")}\n");
                     if (on.Count > 0) said.Append($"  interfaces: {string.Join(' ', on)}\n");
@@ -310,7 +373,7 @@ public sealed partial class SimCommands
             if (name is "--list-services" or "--list-ports" or "--list-sources" or "--list-interfaces" or "--list-rich-rules")
             {
                 var kind = name switch { "--list-services" => "service", "--list-ports" => "port", "--list-sources" => "source", "--list-interfaces" => "interface", _ => "rich-rule" };
-                said.Append(string.Join(kind == "rich-rule" ? '\n' : ' ', kind == "service" ? zone.Of(kind).Order(StringComparer.Ordinal) : zone.Of(kind).AsEnumerable()) + "\n");
+                said.Append(string.Join(kind == "rich-rule" ? '\n' : ' ', kind == "service" ? zone.Of(kind).Order(StringComparer.Ordinal) : kind == "interface" ? machine.CardsIn(zoneName, permanent) : zone.Of(kind).AsEnumerable()) + "\n");
                 continue;
             }
             var match = Regex.Match(name, "^--(add|remove|query|change)-(service|port|source|interface|rich-rule)$");
@@ -334,13 +397,40 @@ public sealed partial class SimCommands
             var list = zone.Of(what);
             if (verb == "query")
             {
-                said.Append(list.Contains(value) ? "yes\n" : "no\n");
-                code = list.Contains(value) ? 0 : 1;
+                var found = (what == "interface" ? machine.CardsIn(zoneName, permanent) : list).Contains(value);
+                said.Append(found ? "yes\n" : "no\n");
+                code = found ? 0 : 1;
+                continue;
+            }
+            // What lasts about a card is kept in its connection, so the firewall leaves it to NetworkManager.
+            if (what == "interface" && permanent && machine.ActiveOn(value) is { } link)
+            {
+                var into = verb == "remove" ? "" : zoneName;
+                const string Managed = "The interface is under control of NetworkManager";
+                if (link.GetValueOrDefault("connection.zone", "") == into) said.Append($"{Managed} and already bound to {(into.Length > 0 ? $"'{into}'" : "the default zone")}\n");
+                said.Append($"{Managed}, setting zone to {(into.Length > 0 ? $"'{into}'" : "default")}.\nsuccess\n");
+                machine.SetZoneOfCard(value, into);
+                continue;
+            }
+            // Now, every card in use is in a zone, the default one if nothing else was said. It has to leave that before another takes it.
+            if (what == "interface" && !permanent && verb is "add" or "remove")
+            {
+                var holds = machine.FirewallZoneNames(permanent: false).FirstOrDefault(n => machine.CardsIn(n, permanent: false).Contains(value) || machine.Zone(n, false).Interfaces.Contains(value));
+                if (verb == "remove" && holds is null) return Fail($"Error: UNKNOWN_INTERFACE: '{value}' is not in any zone", 17);
+                if (verb == "remove" && holds != zoneName) return Fail($"Error: ZONE_CONFLICT: remove_interface({zoneName}, {value}): zoi='{holds}'", 18);
+                if (verb == "add" && holds is not null && holds != zoneName) return Fail($"Error: ZONE_CONFLICT: '{value}' already bound to '{holds}'", 18);
+                if (verb == "add" && holds is not null) said.Append($"Warning: ZONE_ALREADY_SET: '{value}' already bound to '{holds}'\n");
+                if (verb == "add" ? holds is null : list.Remove(value))
+                {
+                    if (verb == "add") list.Add(value);
+                    machine.SaveZone(zoneName, zone, permanent);
+                }
+                said.Append("success\n");
                 continue;
             }
             if (verb == "remove")
             {
-                if (!list.Remove(value)) said.Append(Already("NOT_ENABLED", "not", value));
+                if (!list.Remove(value)) said.Append(Already(what, "NOT_ENABLED", "not", value));
                 machine.SaveZone(zoneName, zone, permanent);
             }
             else
@@ -350,11 +440,11 @@ public sealed partial class SimCommands
                     {
                         var z = machine.Zone(other, permanent);
                         if (!z.Of(what).Contains(value)) continue;
-                        if (verb == "add") return Fail($"Error: ZONE_CONFLICT: '{value}' already bound to '{other}'", 113);
+                        if (verb == "add") return Fail("Error: ZONE_CONFLICT: " + (permanent ? value : $"'{value}' already bound to a zone"), 18);
                         z.Of(what).Remove(value);
                         machine.SaveZone(other, z, permanent);
                     }
-                if (list.Contains(value)) said.Append(Already("ALREADY_ENABLED", "already", value));
+                if (list.Contains(value)) said.Append(Already(what, "ALREADY_ENABLED", "already", value));
                 else list.Add(value);
                 machine.SaveZone(zoneName, zone, permanent);
             }
@@ -364,8 +454,9 @@ public sealed partial class SimCommands
         return new Result(said.ToString(), code, errors.ToString());
 
         // The warning comes before "success", and names the zone only for a change to what is in force now.
-        string Already(string code_, string how, string value)
+        string Already(string what, string code_, string how, string value)
         {
+            if (what == "source") return permanent ? $"Warning: {code_}: {value}\n" : how == "already" ? $"Warning: ZONE_ALREADY_SET: '{value}' already bound to '{zoneName}'\n" : $"Warning: {code_}: '{value}' not in '{zoneName}'\n";
             var shown = value.Replace('/', ':');
             return permanent ? $"Warning: {code_}: {shown}\n" : $"Warning: {code_}: '{shown}' {how} in '{zoneName}'\n";
         }
@@ -374,8 +465,7 @@ public sealed partial class SimCommands
         {
             var z = machine.Zone(each, permanent);
             var isDefault = each == machine.PracticeZone(permanent);
-            var on = SimMachine.Interfaces.Where(d => z.Interfaces.Contains(d)
-                || !permanent && isDefault && machine.ActiveOn(d) is not null && !machine.FirewallZoneNames(permanent: false).Any(o => machine.Zone(o, false).Interfaces.Contains(d))).ToList();
+            var on = machine.CardsIn(each, permanent);
             var tags = new[] { isDefault ? "default" : "", !permanent && (on.Count > 0 || z.Sources.Count > 0) ? "active" : "" }.Where(t => t.Length > 0).ToList();
             said.Append($"{each}{(tags.Count > 0 ? $" ({string.Join(", ", tags)})" : "")}\n  target: {z.Target}\n  ingress-priority: 0\n  egress-priority: 0\n  icmp-block-inversion: no\n"
                 + $"  interfaces: {string.Join(' ', on)}\n  sources: {string.Join(' ', z.Sources)}\n  services: {string.Join(' ', z.Services.Order())}\n"

@@ -37,7 +37,7 @@ public sealed partial class SimMachine
         SetUpFirewall();
         SetUpSshServer();
         // serverb itself has no other machine behind it.
-        if (!Files.ContainsKey(PeerMarker)) Peers[PeerName] = MakePeer();
+        if (!Files.ContainsKey(PeerMarker)) AddPeer(PeerName, MakePeer());
     }
 
     // serverb: the other machine, for SSH, file copies and shares. It runs, and its own settings do not change.
@@ -151,6 +151,7 @@ public sealed partial class SimMachine
         if (settings.GetValueOrDefault("connection.interface-name") is { Length: > 0 } device) text.Append($"interface-name={device}\n");
         if (settings.GetValueOrDefault("connection.autoconnect") == "no") text.Append("autoconnect=false\n");
         if (settings.GetValueOrDefault("connection.autoconnect-priority") is { Length: > 0 } priority) text.Append($"autoconnect-priority={priority}\n");
+        if (settings.GetValueOrDefault("connection.zone") is { Length: > 0 } zone) text.Append($"zone={zone}\n");
         text.Append("\n[ethernet]\n");
         foreach (var family in new[] { "ipv4", "ipv6" })
         {
@@ -205,6 +206,7 @@ public sealed partial class SimMachine
         RememberUse(profile.GetValueOrDefault("connection.uuid") ?? "");
         Log("NetworkManager", $"<info>  device ({device}): Activation: successful, device activated.");
         WriteResolvConf();
+        PlaceCards();
     }
 
     private const string ProfileUses = "/var/lib/NetworkManager/timestamps";
@@ -279,7 +281,8 @@ public sealed partial class SimMachine
 
     /// <summary>The other machine at an address, when it can be reached from here.</summary>
     internal SimMachine? PeerAt(string address) =>
-        Peers.Values.FirstOrDefault(p => p.OwnAddresses().Contains(address)) is { } peer && SourceTo(address) is not null ? peer : null;
+        (FirstServer is { } first ? Peers.Values.Append(first) : Peers.Values).FirstOrDefault(p => p.OwnAddresses().Contains(address)) is { } peer
+        && SourceTo(address) is not null ? peer : null;
 
     // ---- names ---------------------------------------------------------------------------------
 
