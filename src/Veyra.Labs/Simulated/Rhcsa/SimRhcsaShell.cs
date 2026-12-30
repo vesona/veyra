@@ -13,7 +13,7 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue ? "root" : SimMachine.Learner);
+    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue || AtRecoveryShell ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
@@ -62,7 +62,8 @@ public sealed partial class SimCommands
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
         LacksPackage(command) ? Fail($"bash: {command}: command not found", 127)
-        : RhcsaHelp(command, args)
+        : RhcsaRecovery(command, args, stdin, user)
+        ?? RhcsaHelp(command, args)
         ?? OnReadOnly(command, args, stdin, user)
         ?? RhcsaMore(command, args, stdin, user)
         ?? RhcsaLogins(command, args, stdin, user)

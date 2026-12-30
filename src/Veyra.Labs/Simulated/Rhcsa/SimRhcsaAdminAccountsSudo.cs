@@ -60,6 +60,9 @@ public sealed partial class SimMachine
         return files;
     }
 
+    /// <summary>Whether anybody may write this rules file. sudo says so and leaves the file out.</summary>
+    internal bool WritableByAll(string path) => (Files[path].Mode & 0b000_000_010) != 0;
+
     private static List<(int Number, string Text)> SudoLines(string content)
     {
         var lines = new List<(int, string)>();
@@ -160,7 +163,7 @@ public sealed partial class SimMachine
         var (grants, rules) = (new List<SudoGrant>(), 0);
         bool Names(string who) => who == "ALL" || who == user || who == uid || who.StartsWith('%') && groups.Contains(who[1..])
             || users.TryGetValue(who, out var members) && members.Any(m => m == user || m.StartsWith('%') && groups.Contains(m[1..]));
-        foreach (var path in SudoFiles())
+        foreach (var path in SudoFiles().Where(p => !WritableByAll(p)))
         {
             var bad = SudoMistakes(path, Text(path)).Select(m => m.Line).ToHashSet();
             foreach (var (number, raw) in SudoLines(Text(path)))

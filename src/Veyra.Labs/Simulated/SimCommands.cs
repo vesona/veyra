@@ -79,7 +79,7 @@ public sealed partial class SimCommands(SimMachine start)
             _exiting = false;
             try
             {
-                if (InRecovery) return RecoveryLine(line);
+                if (InRecovery && Nesting == 0 && _program is null) return RecoveryLine(line);
                 // After "sudo -i", "su -" or ssh, what is typed is run by that user.
                 if (Nesting == 0 && user == SimMachine.Learner) user = User;
                 if (Nesting == 0 && _program is { } waiting) return waiting(line);

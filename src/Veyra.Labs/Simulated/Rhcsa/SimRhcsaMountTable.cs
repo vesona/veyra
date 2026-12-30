@@ -84,6 +84,7 @@ public sealed partial class SimMachine
     /// </summary>
     internal bool MountedWith(string path, string option)
     {
+        if (option == "ro" && RootIsReadOnly && !(path.StartsWith("/run/", StringComparison.Ordinal) || path.StartsWith("/dev/", StringComparison.Ordinal))) return true;
         if (ShareAt(path) is { } share) return share.Split(',').Contains(option);
         if (Files.GetValueOrDefault(Mounts) is not { Content.Length: > 0 }) return false;
         var holds = Mounted().Where(m => path == m.Folder || path.StartsWith(m.Folder + "/", StringComparison.Ordinal)).OrderByDescending(m => m.Folder.Length).FirstOrDefault();

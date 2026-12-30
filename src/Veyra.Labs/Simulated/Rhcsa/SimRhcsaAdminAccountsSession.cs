@@ -196,7 +196,8 @@ public sealed partial class SimCommands
         if (other is not null && machine.FindUser(other) is null) return Fail($"sudo: unknown user {other}");
         if (!list && rest.Count == 0 && !loginShell && !shellOnly && !args.Contains("-v")) return Fail("usage: sudo -h | -K | -k | -V\nusage: sudo [-ABbEHnPS] [-g group] [-u user] [VAR=value] [-i | -s] [command [arg ...]]");
 
-        var bad = string.Concat(machine.SudoFiles().SelectMany(p => machine.SudoMistakes(p, machine.Files[p].Content)).Select(m => m + "\n"));
+        var bad = string.Concat(machine.SudoFiles().SelectMany(p => machine.WritableByAll(p) ? [$"sudo: {p} is world writable"]
+            : machine.SudoMistakes(p, machine.Files[p].Content).Select(m => m.ToString())).Select(m => m + "\n"));
         var command = rest.Count > 0 ? rest[0] : "/bin/bash";
         if (rest.Count > 0 && command is "cd") return Fail("sudo: cd: command not found\nsudo: \"cd\" is a shell built-in command, it cannot be run directly.");
         // sudo looks only in its secure_path, which has no /usr/local/bin on Rocky 10.
