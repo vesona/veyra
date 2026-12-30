@@ -38,7 +38,7 @@ public sealed partial class SimCommands
                 foreach (var each in rest)
                 {
                     if (!HasVolume(each)) return new Result("[]\n", 1, $"Error response from daemon: get {each}: no such volume\n");
-                    found.Add(InspectedVolume(each));
+                    found.Add((JsonNode)InspectedVolume(each));
                 }
                 return new Result(Json(found) + "\n");
             case "prune":
