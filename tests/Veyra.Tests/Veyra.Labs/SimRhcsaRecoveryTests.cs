@@ -94,6 +94,24 @@ public sealed class SimRhcsaRecoveryTests
         Assert.Contains("sudo: /etc/sudoers.d/student is world writable", Said(shell.Run("sudo -n whoami")));
     }
 
+    // As on a real Rocky Linux 10.3, where the whole label is needed because the new file has none.
+    [Theory]
+    [InlineData("chcon system_u:object_r:shadow_t:s0 /etc/shadow", true)]
+    [InlineData("chcon -t shadow_t /etc/shadow", false)]
+    [InlineData("restorecon /etc/shadow", false)]
+    public void The_label_of_the_password_file_can_be_put_back_by_hand(string line, bool works)
+    {
+        SimCommands shell = AtInit();
+        shell.Run("mount -o remount,rw /");
+        foreach (string typed in new[] { "passwd", Password, Password, line, "/usr/sbin/reboot -f", "su -" })
+        {
+            shell.Run(typed);
+        }
+
+        shell.Answer(Password);
+        Assert.Equal(works, shell.User == "root");
+    }
+
     [Theory]
     [InlineData($"echo root:{Password} | /usr/sbin/chpasswd")]
     [InlineData($"echo {Password} | passwd --stdin root")]

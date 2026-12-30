@@ -465,6 +465,9 @@ public sealed partial class SimCommands
             case "getenforce": return new Result("Disabled\n");
             case "sestatus": return new Result("SELinux status:                 disabled\n");
             case "restorecon": return new Result("");
+            // -t alone changes one part of a label, and a file written in this shell has none.
+            case "chcon" when args is ["-t", _, "/etc/shadow"] && machine.TypeOf("/etc/shadow") == "unlabeled_t":
+                return Fail("chcon: can't apply partial context to unlabeled file '/etc/shadow'");
             case "nmcli": return Fail("Error: Could not create NMClient object: Could not connect: No such file or directory.");
             case "reboot" or "poweroff" or "halt" or "shutdown":
                 return stage[0] == "rd" ? new Result("Running in chroot, ignoring request.\n") : Fail(NoSystemd);
@@ -480,6 +483,8 @@ public sealed partial class SimCommands
     {
         stage.RemoveAll(s => s.StartsWith("set=", StringComparison.Ordinal));
         machine.SetBootStage(string.Join(' ', stage.Append("set=" + Convert.ToHexString(Encoding.UTF8.GetBytes(password)))));
+        // The kernel's own shell runs without a policy, so a file it writes gets no label.
+        machine.Files["/etc/shadow"].Label = "unlabeled_t";
     }
 
     /// <summary>Whether a root shell of the recovery is reading, which edits and runs what the server has.</summary>
@@ -520,11 +525,11 @@ public sealed partial class SimCommands
         machine.SetBootStage("");
         var said = new StringBuilder("... the start goes on ...\n");
         var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
-        // The kernel's own shell runs without a policy, so a file it writes gets no label.
-        if (password is not null && !locked) machine.Files["/etc/shadow"].Label = "unlabeled_t";
+        // A full relabel puts the label back at the start. So does chcon in the recovery shell, for this one file.
+        var labelled = relabel || machine.TypeOf("/etc/shadow") == "shadow_t";
         LeaveAll();
         Cwd = $"/home/{SimMachine.Learner}";
-        if (password is not null && (relabel || !locked))
+        if (password is not null && (labelled || !locked))
         {
             var chosen = Encoding.UTF8.GetString(Convert.FromHexString(password[4..]));
             machine.Put(SimMachine.RootPasswordFile, chosen + "\n", mode: "600");
@@ -535,8 +540,8 @@ public sealed partial class SimCommands
         }
         else if (password is not null)
             machine.Log("kernel", "SELinux: /etc/shadow was written without a label. Logins cannot read it.");
-        // A password written without a relabel is one the started system cannot read, so it refuses it at the login.
-        if (password is not null && !relabel && machine.Files.ContainsKey(SimMachine.RootLockedFile))
+        // A password file without its label is one the started system cannot read, so it refuses it at the login.
+        if (password is not null && !labelled && machine.Files.ContainsKey(SimMachine.RootLockedFile))
             said.Append($"\n{machine.Name} login: root\nPassword: \nLogin incorrect\n\n(Nobody can sign in, so the practice server is restarted.)\n");
         return Restarted(said.ToString());
     }
