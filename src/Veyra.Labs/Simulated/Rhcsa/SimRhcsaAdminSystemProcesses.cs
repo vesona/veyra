@@ -170,6 +170,12 @@ public sealed partial class SimMachine
             return null;
         }
         // A program that does its work and ends.
+        if (OwnTimers.Any(t => t.Name + ".service" == unit) && !Files.ContainsKey(UnitFolder + unit))
+        {
+            Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+            ServiceEnded(unit, "success", LastPid, command, "0/SUCCESS");
+            return null;
+        }
         if (!Files.ContainsKey(UnitFolder + unit)) return null;
         foreach (var each in CommandsOf(unit))
         {
@@ -194,7 +200,8 @@ public sealed partial class SimMachine
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var (before, running) = (RunningUnit, Scheduling);
         (RunningUnit, Scheduling) = (unit, true);
-        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
+        var mask = UnitSettingsOf(unit).GetValueOrDefault("UMask") is { } set ? ParseUmask(set, Octal("022")) : null;
+        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath, mask);
         // /usr/bin/echo and echo are the same program here.
         var result = shell.Run(SystemPath().Replace(command, ""), user);
         var label = $"{words[0][(words[0].LastIndexOf('/') + 1)..]}[{NextPid()}]";

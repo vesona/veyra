@@ -248,6 +248,14 @@ public sealed partial class SimCommands
     }
 
     /// <summary>How long ago, or how long until, in the short form systemd uses: "38min", "2h 17min", "1 day 3h".</summary>
+    // A process that waits has used a moment of the processor since it started, a busy one its share of the time.
+    private string CpuUsed(Proc process)
+    {
+        var used = TimeSpan.FromMilliseconds(40 + process.Pid % 90) + (process.State == "T" ? TimeSpan.Zero : (machine.Now - process.Started) * (process.Cpu / 100));
+        return used.TotalSeconds < 1 ? $"{used.TotalMilliseconds:0}ms" : used.TotalMinutes < 1 ? $"{used.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture)}s"
+            : $"{(int)used.TotalMinutes}min {(used.TotalSeconds % 60).ToString("0.000", CultureInfo.InvariantCulture)}s";
+    }
+
     internal static string Ago(TimeSpan span)
     {
         var (days, hours, minutes) = ((int)span.TotalDays, (int)span.TotalHours, (int)span.TotalMinutes);
@@ -325,11 +333,11 @@ public sealed partial class SimCommands
         if (MainProcessOf(name) is { } main)
         {
             var kib = main.Kib;
-            text.Append($"   Main PID: {main.Pid} ({main.Comm})\n      Tasks: 1 (limit: 17235)\n     Memory: {Size(kib)} (peak: {Size(kib + kib / 4)})\n        CPU: {40 + main.Pid % 90}ms\n"
+            text.Append($"   Main PID: {main.Pid} ({main.Comm})\n      Tasks: 1 (limit: 17235)\n     Memory: {Size(kib)} (peak: {Size(kib + kib / 4)})\n        CPU: {CpuUsed(main)}\n"
                 + $"     CGroup: /system.slice/{name}\n             └─{main.Pid} {main.Args}\n");
         }
         if (lines == 0) return text.ToString();
-        var log = RhcsaJournalctl(["-u", name, "-n", lines.ToString(CultureInfo.InvariantCulture), "--no-pager", "-q"], user);
+        var log = RhcsaJournalctl(["-b", "-u", name, "-n", lines.ToString(CultureInfo.InvariantCulture), "--no-pager", "-q"], user);
         if (log.Code == 0 && log.Output.Length > 0 && !log.Output.StartsWith("-- No entries", StringComparison.Ordinal)) text.Append('\n').Append(log.Output);
         return text.ToString();
 

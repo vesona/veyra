@@ -19,6 +19,7 @@ public sealed partial class SimMachine
     private static readonly HashSet<string> PresetOn = new(StringComparer.Ordinal)
     {
         "atd.service", "chronyd.service", "crond.service", "firewalld.service", "NetworkManager.service", "rsyslog.service", "sshd.service", "tuned.service",
+        "dnf-makecache.timer", "fstrim.timer", "logrotate.timer",
     };
 
     internal static string PresetOf(string unit) => PresetOn.Contains(unit) ? "enabled" : "disabled";

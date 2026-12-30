@@ -372,6 +372,14 @@ public sealed partial class SimCommands
             else if (a.StartsWith("_SYSTEMD_UNIT=", StringComparison.Ordinal)) units.Add(a[14..]);
             else if (a.StartsWith("_PID=", StringComparison.Ordinal)) { var pid = a[5..]; matches.Add((l, _) => Source(l).Contains($"[{pid}]", StringComparison.Ordinal)); }
             else if (a == "_UID=0") continue;
+            else if (a.StartsWith("PRIORITY=", StringComparison.Ordinal))
+            {
+                // This one level only, where -p takes the worse ones along.
+                var level = int.TryParse(a[9..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
+                matches.Add((_, fact) => fact.Level == level);
+            }
+            // Any other field is a fair question, with nothing to find here.
+            else if (Regex.IsMatch(a, @"\A[A-Z_][A-Z0-9_]*=")) matches.Add((_, _) => false);
             else if (a.StartsWith('/'))
             {
                 var name = a[(a.LastIndexOf('/') + 1)..];

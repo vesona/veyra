@@ -175,10 +175,12 @@ public sealed partial class SimMachine
         return (Read(0) ?? Now, Read(1));
     }
 
-    private IEnumerable<string> ActiveTimers() => UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && IsUnitActive(u)).ToList();
+    // The server's own timers are left out: nothing they start is run here.
+    private IEnumerable<string> ActiveTimers() => UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && IsUnitActive(u) && OwnTimerOf(u) is null).ToList();
 
     internal DateTime? NextElapse(string timer, DateTime after)
     {
+        if (OwnTimerTimes(timer) is { } own) return own.Next;
         var (calendar, monotonic, _) = Triggers(timer);
         var (activated, last) = TimerTimes(timer);
         var boot = ReadTime(BootTimeFile, activated);
@@ -300,12 +302,12 @@ public sealed partial class SimCommands
             var all = args.Contains("--all");
             var rows = machine.UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && Asked(u, [.. words.Skip(1)], "timer") && (all || machine.IsUnitActive(u)))
                 .Select(u => (Unit: u, Next: machine.IsUnitActive(u) ? machine.NextElapse(u, machine.Now) : null,
-                    Last: machine.Files.TryGetValue("/run/veyra/timer/" + u, out var state) && state.Content.Split('\n') is [_, var ran, ..] && DateTime.TryParse(ran, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? (DateTime?)at : null))
+                    Last: machine.LastRunOf(u)))
                 .OrderBy(r => r.Next ?? DateTime.MaxValue).ToList();
             var cells = rows.Select(r => new[]
             {
                 r.Next is { } next ? SystemdTime(next) : "-", r.Next is { } soon ? Ago(soon - machine.Now) : "-",
-                r.Last is { } last ? SystemdTime(last) : "-", r.Last is { } gone ? Ago(machine.Now - gone) + " ago" : "-", r.Unit, machine.TimerTarget(r.Unit),
+                r.Last is { } last ? SystemdTime(last) : "-", r.Last is { } gone && !machine.BeforeThisStart(gone) ? Ago(machine.Now - gone) + " ago" : "-", r.Unit, machine.TimerTarget(r.Unit),
             }).Prepend(["NEXT", "LEFT", "LAST", "PASSED", "UNIT", "ACTIVATES"]).ToList();
             var widths = Enumerable.Range(0, 5).Select(i => cells.Max(c => c[i].Length)).ToArray();
             var text = new StringBuilder();

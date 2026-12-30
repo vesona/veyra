@@ -6,12 +6,12 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimMachine
 {
     private const string HttpdAccessLog = "/var/log/httpd/access_log", HttpdErrorLog = "/var/log/httpd/error_log";
+    private const string HttpdZone = "/run/veyra/httpd-zone";
 
     /// <summary>Writes down a page that was asked for, with the reason when it was refused.</summary>
     internal void LogPage(string method, string path, int status, int bytes, string client)
     {
-        var at = Clock.GetLocalNow();
-        var time = at.ToString("dd/MMM/yyyy:HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        var time = HttpdTime().ToString("dd/MMM/yyyy:HH:mm:ss zzz", CultureInfo.InvariantCulture);
         AddToHttpdLog(HttpdAccessLog, $"{client} - - [{time[..^3]}{time[^2..]}] \"{method} {path} HTTP/1.1\" {status} {bytes} \"-\" \"curl/8.12.1\"");
         if (status == 403) HttpdError(WhyRefused(path, client));
     }
@@ -32,9 +32,17 @@ public sealed partial class SimMachine
             : $"(13)Permission denied: {from} AH00035: access to {path} denied (filesystem path '{file}') because search permissions are missing on a component of the path");
     }
 
+    // A program keeps the time zone it was started in, so a change shows in the logs after a restart of httpd.
+    private DateTimeOffset HttpdTime()
+    {
+        var now = Clock.GetUtcNow();
+        return now.ToOffset(ZoneOffset(Files.GetValueOrDefault(HttpdZone)?.Content ?? ZoneName, now));
+    }
+
     /// <summary>What httpd writes in its own log when it starts.</summary>
     private void LogHttpdStart()
     {
+        Put(HttpdZone, ZoneName);
         HttpdError(("suexec:notice", "AH01232: suEXEC mechanism enabled (wrapper: /usr/sbin/suexec)"));
         HttpdError(("lbmethod_heartbeat:notice", "AH02282: No slotmem from mod_heartmonitor"));
         if (!SelinuxDisabled) HttpdError(("systemd:notice", "SELinux policy enabled; httpd running as context system_u:system_r:httpd_t:s0"));
@@ -45,7 +53,7 @@ public sealed partial class SimMachine
     private void HttpdError((string Module, string Message) line)
     {
         var pid = Procs().FirstOrDefault(p => p.Unit == "httpd.service")?.Pid ?? 1200;
-        var time = Clock.GetLocalNow().ToString("ddd MMM dd HH:mm:ss.ffffff yyyy", CultureInfo.InvariantCulture);
+        var time = HttpdTime().ToString("ddd MMM dd HH:mm:ss.ffffff yyyy", CultureInfo.InvariantCulture);
         AddToHttpdLog(HttpdErrorLog, $"[{time}] [{line.Module}] [pid {pid}:tid {pid}] {line.Message}");
     }
 

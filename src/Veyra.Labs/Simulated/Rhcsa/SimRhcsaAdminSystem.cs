@@ -93,6 +93,7 @@ public sealed partial class SimMachine
         SetUpTimeAndTuning();
         SetUpLogs();
         SetUpSchedules();
+        SetUpOwnTimers();
         SetUpTmpfiles();
     }
 
@@ -183,5 +184,13 @@ public sealed partial class SimCommands
     private string ZoneLabel() => SimMachine.ZoneAbbreviation(machine.ZoneName, machine.Clock.GetUtcNow());
 
     // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
-    internal SimCommands Unattended(string user, string? path = null) => new(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };
+    // systemd and cron start with a umask of 022. UMASK in login.defs is only for people who log in.
+    internal SimCommands Unattended(string user, string? path = null, int? mask = null)
+    {
+        var shell = new SimCommands(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };
+        if (path is null) return shell;
+        shell._loginUser = user;
+        shell.KeepMask(user, mask ?? SimMachine.Octal("022"));
+        return shell;
+    }
 }

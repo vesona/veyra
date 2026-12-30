@@ -206,24 +206,31 @@ public sealed partial class SimCommands
         : args is ["-p" or "--pretty"] ? new Result($"up {(int)(machine.Now - machine.ReadTime("/run/veyra/boot-time", machine.Now)).TotalMinutes} minutes\n")
         : Fail($"uptime: invalid option -- '{args[0].TrimStart('-')}'");
 
-    private int UsedKib() => 420_000 + machine.Procs().Sum(p => p.Kib);
+    /// <summary>The memory and swap in KiB, for free and top.</summary>
+    private (int Used, int Free, int Cache, long Swap) MemoryNow()
+    {
+        var used = Math.Min(420_000 + machine.Procs().Sum(p => p.Kib), TotalKib - 90_000);
+        const int cache = 610_000;
+        var disks = machine.ReadDisks();
+        // The first page of a swap area is its header.
+        var swap = machine.ActiveSwap().Sum(d => Math.Max(0, machine.SwapBytes(disks, d) - 4096)) / 1024;
+        return (used, Math.Max(60_000, TotalKib - used - cache), cache, swap);
+    }
 
     private Result RhcsaFree(List<string> args)
     {
         if (args.FirstOrDefault(a => a is not ("-h" or "--human" or "-m" or "--mebi" or "-g" or "--gibi" or "-k" or "--kibi")) is { } bad)
             return Fail($"free: invalid option -- '{bad.TrimStart('-')}'");
-        string Size(int kib) => args.LastOrDefault() switch
+        string Size(long kib) => args.LastOrDefault() switch
         {
             "-h" or "--human" => kib == 0 ? "0B" : kib >= 1048576 ? One(kib / 1048576.0) + "Gi" : $"{kib / 1024}Mi",
             "-m" or "--mebi" => $"{kib / 1024}",
             "-g" or "--gibi" => $"{kib / 1048576}",
             _ => $"{kib}",
         };
-        var used = Math.Min(UsedKib(), TotalKib - 90_000);
-        const int cache = 610_000, shared = 9_200, swap = 2_097_148;
-        var free = Math.Max(60_000, TotalKib - used - cache);
+        var (used, free, cache, swap) = MemoryNow();
         return new Result("               total        used        free      shared  buff/cache   available\n"
-            + $"Mem:    {Size(TotalKib),12}{Size(used),12}{Size(free),12}{Size(shared),12}{Size(cache),12}{Size(TotalKib - used),12}\n"
+            + $"Mem:    {Size(TotalKib),12}{Size(used),12}{Size(free),12}{Size(9_200),12}{Size(cache),12}{Size(TotalKib - used),12}\n"
             + $"Swap:   {Size(swap),12}{Size(0),12}{Size(swap),12}\n");
     }
 
@@ -253,17 +260,18 @@ public sealed partial class SimCommands
             "NI" => rows.OrderByDescending(p => p.Nice),
             _ => rows.OrderByDescending(p => p.State == "T" ? 0 : p.Cpu).ThenBy(p => p.Pid),
         };
-        var used = UsedKib() / 1024.0;
-        var total = TotalKib / 1024.0;
+        var memory = MemoryNow();
+        string Mib(long kib) => One(kib / 1024.0).PadLeft(8);
         var busy = Math.Min(100, processes.Where(p => p.State != "T").Sum(p => p.Cpu));
         var nice = Math.Min(100, processes.Where(p => p.State != "T" && p.Nice > 0).Sum(p => p.Cpu));
         var stopped = processes.Count(p => p.State == "T");
         var running = processes.Count(p => p.State == "R");
         var text = new StringBuilder($"top - {UpLine()}\n");
-        text.Append($"Tasks: {processes.Count,3} total, {Math.Max(1, running),3} running, {processes.Count - stopped - running,3} sleeping, {stopped,3} stopped,   0 zombie\n");
+        // top counts itself, as the one that is running.
+        text.Append($"Tasks: {processes.Count + 1,3} total, {running + 1,3} running, {processes.Count - stopped - running,3} sleeping, {stopped,3} stopped,   0 zombie\n");
         text.Append($"%Cpu(s): {One(busy - nice),4} us,  0.3 sy, {One(nice),4} ni, {One(Math.Max(0, 99.7 - busy)),4} id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n");
-        text.Append($"MiB Mem : {One(total),8} total, {One(Math.Max(60, total - used - 595)),8} free, {One(used),8} used,    595.7 buff/cache\n");
-        text.Append($"MiB Swap:   2048.0 total,   2048.0 free,      0.0 used. {One(total - used),8} avail Mem\n\n");
+        text.Append($"MiB Mem : {Mib(TotalKib)} total, {Mib(memory.Free)} free, {Mib(memory.Used)} used, {Mib(memory.Cache)} buff/cache\n");
+        text.Append($"MiB Swap: {Mib(memory.Swap)} total, {Mib(memory.Swap)} free, {Mib(0)} used. {Mib(TotalKib - memory.Used)} avail Mem\n\n");
         text.Append("    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND\n");
         foreach (var p in rows.Take(batch ? 100 : 17))
         {
