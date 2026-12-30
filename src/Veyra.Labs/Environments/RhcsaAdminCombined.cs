@@ -62,10 +62,10 @@ public static partial class RhcsaCatalog
                 return $"! {Jobs(A("user"))} | grep -q . && ! atq | awk \"\\$NF == \\\"{A("user")}\\\"\" | grep -q .";
             case "rhcsa_combined_cron_runs":
                 // The command cron would run is run as the account, from its home as cron does, and the file has to grow.
-                // With "from", a line added to that file on serverb has to arrive in it.
+                // With "from", a line added to that file on serverb has to arrive in it, and a line put into the file here has to stay.
                 var (user, file) = (A("user"), A("file"));
                 var (before, arrived) = args.TryGetValue("from", out var report)
-                    ? ($"m=veyra-mark-$$; {OnPeer} \"echo $m >> {report}\"; ", $"; grep -q $m {file} 2>/dev/null; r=$?; {OnPeer} \"sed -i /$m/d {report}\"; sed -i /$m/d {file}; test $r = 0") : ("", "");
+                    ? ($"m=veyra-mark-$$; k=; test -f {file} && k=veyra-kept-$$ && echo $k >> {file}; {OnPeer} \"echo $m >> {report}\"; ", $"; grep -q $m {file} 2>/dev/null && grep -q \"^$k\" {file}; r=$?; {OnPeer} \"sed -i /$m/d {report}\"; sed -i -e /$m/d -e /veyra-kept-$$/d {file}; test $r = 0") : ("", "");
                 return before + $"c=$({Jobs(user)} | grep -F {A("path")} | head -n1 | awk \"{{if (\\$2 ~ /^@/) \\$1=\\$2=\\\"\\\"; else \\$1=\\$2=\\$3=\\$4=\\$5=\\$6=\\\"\\\"; print}}\"); "
                     + $"test -n \"$c\" && n=$(cat {file} 2>/dev/null | wc -l) && runuser -u {user} -- /bin/sh -c \"cd; $c\" >/dev/null 2>&1 </dev/null; test -n \"$c\" && test \"$(cat {file} 2>/dev/null | wc -l)\" -gt \"$n\"" + arrived;
             case "rhcsa_combined_no_login":

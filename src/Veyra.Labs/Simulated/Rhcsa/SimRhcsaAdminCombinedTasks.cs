@@ -77,17 +77,24 @@ public sealed partial class SimMachine
                     line = line[end..].TrimStart();
                 }
                 var before = TextLines(A("file")).Length;
-                // A line added to the report on serverb has to arrive.
-                const string mark = "veyra-mark";
+                // A line added to the report on serverb has to arrive, and a line put into the file here has to stay.
+                const string mark = "veyra-mark", kept = "veyra-kept";
                 var report = args.TryGetValue("from", out var there) ? Peers[PeerName].Files.GetValueOrDefault(there) : null;
                 var was = report?.Content;
+                var log = args.ContainsKey("from") ? Files.GetValueOrDefault(A("file")) : null;
                 if (report is not null) report.Content += mark + "\n";
+                if (log is not null)
+                {
+                    log.Content += kept + "\n";
+                    before++;
+                }
                 // From the home folder, as cron does.
                 new SimCommands(this).Unattended(A("user")).Run(line, A("user"));
                 if (report is not null) report.Content = was!;
-                var arrived = !args.ContainsKey("from") || TextLines(A("file")).Contains(mark);
+                var arrived = !args.ContainsKey("from") || TextLines(A("file")).Contains(mark) && (log is null || TextLines(A("file")).Contains(kept));
                 var grown = TextLines(A("file")).Length > before;
-                if (args.ContainsKey("from") && arrived) Files[A("file")].Content = Files[A("file")].Content.Replace(mark + "\n", "", StringComparison.Ordinal);
+                if (args.ContainsKey("from") && Files.TryGetValue(A("file"), out var after))
+                    after.Content = after.Content.Replace(mark + "\n", "", StringComparison.Ordinal).Replace(kept + "\n", "", StringComparison.Ordinal);
                 return grown && arrived;
             }
             case "rhcsa_combined_no_login":
