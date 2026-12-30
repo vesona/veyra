@@ -245,7 +245,7 @@ public sealed partial class SimCommands
     private string SystemdTime(DateTime at) => at.ToString("ddd yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel();
 
     // "systemctl edit": a drop-in beside the unit, written in nano as systemd does where it is installed.
-    private Result EditUnit(List<string> names, List<string> args, string user)
+    private Result EditUnit(List<string> names, List<string> args, string stdin, string user)
     {
         if (names is not [var name]) return Fail("Too few arguments.");
         var full = args.Contains("--full") || args.Contains("-l");
@@ -253,6 +253,18 @@ public sealed partial class SimCommands
         if (user != "root") return Fail($"Failed to edit {name}: Interactive authentication required.");
         if (machine.UnitFileOf(name) is not { } unit && !(full && args.Contains("--force")))
             return Fail($"No files found for {name}.\nRun 'systemctl edit --force --full {name}' to create a new unit.");
+        var drop = args.FirstOrDefault(a => a.StartsWith("--drop-in=", StringComparison.Ordinal))?["--drop-in=".Length..] ?? "override";
+        var path = $"{SimMachine.UnitFolder}{name}.d/{(drop.EndsWith(".conf", StringComparison.Ordinal) ? drop : drop + ".conf")}";
+        if (args.Contains("--stdin"))
+        {
+            // The text comes from a pipe or a here-document and replaces what the file held.
+            var written = full ? SimMachine.UnitFolder + name : path;
+            if (stdin.Trim().Length == 0) return Fail($"Editing \"{written}\" canceled: temporary file is empty.");
+            machine.Put(written, stdin.Trim('\n') + "\n");
+            machine.ReloadUnits();
+            machine.ReadUnitsAgain();
+            return new Result("", 0, $"Successfully installed edited file '{written}'.\n");
+        }
         if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
         var nano = ProgramOf(EditorIn("SYSTEMD_EDITOR", "EDITOR", "VISUAL")) is not ("vi" or "vim");
         if (full)
@@ -272,7 +284,6 @@ public sealed partial class SimCommands
         unit = machine.UnitFileOf(name)!;
         const string Start = "### Anything between here and the comment below will become the contents of the drop-in file\n\n";
         const string End = "\n\n### Edits below this comment will be discarded\n";
-        var path = $"{SimMachine.UnitFolder}{name}.d/override.conf";
         var had = machine.Files.GetValueOrDefault(path)?.Content.TrimEnd('\n') ?? "";
         var below = $"\n\n### {unit}\n" + string.Concat(machine.Files[unit].Content.TrimEnd('\n').Split('\n').Select(l => $"# {l}\n"));
         PendingEdit = new(path, $"### Editing {path}\n{Start}{had}{End}{below}", text =>
@@ -291,12 +302,12 @@ public sealed partial class SimCommands
     }
 
     /// <summary>The parts of systemctl about timers. Null leaves the line to the ordinary systemctl.</summary>
-    private Result? SystemdExtras(List<string> args, string user)
+    private Result? SystemdExtras(List<string> args, string stdin, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words.Count == 0) return null;
         var names = words.Skip(1).Select(n => n.Contains('.') ? n : n + ".service").ToList();
-        if (words[0] == "edit") return EditUnit(names, args, user);
+        if (words[0] == "edit") return EditUnit(names, args, stdin, user);
         if (words[0] == "list-timers")
         {
             var all = args.Contains("--all");

@@ -53,7 +53,7 @@ public sealed partial class SimCommands
         var shell = Child(user);
         shell._aliases = _aliases;
         var host = new SimScriptHost(machine, shell, user, "", Spent);
-        var run = host.Run(before + line + after);
+        var run = host.Run(before + (_lastJob.Length > 0 ? line.Replace("$!", _lastJob, StringComparison.Ordinal) : line) + after);
         _status = run.Code;
         if (shell._masks.TryGetValue(0, out var mask)) _masks[_logins.Count] = mask;
 

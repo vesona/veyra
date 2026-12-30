@@ -172,9 +172,8 @@ public sealed partial class SimCommands
         if (service) known = [.. known, ("Type", settings.GetValueOrDefault("Type", "simple")), ("Restart", settings.GetValueOrDefault("Restart", "no")),
             ("User", settings.GetValueOrDefault("User", "")), ("Group", settings.GetValueOrDefault("Group", "")), ("Nice", settings.GetValueOrDefault("Nice", "0"))];
         known = [.. known, ("WantedBy", string.Join(' ', Wants(name).Select(w => w[SimMachine.UnitFolder.Length..w.IndexOf(".wants/", StringComparison.Ordinal)])))];
-        var pid = !active || target ? 0 : RockyProcesses().FirstOrDefault(p => p.Unit == name || p.Name + ".service" == name)?.Pid
-            ?? (name == "httpd.service" ? 1300 : 900 + name.Aggregate(0, (hash, c) => (hash * 31 + c) % 900));
-        known = [.. known, ("MainPID", pid.ToString(CultureInfo.InvariantCulture))];
+        var main = MainProcessOf(name);
+        known = [.. known, ("MainPID", (main?.Pid ?? 0).ToString(CultureInfo.InvariantCulture))];
         var value = args.Contains("--value");
         var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
         return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));

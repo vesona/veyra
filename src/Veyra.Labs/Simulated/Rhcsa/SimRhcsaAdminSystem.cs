@@ -175,7 +175,7 @@ public sealed partial class SimCommands
         "timedatectl" => Timedatectl(args, user),
         "chronyc" => Chronyc(args, user),
         "systemd-analyze" => Analyze(args),
-        "systemctl" => SystemdExtras(args, user),
+        "systemctl" => SystemdExtras(args, stdin, user),
         "date" when args.Count == 0 => new Result(machine.Now.ToString("ddd MMM ", CultureInfo.InvariantCulture) + $"{machine.Now.Day,2} "
             + machine.Now.ToString("HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel() + machine.Now.ToString(" yyyy", CultureInfo.InvariantCulture) + "\n"),
         _ => null,

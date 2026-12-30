@@ -203,6 +203,7 @@ public sealed partial class SimCommands
     {
         "?" => _status.ToString(CultureInfo.InvariantCulture),
         "$" => "2001",
+        "!" => _lastJob,
         "0" => "-bash",
         "#" => "0",
         "HOSTNAME" => machine.IsRhcsa ? RunningName() : machine.Name,

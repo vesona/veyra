@@ -27,7 +27,6 @@ public sealed partial class SimCommands
         "semodule" => Semodule(args, user),
         "ausearch" => AuSearch(args, user),
         "id" when args is ["-Z"] => new Result("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n"),
-        "ps" when args.Any(a => a.Contains('Z')) => PsContexts(),
         _ => null,
     };
 
@@ -385,18 +384,5 @@ public sealed partial class SimCommands
             found.Append($"----\ntime->{time}\n{(interpret ? line.Replace("\"", "", StringComparison.Ordinal) : line)}\n");
         }
         return found.Length > 0 ? new Result(found.ToString()) : new Result("", 1, "<no matches>\n");
-    }
-
-    private Result PsContexts()
-    {
-        var rows = new StringBuilder($"{"LABEL",-46} {"PID",7} TTY          TIME CMD\n");
-        void Row(string label, int pid, string name, string tty = "?") => rows.Append($"{label,-46} {pid,7} {tty,-8} 00:00:00 {name}\n");
-        Row("system_u:system_r:init_t:s0", 1, "systemd");
-        Row("system_u:system_r:auditd_t:s0", 640, "auditd");
-        if (machine.IsUnitActive("sshd.service")) Row("system_u:system_r:sshd_t:s0-s0:c0.c1023", 812, "sshd");
-        if (machine.IsUnitActive("crond.service")) Row("system_u:system_r:crond_t:s0-s0:c0.c1023", 830, "crond");
-        if (machine.IsUnitActive("httpd.service")) Row("system_u:system_r:httpd_t:s0", 1530, "httpd");
-        Row("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023", 2001, "bash", "pts/0");
-        return new Result(rows.ToString());
     }
 }

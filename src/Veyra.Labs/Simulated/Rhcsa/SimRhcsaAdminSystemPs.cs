@@ -44,9 +44,21 @@ public sealed partial class SimCommands
         "comm" or "ucmd" or "ucomm" => ("COMMAND", false, p => p.Comm),
         "cmd" => ("CMD", false, p => p.Args),
         "args" or "command" => ("COMMAND", false, p => p.Args),
+        "lstart" => ("STARTED", true, p => p.Started.ToString("ddd MMM ", CultureInfo.InvariantCulture) + $"{p.Started.Day,2}" + p.Started.ToString(" HH:mm:ss yyyy", CultureInfo.InvariantCulture)),
+        "etime" => ("ELAPSED", true, p => Elapsed(p) is var gone && gone.TotalDays >= 1 ? $"{(int)gone.TotalDays}-{gone:hh\\:mm\\:ss}" : gone.ToString(gone.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture)),
+        "etimes" => ("ELAPSED", true, p => $"{(long)Elapsed(p).TotalSeconds}"),
+        "context" => ("CONTEXT", false, machine.ProcessContext),
+        "label" => ("LABEL", false, machine.ProcessContext),
+        "pgid" or "pgrp" or "tgid" or "sid" or "sess" => (field.ToUpperInvariant(), true, p => $"{p.Pid}"),
+        "lwp" or "tid" or "spid" => (field.ToUpperInvariant(), true, p => $"{p.Pid}"),
+        "nlwp" or "thcount" => (field.ToUpperInvariant() is "NLWP" ? "NLWP" : "THCNT", true, _ => "1"),
+        "psr" => ("PSR", true, p => $"{p.Pid % 2}"),
+        "wchan" => ("WCHAN", false, _ => "-"),
         "unit" => ("UNIT", false, p => p.Unit.Length > 0 ? p.Unit : "-"),
         _ => null,
     };
+
+    private TimeSpan Elapsed(Proc p) => machine.Now > p.Started ? machine.Now - p.Started : TimeSpan.Zero;
 
     // The programs that read what ps writes run beside it, as in "ps aux | grep sshd".
     private List<Proc> DownThePipe(string user, Proc ps)
@@ -70,7 +82,7 @@ public sealed partial class SimCommands
 
     private Result RhcsaPs(List<string> args, string user)
     {
-        bool every = false, fullFormat = false, longFormat = false, userFormat = false, bsdAll = false, bsdNoTty = false, headers = true;
+        bool every = false, fullFormat = false, longFormat = false, userFormat = false, bsdAll = false, bsdNoTty = false, headers = true, labels = false, threads = false;
         string? fields = null, sort = null;
         List<string>? pids = null, users = null, commands = null;
         for (var i = 0; i < args.Count; i++)
@@ -111,6 +123,8 @@ public sealed partial class SimCommands
                 if (c is 'u' or 'U' && dashed) { var value = Value(); if (value is null) return Fail("error: list of users must follow -u"); users = [.. value.Split(',')]; break; }
                 if (c == 'e' && dashed || c == 'A') every = true;
                 else if (c == 'f' && dashed) fullFormat = true;
+                else if (c is 'Z' or 'M') labels = true;
+                else if (c is 'L' or 'T' && dashed) threads = true;
                 else if (c == 'l') longFormat = true;
                 else if (c == 'a' && !dashed) bsdAll = true;
                 else if (c == 'x') bsdNoTty = true;
@@ -173,6 +187,8 @@ public sealed partial class SimCommands
                 : longFormat ? ["f", "s", "uid", "pid", "ppid", "%cpu", "pri", "ni", "addr", "wchan", "tty", "time", "comm"]
                 : fullFormat ? ["user", "pid", "ppid", "%cpu", "start", "tty", "time", "cmd"]
                 : bsdAll || bsdNoTty ? ["pid", "tty", "stat", "time", "command"] : ["pid", "tty", "time", "comm"];
+            if (threads) names = [.. names.SelectMany<string, string>(n => n == "pid" ? ["pid", "lwp"] : [n])];
+            if (labels) names = ["label", .. names];
             // "ps aux" writes the time a program has used as minutes and seconds, "ps -ef" with the hours.
             var minutes = userFormat || bsdAll || bsdNoTty;
             foreach (var name in names)
@@ -199,8 +215,18 @@ public sealed partial class SimCommands
         var shown = headers && columns.Any(c => c.Header.Length > 0);
         var widths = columns.Select((c, i) => Math.Max(Math.Max(shown ? c.Header.Length : 0, least[i]), table.Select(r => r[i].Length).DefaultIfEmpty(0).Max())).ToList();
         var text = new StringBuilder();
-        void Line(List<string> cells) => text.AppendJoin(' ', cells.Select((cell, i) =>
-            columns[i].Right ? cell.PadLeft(widths[i]) : i == cells.Count - 1 ? cell : cell.PadRight(widths[i]))).Append('\n');
+        // A label may be wider than its column. It then takes the empty places of the columns after it.
+        for (var i = 0; i < columns.Count; i++) if (columns[i].Header == "LABEL" && fields is null) widths[i] = 31;
+        void Line(List<string> cells)
+        {
+            var over = 0;
+            text.AppendJoin(' ', cells.Select((cell, i) =>
+            {
+                var free = widths[i] - cell.Length - over;
+                over = Math.Max(0, -free);
+                return columns[i].Right ? cell.PadLeft(cell.Length + Math.Max(0, free)) : i == cells.Count - 1 ? cell : cell.PadRight(cell.Length + Math.Max(0, free));
+            })).Append('\n');
+        }
         if (shown) Line([.. columns.Select(c => c.Header)]);
         foreach (var row in table) Line(row);
         return new Result(text.ToString(), rows.Count == 0 && selected ? 1 : 0);
@@ -210,7 +236,8 @@ public sealed partial class SimCommands
     private static int LeastWidth(string field) => field.ToLowerInvariant() switch
     {
         "pid" or "ppid" or "sid" or "pgid" or "tgid" => 7, "user" or "ruser" or "euser" or "tty" or "tt" or "time" => 8, "vsz" => 6, "rss" or "uid" or "start" or "stime" => 5,
-        "%cpu" or "pcpu" or "%mem" or "pmem" or "stat" => 4, "ni" or "nice" or "pri" => 3, "comm" => 15, "etime" => 11, _ => 0,
+        "%cpu" or "pcpu" or "%mem" or "pmem" or "stat" => 4, "ni" or "nice" or "pri" => 3, "comm" => 15, "etime" => 11, "lwp" or "tid" or "spid" or "etimes" => 7,
+        "lstart" => 24, "label" or "context" => 31, _ => 0,
     };
 
     private (double One, double Five) RhcsaLoad()
@@ -265,6 +292,7 @@ public sealed partial class SimCommands
         var order = "%CPU";
         string? owner = null;
         var batch = false;
+        var times = 1;
         List<int>? only = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -272,8 +300,18 @@ public sealed partial class SimCommands
             if (a.StartsWith("-o", StringComparison.Ordinal)) order = (a.Length > 2 ? a[2..] : i + 1 < args.Count ? args[++i] : "").TrimStart('+', '-');
             else if (a.StartsWith("-u", StringComparison.Ordinal)) owner = a.Length > 2 ? a[2..] : i + 1 < args.Count ? args[++i] : "";
             else if (a.StartsWith("-p", StringComparison.Ordinal)) only = [.. (a.Length > 2 ? a[2..] : i + 1 < args.Count ? args[++i] : "").Split(',').Select(n => int.TryParse(n, out var v) ? v : -1)];
-            else if (a.StartsWith("-n", StringComparison.Ordinal) || a.StartsWith("-d", StringComparison.Ordinal)) { if (a.Length == 2) i++; }
-            else if (a is "-b" or "-bn1" or "-c") batch = true;
+            else if (a.StartsWith("-n", StringComparison.Ordinal) || a.StartsWith("-d", StringComparison.Ordinal)) 
+            {
+                var given = a.Length > 2 ? a[2..] : i + 1 < args.Count ? args[++i] : "";
+                if (a[1] == 'n' && int.TryParse(given, out var asked)) times = Math.Clamp(asked, 1, 20);
+            }
+            // The letters without a value may stand in front of the number of times: -bn2.
+            else if (System.Text.RegularExpressions.Regex.Match(a, @"\A-[bcHiS]+(?:n(\d*))?\z") is { Success: true } joined)
+            {
+                batch |= a.Contains('b');
+                if (a.EndsWith('n')) i++;
+                times = int.TryParse(joined.Groups[1].Value.Length > 0 ? joined.Groups[1].Value : a.EndsWith('n') && i < args.Count ? args[i] : "", out var asked) ? Math.Clamp(asked, 1, 20) : times;
+            }
             else return Fail($"top: unknown option '{a}'");
         }
         if (order is not ("%CPU" or "%MEM" or "PID" or "TIME+" or "NI" or "RES")) return Fail($"top: unrecognized field name '{order}'");
@@ -305,6 +343,6 @@ public sealed partial class SimCommands
             var owned = p.User.Length > 8 ? p.User[..7] + "+" : p.User;
             text.Append($"{p.Pid,7} {owned,-8} {20 + p.Nice,3} {p.Nice,3} {p.Kib * 3,7} {p.Kib,6} {Math.Min(p.Kib, 2800),6} {p.State} {One(p.State == "T" ? 0 : p.Cpu),5} {One(MemShare(p)),5} {$"{(int)time.TotalMinutes}:{time.Seconds:00}.00",9} {p.Comm}\n");
         }
-        return new Result(text.ToString(), 0, batch || !_toTerminal ? "" : "top: the simulated server shows one screen and returns. On a real server press q to leave, P or M to sort, k to kill, r to renice.\n");
+        return new Result(string.Join('\n', Enumerable.Repeat(text.ToString(), batch ? times : 1)), 0, batch || !_toTerminal ? "" : "top: the simulated server shows one screen and returns. On a real server press q to leave, P or M to sort, k to kill, r to renice.\n");
     }
 }

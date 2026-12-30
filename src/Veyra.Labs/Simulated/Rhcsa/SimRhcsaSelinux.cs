@@ -132,6 +132,28 @@ public sealed partial class SimMachine
 
     internal string ContextOf(string path) => Context(path, TypeOf(path));
 
+    // The type each service of the server runs in. Those in the second list may also reach every category.
+    private static readonly Dictionary<string, string> ServiceTypes = new(StringComparer.Ordinal)
+    {
+        ["systemd-journald"] = "syslogd_t", ["rsyslog"] = "syslogd_t", ["systemd-udevd"] = "udev_t", ["auditd"] = "auditd_t", ["dbus-broker"] = "system_dbusd_t", ["chronyd"] = "chronyd_t",
+        ["firewalld"] = "firewalld_t", ["irqbalance"] = "irqbalance_t", ["rngd"] = "rngd_t", ["systemd-logind"] = "systemd_logind_t", ["polkit"] = "policykit_t", ["systemd-userdbd"] = "systemd_userdbd_t",
+        ["NetworkManager"] = "NetworkManager_t", ["gssproxy"] = "gssproxy_t", ["tuned"] = "tuned_t", ["sshd"] = "sshd_t", ["crond"] = "crond_t", ["atd"] = "crond_t", ["getty@tty1"] = "getty_t",
+        ["httpd"] = "httpd_t", ["autofs"] = "automount_t", ["rpcbind"] = "rpcbind_t", ["postfix"] = "postfix_master_t", ["vsftpd"] = "ftpd_t", ["smb"] = "smbd_t", ["named"] = "named_t", ["mariadb"] = "mysqld_t",
+    };
+
+    private static readonly HashSet<string> EveryCategory = new(StringComparer.Ordinal) { "udev_t", "system_dbusd_t", "sshd_t", "crond_t", "getty_t" };
+
+    /// <summary>The SELinux context a process runs in, as ps shows it.</summary>
+    internal string ProcessContext(Proc process)
+    {
+        if (SelinuxDisabled) return "-";
+        if (process.Pid == 1) return "system_u:system_r:init_t:s0";
+        if (process.Comm == "kthreadd" || process.Args.StartsWith('[')) return "system_u:system_r:kernel_t:s0";
+        if (process.Unit.Length == 0 || process.Unit.EndsWith(".scope", StringComparison.Ordinal)) return "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023";
+        var type = ServiceTypes.GetValueOrDefault(process.Unit.Replace(".service", "", StringComparison.Ordinal), "unconfined_service_t");
+        return $"system_u:system_r:{type}:s0{(EveryCategory.Contains(type) ? "-s0:c0.c1023" : "")}";
+    }
+
     /// <summary>The whole context of a file with this type. What a person made is unconfined_u; what came with the system or a package, or a service writes, is system_u.</summary>
     internal string Context(string path, string type) =>
         $"{(ShippedFiles.Value.Contains(path) || MadeBySystem.IsMatch(path) || Mounted().Any(m => m.Folder == path) || IsPackaged(path) ? "system_u" : "unconfined_u")}:object_r:{type}:s0";

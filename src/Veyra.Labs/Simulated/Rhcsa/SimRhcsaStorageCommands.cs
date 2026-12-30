@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaStorageNames =
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2",
-        "mkfs.vfat", "mkfs.fat", "wipefs", "xfs_growfs", "resize2fs", "fsck", "fsck.ext4", "e2fsck", "xfs_repair", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
+        "mkfs.vfat", "mkfs.fat", "sfdisk", "wipefs", "xfs_growfs", "resize2fs", "fsck", "fsck.ext4", "e2fsck", "xfs_repair", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
         "pvcreate", "pvs", "pvscan", "pvdisplay", "pvresize", "pvmove", "pvremove", "vgchange", "vgcreate", "vgs", "vgscan", "vgdisplay", "vgextend", "vgreduce", "vgrename", "vgremove",
         "lvcreate", "lvs", "lvscan", "lvdisplay", "lvextend", "lvreduce", "lvresize", "lvrename", "lvremove",
     ];
@@ -37,7 +37,7 @@ public sealed partial class SimCommands
             {
                 "mount" => Fail($"mount: {args[^1]}: must be superuser to use mount.", 32),
                 "umount" => Fail($"umount: {args.LastOrDefault() ?? "?"}: must be superuser to unmount.", 32),
-                "fdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
+                "fdisk" or "sfdisk" or "parted" or "wipefs" => Fail($"{command}: cannot open {args.LastOrDefault(a => a.StartsWith("/dev/", StringComparison.Ordinal)) ?? "device"}: Permission denied"),
                 _ when command[..2] is "pv" or "vg" or "lv" => Fail("  WARNING: Running as a non-root user. Functionality may be unavailable.\n  Permission denied", 5),
                 _ => Fail($"{command}: Permission denied"),
             };
@@ -57,6 +57,7 @@ public sealed partial class SimCommands
             "xfs_admin" or "e2label" or "tune2fs" or "fatlabel" => Relabel(command, args),
             "parted" => Parted(args),
             "fdisk" => Fdisk(args, stdin),
+            "sfdisk" => Sfdisk(args, stdin),
             _ => Lvm(command, args, stdin),
         };
     }

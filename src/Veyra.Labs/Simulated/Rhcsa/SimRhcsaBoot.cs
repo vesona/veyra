@@ -450,6 +450,9 @@ public sealed partial class SimCommands
             case "mount" when args is ["-o", var o, "/"] && IsRemountForWriting(o):
                 if (!stage.Contains("rw")) machine.SetBootStage(machine.BootStage + " rw");
                 return new Result("");
+            case "mount" when args is ["-o", var back, "/"] && back.Split(',') is var words && words.Contains("remount") && words.Contains("ro"):
+                machine.SetBootStage(string.Join(' ', stage.Where(s => s != "rw")));
+                return new Result("");
             case "mount" when args.Count == 0 && stage[0] == "init":
                 return new Result(RootMountLine("/"));
             case "passwd" when user == "root" && args is [] or ["root"]:

@@ -84,6 +84,9 @@ public sealed partial class SimCommands
 
     // ---- jobs of the shell -----------------------------------------------------------------------
 
+    // The process id of the last command started with "&", which is $!.
+    private string _lastJob = "";
+
     /// <summary>"command &amp;": it goes on by itself. Null when the line is not one.</summary>
     private Result? StartJob(string line, string user)
     {
@@ -142,6 +145,7 @@ public sealed partial class SimCommands
         {
             // It is over at once, so the line runs as if the "&" were not there.
             var typed = line.TrimEnd()[..^1].TrimEnd();
+            _lastJob = "2990";
             var result = Pipeline(tokens, user);
             return new Result($"[{jobs}] 2990\n{result.Output}[{jobs}]+  Done                    {typed}\n", 0, note + result.Error);
         }
@@ -151,6 +155,7 @@ public sealed partial class SimCommands
         process.Job = jobs;
         if (shape.Script.Length == 0) process.Args = string.Join(' ', rest);
         machine.Keep(process);
+        _lastJob = $"{process.Pid}";
         return new Result($"[{jobs}] {process.Pid}\n", 0, note + refusedNice);
     }
 
