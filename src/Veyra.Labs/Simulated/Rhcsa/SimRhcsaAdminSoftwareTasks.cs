@@ -124,7 +124,7 @@ public sealed partial class SimMachine
             case "rhcsa_software_flatpak_remote":
                 return Remotes(user).Any(r => r.Name == args["name"] && r.Url.TrimEnd('/') == args["url"].TrimEnd('/') && !r.Disabled && RemoteRefs(r) is not null && !r.Verify);
             case "rhcsa_software_flatpak_no_remote": return InstalledPackages().Any(p => p.Name == "flatpak") && !Remotes(user).Any(r => r.Name == args["name"]);
-            case "rhcsa_software_flatpak_app": return FlatRefs(user).Any(r => r.Id == args["app"]);
+            case "rhcsa_software_flatpak_app": return FlatRefs(user).Any(r => r.Id == args["app"] && (Arg("remote") is null || r.Origin == Arg("remote")));
             case "rhcsa_software_flatpak_absent": return InstalledPackages().Any(p => p.Name == "flatpak") && !FlatRefs(user).Any(r => r.Id == args["app"]);
             default: return null;
         }

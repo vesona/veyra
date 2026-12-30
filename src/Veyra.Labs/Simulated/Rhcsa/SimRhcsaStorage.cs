@@ -390,7 +390,8 @@ public sealed partial class SimMachine
                 return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == (args["type"] == "filesystem" ? "linux" : args["type"]) || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_partition_count": return disks.FindDisk(args["disk"])?.Parts.Count == Number("count");
             case "rhcsa_storage_vg":
-                return disks.Groups.Any(g => g.Name == args["group"] && (!args.ContainsKey("extent") || g.ExtentMiB == Number("extent"))) && OnDisk();
+                return disks.Groups.Any(g => g.Name == args["group"] && (!args.ContainsKey("extent") || g.ExtentMiB == Number("extent"))
+                    && (args.GetValueOrDefault("whole") != "yes" || g.Pvs.Sum(pv => disks.PvExtents(pv, g.ExtentMiB)) * g.ExtentMiB >= DiskSet.DiskSectors / DiskSet.SectorsPerMiB - 64)) && OnDisk();
             case "rhcsa_storage_lv":
                 return disks.FindLv($"{args["group"]}/{args["volume"]}") is var (vg, lv) && Between(lv.Extents * vg.ExtentMiB * DiskSet.MiB) && OnDisk();
             case "rhcsa_storage_lv_extents":

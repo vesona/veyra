@@ -45,10 +45,19 @@ public sealed partial class SimMachine
         {
             case "rhcsa_mock_owned":
                 return Files.TryGetValue(path, out var owned) && (Or("owner") is null || owned.Owner == A("owner")) && (Or("group") is null || owned.Group == A("group"))
-                    && (Or("mode") is null || owned.Mode == Octal(A("mode")));
+                    && (Or("mode") is null || A("mode").Split(',').Any(m => owned.Mode == Octal(m)));
             case "rhcsa_mock_access":
-                bool May(string letter, string? wanted) => wanted is null || (RunAs($"test -{letter} \"{path}\"", A("user")).Code == 0) == (wanted == "yes");
-                return UserExists(A("user")) && Files.ContainsKey(path) && May("r", Or("read")) && May("w", Or("write")) && May("x", Or("enter"));
+                bool May(string user, string letter, string? wanted) => wanted is null || (RunAs($"test -{letter} \"{path}\"", user).Code == 0) == (wanted == "yes");
+                bool Has(string user) => UserExists(user) && Files.ContainsKey(path) && May(user, "r", Or("read")) && May(user, "w", Or("write")) && May(user, "x", Or("enter"));
+                return Or("group") is { } members ? WithNewMember(members, Has) : Has(A("user"));
+            case "rhcsa_mock_shared_with":
+            {
+                var made = path + "/.veyra-new";
+                var works = WithNewMember(A("group"), member =>
+                    RunAs($"umask 027; echo new > {made}", A("user")).Code == 0 && RunAs("cat " + made, member).Code == 0);
+                Files.Remove(made);
+                return works;
+            }
             case "rhcsa_mock_lines":
                 IEnumerable<string> said = TextLines(path), wanted = RhcsaCatalog.MockText(A("lines")).Split('\n');
                 return Files.ContainsKey(path) && (Or("order") == "no" ? said.Order(StringComparer.Ordinal).SequenceEqual(wanted.Order(StringComparer.Ordinal)) : said.SequenceEqual(wanted));
@@ -62,7 +71,7 @@ public sealed partial class SimMachine
                 if (Plain(path) is not { IsDirectory: false } packed || !packed.Content.StartsWith(magic, StringComparison.Ordinal)) return false;
                 var names = RunAs($"tar -tf {path}", "root").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(n => n.StartsWith("./", StringComparison.Ordinal) ? n[2..] : n).ToList();
                 var top = A("top") + "/";
-                return names.All(n => n.StartsWith(top, StringComparison.Ordinal)) && !names.Any(n => Or("lacks") is { } left && n.StartsWith($"{top}{left}/", StringComparison.Ordinal) && n.Length > top.Length + left.Length + 1)
+                return names.All(n => n.StartsWith(top, StringComparison.Ordinal)) && !names.Any(n => Or("lacks") is { } left && (n + "/").StartsWith($"{top}{left}/", StringComparison.Ordinal))
                     && Wanted(A("source"), Or("lacks")).All(f => names.Contains(top + f.Name));
             }
             case "rhcsa_mock_copy":
@@ -93,16 +102,18 @@ public sealed partial class SimMachine
                 return Repositories().Repos.Where(r => r.Enabled).Select(r => r.Id).ToHashSet().SetEquals(A("ids").Split(','));
             case "rhcsa_mock_repo_off":
                 var same = Repositories().Repos.Where(r => r.BaseUrl.TrimEnd('/') == A("url").TrimEnd('/')).ToList();
-                return same.Count > 0 && same.All(r => !r.Enabled);
+                return same.Count > 0 && same.All(r => !r.Enabled && (r.Flag("gpgcheck") ?? DnfMain().GetValueOrDefault("gpgcheck")?.ToLowerInvariant() is "1" or "true" or "yes"));
             case "rhcsa_mock_rpm_answer":
                 var full = RunAs("rpm -q " + A("name"), "root").Output.Trim();
                 return TextLines(path) is [var answer] && answer.Trim() is var given && (given == full || given == full[..full.LastIndexOf('.')]);
             case "rhcsa_mock_ssh":
                 return Peers.TryGetValue(A("host"), out var reached) && Restarted(reached)
+                    && (Or("key") is null || new SimCommands(this).PointsToKey(A("target"), A("key"), A("user"), A("as")))
                     && RunAs($"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("target")} \"id -un; uname -n\"", A("user")).Output
                         .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('.')[0]).SequenceEqual([A("as"), A("host")]);
             case "rhcsa_mock_ssh_keys_only":
-                return Peers.TryGetValue(A("host"), out var shut) && Restarted(shut) && shut.SshListens(22) && !shut.SshTakes("password", A("user")) && !shut.SshTakes("publickey,password", A("user"));
+                return Peers.TryGetValue(A("host"), out var shut) && Restarted(shut) && shut.SshListens(22)
+                    && A("user").Split(',').All(u => !shut.SshTakes("password", u) && !shut.SshTakes("publickey,password", u));
             case "rhcsa_mock_no_lvm_left":
                 var disks = ReadDisks();
                 return disks.FindDisk(A("disk")) is { } used && !used.Parts.Any(p => p.Type == "lvm" && p.Sectors == Number(A("mib")) * DiskSet.SectorsPerMiB)
@@ -148,6 +159,7 @@ public sealed partial class SimMachine
                 bool Often(string[] line) => Array.IndexOf(line, "maxpoll") is > 0 and var at && at + 1 < line.Length
                     && int.TryParse(line[at + 1], CultureInfo.InvariantCulture, out var poll) && poll <= int.Parse(A("maxpoll"), CultureInfo.InvariantCulture);
                 return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning().Select(s => s.Name).Order(StringComparer.Ordinal).SequenceEqual(A("servers").Split(',').Order(StringComparer.Ordinal))
+                    && (Or("dhcp") != "no" || !TakesTimeFromDhcp)
                     && (Or("prefer") is null || sources.Where(l => l.Skip(4).Contains("prefer")).Select(l => l[3]).SequenceEqual([A("prefer")]))
                     && (Or("maxpoll") is null || sources.All(l => Often([.. l])));
             }
@@ -177,6 +189,19 @@ public sealed partial class SimMachine
             default:
                 return null;
         }
+    }
+
+    // While an account exists that is in this group and has nothing else.
+    private bool WithNewMember(string group, Func<string, bool> holds)
+    {
+        const string Probe = "veyraprobe";
+        if (FindGroup(group) is not { } shared) return false;
+        SaveUser(new(Probe, 59999, 59999, "", "/home/" + Probe, "/bin/bash"));
+        SaveGroup(shared with { Members = [.. shared.Members, Probe] });
+        var held = holds(Probe);
+        SaveGroup(shared);
+        RemoveUserLines(Probe);
+        return held;
     }
 
     // The files of a folder with their names from there on, without the ones in the part that is left out.

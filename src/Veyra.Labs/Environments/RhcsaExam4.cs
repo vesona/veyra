@@ -219,12 +219,13 @@ public static partial class RhcsaCatalog
         ["rhcsa_exam4_one_connection"] = """
             n=0; for u in $(nmcli -g UUID con show); do test "$(nmcli -g connection.interface-name con show $u)" = {device} && n=$((n + 1)) && test -n "$(nmcli -g ipv4.gateway con show $u)" && exit 1; done; test $n = 1
             """,
+        // The file system is gone, and so is the partition it was on, known by its size.
         ["rhcsa_exam4_no_label"] = """
-            ! lsblk -nro LABEL /dev/{disk} | grep -qx {label}
+            ! lsblk -nro LABEL /dev/{disk} | grep -qx {label} && l=$(lsblk -bnro SIZE,TYPE /dev/{disk}) && test -n "$l" && ! echo "$l" | grep -qx "$(({mib} * 1048576)) part"
             """,
-        // A volume group with a physical volume on each of the two disks.
+        // A volume group with this many MiB on each of the two disks.
         ["rhcsa_exam4_group_on"] = """
-            p=$(vgs --noheadings -o pv_name {group}) && echo "$p" | grep -q /dev/{one} && echo "$p" | grep -q /dev/{two}
+            ( for d in {one} {two}; do s=$(pvs --noheadings --nosuffix --units m -o pv_name,pv_size -S vg_name={group} | awk -v p=/dev/$d "index(\$1, p) == 1 {s += \$2} END {printf \"%d\", s}"); test $s -ge {min} && test $s -le {max} || exit 1; done )
             """,
         // A volume that started with one size and was to get so much more, to within one extent.
         ["rhcsa_exam4_grown"] = """
@@ -275,7 +276,7 @@ public static partial class RhcsaCatalog
             gzip -t {path} 2>/dev/null && l=$(tar -tf {path}) && ! echo "$l" | grep -qv "^{top}/" && for f in $(find {source} -type f); do r=${f#{source}/}; echo "$l" | grep -qx "{top}/$r" || exit 1; done
             """,
         ["rhcsa_exam4_plans_moved"] = """
-            d=/srv/plans; test ! -L $d && test "$(cat $d/index.txt $d/2026/spring.txt $d/drafts/harbour.txt)" = "$(printf "%s\n" "north: 14, south: 9" "Spring survey" "Not finished")" && test "$(stat -c "%U %a" $d/drafts/harbour.txt)" = "student 600"
+            d=/srv/plans; test ! -L $d && test "$(cat $d/index.txt $d/2026/spring.txt $d/drafts/harbour.txt)" = "$(printf "%s\n" "north: 14, south: 9" "Spring survey" "Not finished")" && test "$(stat -c "%U %a" $d/index.txt $d/2026/spring.txt | sort -u)" = "root 644" && test "$(stat -c "%U %a" $d/drafts/harbour.txt)" = "student 600"
             """,
         ["rhcsa_exam4_access"] = """
             test "$(stat -c "%a %U %G" {path})" = "{mode} {owner} {group}"
@@ -286,18 +287,18 @@ public static partial class RhcsaCatalog
             """,
         // One source of time: this pool, with no more than so many of its servers.
         ["rhcsa_exam4_time_pool"] = """
-            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$({sources}) && test "$(echo "$l" | awk "{print \$1, \$2}")" = "pool {pool}" && echo "$l" | grep -qwE "maxsources +{most}"
+            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$({sources}) && ! chronyd -p | grep -q "^sourcedir.*/run/chrony-dhcp" && test "$(echo "$l" | awk "{print \$1, \$2}")" = "pool {pool}" && echo "$l" | grep -qwE "maxsources +{most}"
             """,
-        // Both members read the file, nobody else does, and members cannot change it.
+        // Members read the file, also one who joins later, nobody else does, and members cannot change it.
         ["rhcsa_exam4_results_read"] = """
-            f=/srv/results/2026/totals.txt; sudo -u {one} cat $f >/dev/null && test "$(sudo -u {two} cat $f)" = "north 71, south 64"
+            f=/srv/results/2026/totals.txt; id zjudge >/dev/null 2>&1 || useradd -M -G judges zjudge; good=0; for u in {one} {two} zjudge; do test "$(sudo -u $u cat $f)" = "north 71, south 64" || good=1; done; userdel zjudge; test $good = 0
             """,
         ["rhcsa_exam4_results_closed"] = """
             f=/srv/results/2026/totals.txt; test -f $f || exit 1; sudo -u student cat $f >/dev/null 2>&1 && exit 1; test "$(stat -c %U $f)" = root || exit 1; for u in {one} {two} student; do sudo -u $u test -w $f && exit 1; sudo -u $u test -w /srv/results/2026 && exit 1; sudo -u $u test -w /srv/results && exit 1; done; true
             """,
         // The account runs the program at this time on exactly these days of the month, with one line or several.
         ["rhcsa_exam4_monthly"] = """
-            systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && test "$({ sed "s/^/{user} /" /var/spool/cron/{user}; awk "\$1 !~ /^#/ && NF>6 && \$6 == \"{user}\" {u=\$6; \$6=\"\"; print u, \$0}" /etc/crontab /etc/cron.d/*; } 2>/dev/null | grep -F {path} | grep -v "^{user} *#" | awk "{ if (\$2+0 == {minute} && \$3+0 == {hour} && \$5 == \"*\" && \$6 == \"*\") { n=split(\$4, d, \",\"); for (i=1; i<=n; i++) print d[i]+0 } else print \"no\" }" | sort -n | tr "\n" ,)" = {days},
+            systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && test "$({ sed "s/^/{user} /" /var/spool/cron/{user}; awk "\$1 !~ /^#/ && NF>6 && \$6 == \"{user}\" {u=\$6; \$6=\"\"; print u, \$0}" /etc/crontab /etc/cron.d/*; } 2>/dev/null | grep -F {path} | grep -v "^{user} *#" | awk "{ if (\$2 ~ /^[0-9]+\$/ && \$2+0 == {minute} && \$3 ~ /^[0-9]+\$/ && \$3+0 == {hour} && \$4 ~ /^[0-9,]+\$/ && \$5 == \"*\" && \$6 == \"*\") { n=split(\$4, d, \",\"); for (i=1; i<=n; i++) print d[i]+0 } else print \"no\" }" | sort -n | tr "\n" ,)" = {days},
             """,
         // The service that runs the program is given this niceness, by systemd or by nice.
         ["rhcsa_exam4_service_nice"] = """
@@ -305,18 +306,18 @@ public static partial class RhcsaCatalog
             """,
         // A timer that is on, for this program, on one day of the week, and that catches up after the server was off.
         ["rhcsa_exam4_weekly"] = """
-            ( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk "{print \$1}"); do systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); systemctl show $s -p ExecStart --value | grep -qF {path} || continue; test "$(systemctl show $t -p Persistent --value)" = yes || continue; c=$(systemctl show $t -p TimersCalendar --value | sed -n "s/.*OnCalendar=\(.*\) ; next.*/\1/p"); test "$(systemd-analyze calendar "$c" | sed -n "s/^ *Normalized form: //p")" = "{day} *-*-* {time}:00" && exit 0; done; exit 1 )
+            ( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk "{print \$1}"); do systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); systemctl show $s -p ExecStart --value | grep -qF {path} || continue; case "$(systemctl show $s -p User --value)" in ""|root) ;; *) continue;; esac; test "$(systemctl show $t -p Persistent --value)" = yes && test -z "$(systemctl show $t -p TimersMonotonic --value)" || continue; c=$(systemctl show $t -p TimersCalendar --value | sed -n "s/.*OnCalendar=\(.*\) ; next.*/\1/p"); test "$(systemd-analyze calendar "$c" | sed -n "s/^ *Normalized form: //p")" = "{day} *-*-* {time}:00" && exit 0; done; exit 1 )
             """,
         // The script linecount, tried with names the task does not give.
         ["rhcsa_exam4_linecount_counts"] = """
-            d=/var/tmp/lines; p=/usr/local/bin/linecount; rm -rf $d; mkdir -p $d; printf "1\n2\n3\n" > $d/three; : > $d/none; printf "a\nb\n" > "$d/two words"; test -x $p && o=$($p $d/three "$d/two words" $d/none) && test "$o" = "$(printf "%s\n" "$d/three: 3" "$d/two words: 2" "$d/none: 0")"
+            d=/var/tmp/lines; p=/usr/local/bin/linecount; rm -rf $d; mkdir -p $d; printf "1\n2\n3\n" > $d/three; : > $d/none; printf "a\nb\n" > "$d/two words"; runuser -u student -- test -r $p && runuser -u student -- test -x $p && head -n1 $p | grep -q "^#!" && o=$($p $d/three "$d/two words" $d/none) && test "$o" = "$(printf "%s\n" "$d/three: 3" "$d/two words: 2" "$d/none: 0")"
             """,
         ["rhcsa_exam4_linecount_missing"] = """
             d=/var/tmp/lines; p=/usr/local/bin/linecount; rm -rf $d; mkdir -p $d/folder; printf "1\n2\n3\n" > $d/three; test -x $p || exit 1; o=$($p $d/nothing $d/folder $d/three 2>$d/err); r=$?; test $r = 1 && test "$o" = "$d/three: 3" && test "$(cat $d/err)" = "$(printf "%s\n" "$d/nothing: not a file" "$d/folder: not a file")"
             """,
-        // The script shellusers, tried with shells and accounts the task does not name.
+        // The script shellusers, tried with shells and accounts the task does not name. One shell only ends like another.
         ["rhcsa_exam4_shellusers_lists"] = """
-            p=/usr/local/bin/shellusers; test -x $p || exit 1; for u in zprobe aprobe; do id $u >/dev/null 2>&1 || useradd -M -s /bin/sh $u; done; good=0; for s in /bin/sh /bin/bash; do w=$(awk -F: -v s=$s "\$7 == s {print \$1}" /etc/passwd | sort; echo "total: $(awk -F: -v s=$s "\$7 == s" /etc/passwd | wc -l)"); o=$($p $s) || good=1; test "$o" = "$w" || good=1; done; userdel zprobe; userdel aprobe; test $good = 0
+            p=/usr/local/bin/shellusers; runuser -u student -- test -r $p && runuser -u student -- test -x $p && head -n1 $p | grep -q "^#!" || exit 1; for u in zprobe aprobe; do id $u >/dev/null 2>&1 || useradd -M -s /bin/sh $u; done; id uprobe >/dev/null 2>&1 || useradd -M -s /usr/bin/sh uprobe; good=0; for s in /bin/sh /bin/bash; do w=$(awk -F: -v s=$s "\$7 == s {print \$1}" /etc/passwd | sort; echo "total: $(awk -F: -v s=$s "\$7 == s" /etc/passwd | wc -l)"); o=$($p $s) || good=1; test "$o" = "$w" || good=1; done; userdel zprobe; userdel aprobe; userdel uprobe; test $good = 0
             """,
         ["rhcsa_exam4_shellusers_none"] = """
             p=/usr/local/bin/shellusers; test -x $p || exit 1; o=$($p /bin/ba 2>/dev/null); test $? = 1 && test "$o" = "total: 0"

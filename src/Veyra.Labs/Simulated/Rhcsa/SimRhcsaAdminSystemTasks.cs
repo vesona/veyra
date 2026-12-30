@@ -115,7 +115,7 @@ public sealed partial class SimMachine
             case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture), Arg("user"));
             case "rhcsa_system_chrony":
                 return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server")
-                    && (Arg("dhcp") != "no" || ChronyLines().All(l => l[2] != "sourcedir" || l[3].TrimEnd('/') != "/run/chrony-dhcp"));
+                    && (Arg("dhcp") != "no" || !TakesTimeFromDhcp);
             case "rhcsa_system_timezone": return ZoneName == Arg("zone");
             case "rhcsa_system_only_may":
                 return Files.ContainsKey($"/etc/{Arg("tool")}.allow") && Text($"/etc/{Arg("tool")}.allow").Split('\n').All(l => l is "" or "root" || l == Arg("user"));
@@ -123,6 +123,8 @@ public sealed partial class SimMachine
             default: return null;
         }
     }
+
+    private bool TakesTimeFromDhcp => ChronyLines().Any(l => l[2] == "sourcedir" && l[3].TrimEnd('/') == "/run/chrony-dhcp");
 
     // Every line for this program together must give exactly these times of day, on exactly these days.
     private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on) =>

@@ -37,10 +37,12 @@ public sealed partial class SimMachine
                 return Profiles().Where(p => p.GetValueOrDefault("connection.interface-name") == A("device")).ToList() is [var only]
                     && string.IsNullOrEmpty(only.GetValueOrDefault("ipv4.gateway"));
             case "rhcsa_exam4_no_label":
-                return !ReadDisks().Signatures.Any(s => s.Key.StartsWith(A("disk"), StringComparison.Ordinal) && s.Value.Label == A("label"));
+                return !ReadDisks().Signatures.Any(s => s.Key.StartsWith(A("disk"), StringComparison.Ordinal) && s.Value.Label == A("label"))
+                    && ReadDisks().FindDisk(A("disk"))?.Parts.Any(p => p.Bytes == Number("mib") * DiskSet.MiB) == false;
             case "rhcsa_exam4_group_on":
                 return ReadDisks().Groups.FirstOrDefault(g => g.Name == A("group")) is { } group
-                    && new[] { A("one"), A("two") }.All(d => group.Pvs.Any(p => p.StartsWith(d, StringComparison.Ordinal)));
+                    && new[] { A("one"), A("two") }.All(d => group.Pvs.Where(p => p.StartsWith(d, StringComparison.Ordinal))
+                        .Sum(p => ReadDisks().PvBytes(p)) / DiskSet.MiB is var here && here >= Number("min") && here <= Number("max"));
             case "rhcsa_exam4_grown":
                 return ReadDisks().FindLv($"{A("group")}/{A("volume")}") is var (vg, lv) && lv.Extents * vg.ExtentMiB - Number("from") - Number("by") is >= 0 and <= 4;
             case "rhcsa_exam4_mount_option":
@@ -64,6 +66,7 @@ public sealed partial class SimMachine
                         && (s.GetValueOrDefault("Nice") == A("nice") || System.Text.RegularExpressions.Regex.IsMatch(run, $"nice (-n *|--adjustment=|-){A("nice")} ")));
             case "rhcsa_exam4_weekly":
                 return ActiveTimers().Where(IsUnitEnabled).Any(t => UnitSettingsOf(TimerTarget(t)).GetValueOrDefault("ExecStart", "").Contains(A("path"), StringComparison.Ordinal)
+                    && UnitSettingsOf(TimerTarget(t)).GetValueOrDefault("User", "") is "" or "root" && Triggers(t).Monotonic.Count == 0
                     && UnitSettingsOf(t).GetValueOrDefault("Persistent") is "true" or "yes" or "1" or "on"
                     && Triggers(t).Calendar is [var when] && when.Normal == $"{A("day")} *-*-* {A("time")}:00");
             default:

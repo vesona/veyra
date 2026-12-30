@@ -72,7 +72,7 @@ public sealed partial class SimMachine
         {
             case "rhcsa_network_key_login":
                 return Peers.GetValueOrDefault(args.GetValueOrDefault("host", PeerName)) is { } there && SourceTo("172.25.250.11") is not null
-                    && SimCommands.KeyLogsIn(this, args["user"], there, args["to"], args.ContainsKey("named"))
+                    && SimCommands.KeyLogsIn(this, args["user"], there, args["to"], args.ContainsKey("named"), args.GetValueOrDefault("key"))
                     && (!args.ContainsKey("strict") || there.Sshd("strictmodes", args["to"], "yes") == "yes");
             case "rhcsa_network_remote_has":
                 return Peers[PeerName].Files.TryGetValue(args["path"], out var remote) && remote.Content.Contains(args.GetValueOrDefault("text", ""), StringComparison.Ordinal);
@@ -102,11 +102,11 @@ public sealed partial class SimCommands
     }
 
     /// <summary>Whether ssh gets in with a key alone, asking nothing.</summary>
-    internal static bool KeyLogsIn(SimMachine here, string user, SimMachine there, string remoteUser, bool anyName = false) =>
+    internal static bool KeyLogsIn(SimMachine here, string user, SimMachine there, string remoteUser, bool anyName = false, string? only = null) =>
         there.IsUnitActive("sshd.service") && there.SshTakes("publickey", remoteUser)
         && !(remoteUser == "root" && there.Sshd("permitrootlogin", remoteUser, "prohibit-password") == "no")
         && new SimCommands(here).AllowedIn(there, remoteUser)
-        && (anyName ? here.Files.Keys.Where(p => p.StartsWith($"{SimMachine.HomeFolder(user)}/.ssh/", StringComparison.Ordinal)).Select(p => p.Split('/')[^1]) : ["id_rsa", "id_ecdsa", "id_ed25519"]).Any(name =>
+        && (only is not null ? [only] : anyName ? here.Files.Keys.Where(p => p.StartsWith($"{SimMachine.HomeFolder(user)}/.ssh/", StringComparison.Ordinal)).Select(p => p.Split('/')[^1]) : ["id_rsa", "id_ecdsa", "id_ed25519"]).Any(name =>
             here.Files.TryGetValue($"{SimMachine.HomeFolder(user)}/.ssh/{name}", out var file)
             && !(file.Owner == user && (file.Mode & 0b000_111_111) != 0)
             && ReadKey(file.Content) is { Pass.Length: 0 } key && Trusts(there, remoteUser, key.Blob));

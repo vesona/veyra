@@ -110,7 +110,7 @@ public static partial class RhcsaCatalog
                 + "d=\"$(at -c $job | sed -n \"s/^cd \\(.*\\) || {$/\\1/p\")\"; runuser -u " + user + " -- sh -c \"cd $d\" 2>/dev/null || continue; at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes"), Arg("user")),
             "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$({TimeSources} | awk \"{{print \\$2}}\")\" = {Arg("server")}"
-                + (Arg("dhcp") == "no" ? " && ! chronyd -p | grep -q \"^sourcedir.*/run/chrony-dhcp\"" : ""),
+                + (Arg("dhcp") == "no" ? $" && {NoTimeFromDhcp}" : ""),
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",
             // The rule of allow and deny files, as crontab(1) and at(1) give it.
             // Nobody but this user and root: only an allow file does that, whoever else there is.
@@ -157,6 +157,8 @@ public static partial class RhcsaCatalog
     private const string TimeSources = "( c=\"$(chronyd -p 2>/dev/null)\"; echo \"$c\"; "
         + "for d in $(echo \"$c\" | awk \"\\$1 == \\\"sourcedir\\\" && \\$2 != \\\"/run/chrony-dhcp\\\" {print \\$2}\"); do cat $d/*.sources 2>/dev/null; done ) "
         + "| grep -iE \"^[[:space:]]*(server|pool|peer|refclock)[[:space:]]\"";
+
+    private const string NoTimeFromDhcp = "! chronyd -p | grep -q \"^sourcedir.*/run/chrony-dhcp\"";
 
     // The runs of a week and more are compared, so that a timer that leaves out hours or days is not taken for one that never does.
     private static string TimerCheck(string path, string minutes, string user = "") =>

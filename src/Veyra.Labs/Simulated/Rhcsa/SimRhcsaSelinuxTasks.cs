@@ -79,7 +79,8 @@ public sealed partial class SimMachine
             case "rhcsa_selinux_unit":
                 return IsUnitEnabled(Arg("unit") + ".service") && IsUnitActive(Arg("unit") + ".service");
             case "rhcsa_selinux_boolean":
-                return BooleanOn(Arg("name")) == (Arg("value") == "on");
+                return BooleanOn(Arg("name")) == (Arg("value") == "on")
+                    && (args.GetValueOrDefault("only") != "yes" || Booleans.Where(b => !b.Value.Default && b.Key != Arg("name")).All(b => !SavedBoolean(b.Key)));
             case "rhcsa_selinux_firewall":
                 return IsUnitActive("firewalld.service") && FirewallLets("172.25.250.11", int.Parse(Arg("port"))) && FirewallGuards;
             case "rhcsa_selinux_answer":

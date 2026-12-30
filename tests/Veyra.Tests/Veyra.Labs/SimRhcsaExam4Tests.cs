@@ -55,10 +55,10 @@ public sealed class SimRhcsaExam4Tests
     public async Task An_exam_script_sets_up_the_simulated_server_too()
     {
         SimulatedLab lab = Server(Step("rhcsa_exam4_three_parts", ("old", "OLD")), Step("rhcsa_exam4_handover"));
-        (await Holds(lab, "rhcsa_exam4_no_label", ("disk", "vdc"), ("label", "OLD"))).Should().BeFalse();
+        (await Holds(lab, "rhcsa_exam4_no_label", ("disk", "vdc"), ("label", "OLD"), ("mib", "800"))).Should().BeFalse();
         (await Holds(lab, "rhcsa_storage_file", ("folder", "/srv/maps/north"), ("file", "north.txt"))).Should().BeTrue();
         AsRoot(lab, "parted -s /dev/vdc rm 2");
-        (await Holds(lab, "rhcsa_exam4_no_label", ("disk", "vdc"), ("label", "OLD"))).Should().BeTrue();
+        (await Holds(lab, "rhcsa_exam4_no_label", ("disk", "vdc"), ("label", "OLD"), ("mib", "800"))).Should().BeTrue();
     }
 
     // The scripts run as root on a real machine, inside single quotes, with only plain words filled in.

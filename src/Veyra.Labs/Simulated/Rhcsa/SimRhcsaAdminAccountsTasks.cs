@@ -81,7 +81,7 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_mustchange":
                 return FindShadow(A("user"))?.Changed == 0;
             case "rhcsa_accounts_locked":
-                return FindUser(A("user")) is { } blocked && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today || IsNoLoginShell(blocked.Shell));
+                return FindUser(A("user")) is { } blocked && FindShadow(A("user")) is { } closed && (Or("whole") != "yes" && closed.Hash.StartsWith('!') || closed.Expire <= Today || IsNoLoginShell(blocked.Shell));
             case "rhcsa_accounts_login":
                 return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password")) && HasLoginShell(person)
                     && FindShadow(A("user")) is { Changed: not 0 } dates && !(dates.Expire <= Today);
@@ -101,8 +101,8 @@ public sealed partial class SimMachine
                 return allowed && Or("nopasswd") switch { "yes" => rule!.NoPassword, "no" => !rule!.NoPassword, _ => true };
             }
             case "rhcsa_accounts_sudo_only":
-                var given = A("commands").Split(',');
-                return SudoGrants(A("user")).Where(g => !g.Denied).All(g => given.Contains(UsrPath(g.Command.Split(' ')[0])));
+                var given = A("commands").Replace('+', ' ').Split(',');
+                return SudoGrants(A("user")).Where(g => !g.Denied).All(g => given.Contains(UsrPath(Or("exact") == "yes" ? g.Command : g.Command.Split(' ')[0])));
             case "rhcsa_accounts_sudo_group":
             {
                 // A member nobody named: the rule has to be the group's, not one for a single person.
@@ -111,7 +111,7 @@ public sealed partial class SimMachine
                 SaveGroup(shared with { Members = [.. shared.Members, Probe] });
                 var decided = SudoDecision(Probe, A("command").Replace('+', ' '));
                 SaveGroup(shared);
-                return decided is { Denied: false, NoPassword: true };
+                return decided is { Denied: false } && decided.NoPassword != (Or("nopasswd") == "no");
             }
             case "rhcsa_accounts_sudoers":
                 if (Or("main") == "unchanged" && Text(SudoersPath) != ShippedSudoers) return false;

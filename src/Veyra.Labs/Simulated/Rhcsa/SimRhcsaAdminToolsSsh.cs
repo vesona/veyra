@@ -88,12 +88,12 @@ public sealed partial class SimCommands
         return shell;
     }
 
-    /// <summary>Whether a short name in the user's settings leads to the same account with the key of this name.</summary>
-    internal bool PointsToKey(string host, string key, string user)
+    /// <summary>Whether a short name in the user's settings leads to an account, their own unless given, with the key of this name.</summary>
+    internal bool PointsToKey(string host, string key, string user, string? account = null)
     {
         var options = new SshOptions();
         FromClientConfig(host, options, user);
-        return (options.User ?? user) == user && options.Identities.Any(i => i.EndsWith("/" + key, StringComparison.Ordinal));
+        return (options.User ?? user) == (account ?? user) && options.Identities.Any(i => i.EndsWith("/" + key, StringComparison.Ordinal));
     }
 
     // ~/.ssh/config: a short name for a server, with its user, port and key.

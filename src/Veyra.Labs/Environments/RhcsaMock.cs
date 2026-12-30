@@ -68,16 +68,24 @@ public static partial class RhcsaCatalog
                 var path = MockPath(A("path"));
                 var tests = new List<string> { $"test -e {path}" };
                 foreach (var (key, letter) in new[] { ("owner", "U"), ("group", "G"), ("mode", "a") })
-                    if (Or(key) is { } wanted) tests.Add($"test \"$(stat -c %{letter} {path})\" = {wanted}");
+                    if (Or(key) is { } wanted) tests.Add(wanted.Contains(',') ? $"stat -c %{letter} {path} | grep -qxE \"{wanted.Replace(',', '|')}\"" : $"test \"$(stat -c %{letter} {path})\" = {wanted}");
                 return string.Join(" && ", tests);
             }
-            // What one account may do with a file or folder, asked as that account.
+            // What one account may do with a file or folder, asked as that account. With "group" a member nobody named is
+            // asked, so that access given to one person alone does not pass.
             case "rhcsa_mock_access":
             {
                 var path = MockPath(A("path"));
                 string May(string letter, string? wanted) => wanted is null ? ""
-                    : $" && {(wanted == "yes" ? "" : "! ")}runuser -u {A("user")} -- test -{letter} {path}";
-                return $"id {A("user")} >/dev/null && test -e {path}" + May("r", Or("read")) + May("w", Or("write")) + May("x", Or("enter"));
+                    : $" && {(wanted == "yes" ? "" : "! ")}runuser -u {Or("user") ?? MockProbe} -- test -{letter} {path}";
+                var asked = May("r", Or("read")) + May("w", Or("write")) + May("x", Or("enter"));
+                return Or("group") is { } members ? AsNewMember(members, $"test -e {path}{asked}") : $"id {A("user")} >/dev/null && test -e {path}{asked}";
+            }
+            // What one member puts into a folder can be read by the others, also when that member shares nothing by default.
+            case "rhcsa_mock_shared_with":
+            {
+                var made = $"{A("path")}/.veyra-new";
+                return AsNewMember(A("group"), $"rm -f {made} && runuser -u {A("user")} -- sh -c \"umask 027; echo new > {made}\" && runuser -u {MockProbe} -- cat {made} >/dev/null; n=$?; rm -f {made}; test $n = 0");
             }
             case "rhcsa_mock_lines":
             {
@@ -94,7 +102,7 @@ public static partial class RhcsaCatalog
             // Every file of a folder is in an archive under one name, a part of it left out, and nothing else is.
             case "rhcsa_mock_archive":
                 return $"{A("kind")} -t {A("path")} 2>/dev/null && l=$(tar -tf {A("path")} | sed \"s|^\\./||\") && ! echo \"$l\" | grep -qv \"^{A("top")}/\""
-                    + (Or("lacks") is { } left ? $" && ! echo \"$l\" | grep -q \"^{A("top")}/{left}/.\"" : "")
+                    + (Or("lacks") is { } left ? $" && ! echo \"$l\" | grep -qE \"^{A("top")}/{left}(/|$)\"" : "")
                     + $" && for f in $(cd {A("source")} && find . -type f{(Or("lacks") is { } out_ ? $" ! -path \"./{out_}/*\"" : "")}); do echo \"$l\" | grep -qxF \"{A("top")}/${{f#./}}\" || exit 1; done";
             // A copy of a folder, a part of it left out, that belongs to this owner and group throughout.
             case "rhcsa_mock_copy":
@@ -116,7 +124,7 @@ public static partial class RhcsaCatalog
                     + $"else systemctl is-enabled -q $(systemd-escape -p --suffix=automount {A("folder")}) || systemctl show -p Before --value $(systemd-escape -p --suffix=mount {A("folder")}) | grep -vqw remote-fs.target; fi";
             case "rhcsa_mock_repos_on":
                 return $"test \"$(dnf -q repolist --enabled | sed 1d | cut -d\" \" -f1 | sort | xargs)\" = \"{string.Join(' ', A("ids").Split(',').Order(StringComparer.Ordinal))}\"";
-            // Known to dnf, and off until somebody asks for it.
+            // Known to dnf with signatures checked, and off until somebody asks for it.
             case "rhcsa_mock_repo_off":
                 return $$"""
                     python3 - {{A("url")}} <<"PY"
@@ -126,19 +134,20 @@ public static partial class RhcsaCatalog
                     base.conf.substitutions.update_from_etc("/")
                     base.read_all_repos()
                     here = [r for r in base.repos.values() if any(u.rstrip("/") == sys.argv[1].rstrip("/") for u in r.baseurl)]
-                    sys.exit(0 if here and not any(r.enabled for r in here) else 1)
+                    sys.exit(0 if here and not any(r.enabled for r in here) and all(r.gpgcheck for r in here) else 1)
                     PY
                     test $? = 0
                     """;
             // The full name rpm shows for a package, with or without the architecture.
             case "rhcsa_mock_rpm_answer":
                 return $"n=$(rpm -q {A("name")}) && a=$(tr -d \" \" < {A("path")}) && {{ test \"$a\" = \"$n\" || test \"$a\" = \"${{n%.*}}\"; }}";
-            // An account here gets a session on another machine, with nothing asked. "target" may be a name of its own making.
+            // An account here gets a session on another machine, with nothing asked. "target" may be a name of its own making,
+            // and "key" the key pair in ~/.ssh that the settings have to name for it.
             case "rhcsa_mock_ssh":
-                return $"test \"$(runuser -l {A("user")} -c \"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("target")} {Quoted("id -un; uname -n")}\" 2>/dev/null | cut -d. -f1 | xargs)\" = \"{A("as")} {A("host")}\"";
+                return (Or("key") is { } pair ? $"runuser -l {A("user")} -c \"ssh -G {A("target")}\" | grep -qxE \"identityfile (~|%d|/home/{A("user")})/[.]ssh/{pair}\" && " : "") + $"test \"$(runuser -l {A("user")} -c \"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("target")} {Quoted("id -un; uname -n")}\" 2>/dev/null | cut -d. -f1 | xargs)\" = \"{A("as")} {A("host")}\"";
             case "rhcsa_mock_ssh_keys_only":
-                return $"m=$(ssh -o StrictHostKeyChecking=no -o PubkeyAuthentication=no -o PreferredAuthentications=none {A("user")}@{A("host")} true 2>&1); "
-                    + "echo \"$m\" | grep -q \"Permission denied\" && ! echo \"$m\" | grep -Eq \"password|keyboard-interactive\"";
+                return $"( for u in {A("user").Replace(',', ' ')}; do m=$(ssh -o StrictHostKeyChecking=no -o PubkeyAuthentication=no -o PreferredAuthentications=none $u@{A("host")} true 2>&1); "
+                    + "echo \"$m\" | grep -q \"Permission denied\" && ! echo \"$m\" | grep -Eq \"password|keyboard-interactive\" || exit 1; done )";
             // Nothing of an old volume group is left: no LVM partition of its size, and no physical volume without a group.
             case "rhcsa_mock_no_lvm_left":
                 return $"! lsblk -nrbo SIZE,PARTTYPENAME /dev/{A("disk")} | grep -q \"^{long.Parse(A("mib")) * 1048576} .*LVM\" && ! pvs --noheadings -o vg_name,pv_name | grep -q \"^ */dev/\"";
@@ -178,6 +187,7 @@ public static partial class RhcsaCatalog
             // These time servers and no others, one of them preferred.
             case "rhcsa_mock_time_servers":
                 return "systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && "
+                    + (Or("dhcp") == "no" ? NoTimeFromDhcp + " && " : "")
                     + $"s=$({TimeSources}) && "
                     + $"test \"$(echo \"$s\" | awk \"{{print \\$2}}\" | sort | xargs)\" = \"{string.Join(' ', A("servers").Split(',').Order(StringComparer.Ordinal))}\""
                     + (Or("prefer") is { } first ? $" && test \"$(echo \"$s\" | grep -w prefer | awk \"{{print \\$2}}\")\" = {first}" : "")
@@ -197,6 +207,12 @@ public static partial class RhcsaCatalog
                 return null;
         }
     }
+
+    private const string MockProbe = "veyraprobe";
+
+    // Runs a test while an account exists that is in this group and has nothing else.
+    private static string AsNewMember(string group, string test) =>
+        $"getent group {group} >/dev/null && {{ id {MockProbe} >/dev/null 2>&1 || useradd -M -G {group} {MockProbe}; {test}; r=$?; userdel {MockProbe}; test $r = 0; }}";
 
     // Inside a line that is already in double quotes.
     private static string Quoted(string command) => $"\\\"{command}\\\"";

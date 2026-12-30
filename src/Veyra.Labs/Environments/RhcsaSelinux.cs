@@ -52,7 +52,9 @@ public static partial class RhcsaCatalog
             // A Boolean or a module of one's own could let sshd use any port. The port itself has to be labelled.
             "rhcsa_selinux_sshd" => $"ss -tlnp | grep -q \":{a["port"]} .*sshd\" && {PortLabelled(a["port"], "ssh_port_t")}",
             "rhcsa_selinux_unit" => $"systemctl is-enabled --quiet {a["unit"]} && systemctl is-active --quiet {a["unit"]}",
-            "rhcsa_selinux_boolean" => $"[ \"$(getsebool {a["name"]} | awk \"{{print \\$3}}\")\" = {a["value"]} ]",
+            "rhcsa_selinux_boolean" => $"[ \"$(getsebool {a["name"]} | awk \"{{print \\$3}}\")\" = {a["value"]} ]"
+                // "only": of all that was changed for good, nothing else is switched on.
+                + (a.GetValueOrDefault("only") == "yes" ? $" && [ \"$(semanage boolean -l -C -n | grep \"(on \" | awk \"{{print \\$1}}\" | xargs)\" = {a["name"]} ]" : ""),
             "rhcsa_selinux_firewall" => $"{Firewall(new Dictionary<string, string> { ["port"] = a["port"] }, "open")} && {FirewallGuards}",
             "rhcsa_selinux_answer" => a.TryGetValue("process", out var process)
                 ? $"[ \"$(xargs < {a["file"]})\" = \"$(ps -eo label,comm | awk \"\\$2 == \\\"{process}\\\" {{ split(\\$1, c, \\\":\\\"); print c[3]; exit }}\")\" ]"

@@ -45,7 +45,9 @@ public static partial class RhcsaCatalog
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
             "rhcsa_storage_partition_count" => $"[ \"$(lsblk -nro TYPE /dev/{a["disk"]} | grep -c part)\" = {a["count"]} ]",
             // The extent size and the disk are each graded only where a task names them.
-            "rhcsa_storage_vg" => OnDisk(a) + (a.TryGetValue("extent", out var extent)
+            "rhcsa_storage_vg" => OnDisk(a)
+                // "whole": all of the disk but what the table and the last extent take.
+                + (a.GetValueOrDefault("whole") == "yes" ? $"[ $(vgs --noheadings --nosuffix --units b -o vg_size {a["group"]} | tr -d \" \") -ge $(( $(lsblk -bdno SIZE /dev/{a["disk"]}) - 67108864 )) ] && " : "") + (a.TryGetValue("extent", out var extent)
                 ? $"[ \"$(vgs --noheadings --nosuffix --units m -o vg_extent_size {a["group"]} | tr -d \" \")\" = {extent}.00 ]" : $"vgs {a["group"]} >/dev/null"),
             "rhcsa_storage_lv" => OnDisk(a) + Between($"lvs --noheadings --nosuffix --units b -o lv_size {volume} | tr -d \" \""),
             "rhcsa_storage_lv_extents" =>

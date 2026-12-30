@@ -82,6 +82,10 @@ public static partial class RhcsaCatalog
             case "rhcsa_accounts_mustchange":
                 return $"test {Shadow(A("user"), 3)} = 0";
             case "rhcsa_accounts_locked":
+                // "whole": a locked password alone still lets somebody in with an SSH key.
+                if (Or("whole") == "yes")
+                    return $"getent passwd {A("user")} >/dev/null && {{ getent passwd {A("user")} | grep -qE \"(nologin|/false)$\" || "
+                        + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
                 return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || getent passwd {A("user")} | grep -qE \"(nologin|/false)$\" || "
                     + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
             case "rhcsa_accounts_login":
@@ -103,15 +107,15 @@ public static partial class RhcsaCatalog
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
                     : allowed + Or("nopasswd") switch { "yes" => $" && {NoPassword(A("user"), Spaced(A("command")))}", "no" => $" && ! {NoPassword(A("user"), Spaced(A("command")))}", _ => "" };
             }
-            // Every command sudo lists for the user is one of these, with or without arguments after it.
+            // Every command sudo lists for the user is one of these, with or without arguments after it, or with "exact" as it stands.
             case "rhcsa_accounts_sudo_only":
                 return $"! sudo -l -U {A("user")} | sed -n \"s/^    ([^)]*) //p\" | tr \",\" \"\\n\" | sed -E \"s/^ *//; s/^([A-Z_]+: *)+//; s#^/(s?bin)/#/usr/\\1/#\" "
-                    + $"| grep -v \"^!\" | grep -Evq \"^({A("commands").Replace(',', '|')})( .*)?$\"";
+                    + $"| grep -v \"^!\" | grep -Evq \"^({Spaced(A("commands")).Replace(".", "[.]").Replace(',', '|')}){(Or("exact") == "yes" ? "" : "( .*)?")}$\"";
             case "rhcsa_accounts_sudo_group":
             {
                 const string probe = "veyraprobe";
                 return $"getent group {A("group")} >/dev/null && {{ id {probe} >/dev/null 2>&1 || useradd -M -G {A("group")} {probe}; "
-                    + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
+                    + $"sudo -l -U {probe} {Spaced(A("command"))} >/dev/null 2>&1 && {(Or("nopasswd") == "no" ? "! " : "")}{NoPassword(probe, Spaced(A("command")))}; r=$?; userdel {probe}; test $r = 0; }}";
             }
             case "rhcsa_accounts_sudoers":
                 // sudo refuses a rules file that others may change. Plain 0644 works, though visudo -c would rather see 0440.

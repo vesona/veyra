@@ -91,7 +91,9 @@ public static partial class RhcsaCatalog
         {
             "rhcsa_software_installed" => $"rpm -q {name} > /dev/null",
             "rhcsa_software_absent" => $"! rpm -q {name} > /dev/null",
-            "rhcsa_software_current" => $"rpm -q {name} > /dev/null && dnf -q check-update {name} > /dev/null",
+            "rhcsa_software_current" => $"rpm -q {name} > /dev/null && "
+                // "newer" than when the task began: with no repository there is no update to be found either.
+                + (args.ContainsKey("newer") ? $"! {PackageVersions} | grep \"^{name} \" | grep -qxFf - /var/lib/veyralab/packages && " : "") + $"dnf -q check-update {name} > /dev/null",
             "rhcsa_software_others_kept" => $"test -s /var/lib/veyralab/packages && ! {PackageVersions} | comm -13 - /var/lib/veyralab/packages | grep -v \"^{name} \" | grep -q .",
             "rhcsa_software_group" => $"dnf -q group list --installed | grep -qx \" *{name!.Replace('-', ' ')}\"",
             "rhcsa_software_gpg_global" => "grep -Eiq \"^ *gpgcheck *= *(1|true|yes) *$\" /etc/dnf/dnf.conf"
@@ -129,7 +131,10 @@ public static partial class RhcsaCatalog
             "rhcsa_software_flatpak_remote" => As($"flatpak remotes {scope} --columns=name,url,options")
                 + $" | sed \"s|/\\t|\\t|\" | grep -qP \"^{name}\\t{args["url"].TrimEnd('/')}\\t.*no-gpg-verify\"",
             "rhcsa_software_flatpak_no_remote" => $"command -v flatpak > /dev/null && ! {As($"flatpak remotes {scope} --show-disabled --columns=name")} | grep -qx {name}",
-            "rhcsa_software_flatpak_app" => As($"flatpak list {scope} --app --columns=application") + $" | grep -qx {app}",
+            // "remote" is where it has to come from.
+            "rhcsa_software_flatpak_app" => args.TryGetValue("remote", out var origin)
+                ? As($"flatpak list {scope} --app --columns=application,origin") + $" | grep -qE \"^{app}[[:space:]]+{origin}$\""
+                : As($"flatpak list {scope} --app --columns=application") + $" | grep -qx {app}",
             "rhcsa_software_flatpak_absent" => $"command -v flatpak > /dev/null && ! {As($"flatpak list {scope} --all --columns=application")} | grep -qx {app}",
             _ => null,
         };

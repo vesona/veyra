@@ -73,7 +73,8 @@ public static partial class RhcsaCatalog
             // A server that was to move must have left its old port.
             + (args.TryGetValue("closed", out var old) ? $" && ! ss -Htln \"sport = :{old}\" | grep -q ." : ""),
         "rhcsa_network_key_login" =>
-            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true"
+            // With "key", this key pair in ~/.ssh and no other. A server not seen before is no reason to refuse it.
+            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {(args.TryGetValue("key", out var key) ? $"-F none -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -i .ssh/{key} " : "")}{args["to"]}@{args.GetValueOrDefault("host", "serverb")} true"
             // With "named", the key may have a name of its own, which the script then gives.
             + (args.ContainsKey("named") ? $" || {{ for k in .ssh/*.pub; do ssh -o BatchMode=yes -o PasswordAuthentication=no -i \\${{k%.pub}} {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true && exit 0; done; exit 1; }}" : "") + "\""
             // With "strict", sshd must still refuse key files that others can change.

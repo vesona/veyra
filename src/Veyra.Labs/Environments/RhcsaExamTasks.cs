@@ -186,6 +186,9 @@ public static partial class RhcsaCatalog
         ["rhcsa_exam_one_disk"] = """
             test "$(pvs --noheadings -o pv_name,vg_name | grep -cw {group})" = 1
             """,
+        ["rhcsa_exam_on_offer"] = """
+            test -n "$(dnf -q repoquery {name} 2>/dev/null)"
+            """,
         // The first line that names the host is the one that counts.
         ["rhcsa_exam_host_is"] = """
             getent hosts {name} | head -n1 | grep -q "^{address} "
@@ -218,13 +221,10 @@ public static partial class RhcsaCatalog
         ["rhcsa_exam_orphans_given"] = """
             cd {root} && test -z "$(find . -nouser)" && test "$(stat -c "%U %G" 2024/quay.csv 2025/plan.txt 2025/spring/tides.csv | sort -u)" = "{heir} users" && test "$(stat -c %U 2024 2025 2025/spring/wind.csv | sort -u)" = root
             """,
-        ["rhcsa_exam_short_name"] = """
-            test "$(runuser -l {user} -c "ssh -o BatchMode=yes -o PasswordAuthentication=no {name} whoami")" = {to}
-            """,
         // Every start in one week, worked out from the fields: exactly these minutes, hours and days, and no others.
         [ExamCron] = """
             systemctl is-active -q crond && systemctl is-enabled -q crond && {
-            crontab -u {user} -l | python3 -c "
+            { crontab -u {user} -l 2>/dev/null; awk "\$6 == \"{user}\" {\$6 = \"\"; print}" /etc/crontab /etc/cron.d/* 2>/dev/null; } | python3 -c "
             import re, sys
             names = dict(zip(\"sun mon tue wed thu fri sat\".split(), range(7)))
             def field(text, low, high):
