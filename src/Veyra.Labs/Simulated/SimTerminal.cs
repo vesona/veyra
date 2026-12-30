@@ -47,7 +47,7 @@ public sealed class SimulatedLab : ILab
     // Checks look at a copy, so that running them leaves no trace for the learner to trip over.
     private SimMachine Copy()
     {
-        var copy = new SimMachine(Machine.Clock);
+        var copy = new SimMachine(Machine.Clock) { SleepMovesClock = true };
         lock (Machine.Gate) copy.Import(Machine.Export());
         copy.Rename(Machine.Name);
         copy.CutOffFrom = Machine.CutOffFrom;

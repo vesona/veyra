@@ -201,7 +201,8 @@ public sealed partial class SimCommands
         }
         if (names.Count == 0)
         {
-            if (stdin.Length == 0) return Fail($"{program}: compressed data not written to a terminal. For help, type: {program} -h");
+            // A script's pipe that brought nothing still makes an archive, with nothing in it.
+            if (stdin.Length == 0 && (machine.IsRhcsa || TypedHere && _toTerminal)) return Fail($"{program}: compressed data not written to a terminal. For help, type: {program} -h");
             if (!open) return new Result(kind.Magic + stdin);
             return stdin.StartsWith(kind.Magic, StringComparison.Ordinal) ? new Result(stdin[kind.Magic.Length..]) : Fail($"{program}: stdin: not in {program} format");
         }

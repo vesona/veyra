@@ -16,7 +16,7 @@ public sealed partial class SimCommands(SimMachine start)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm", "umask", "gzip", "gunzip", "zcat",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -37,7 +37,7 @@ public sealed partial class SimCommands(SimMachine start)
     internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
 
     /// <summary>Whether a server has a command. A package the learner installs is not looked at.</summary>
-    internal static bool Has(SimMachine machine, string command) => Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
+    internal static bool Has(SimMachine machine, string command) => machine.Inside is { } box ? box.HasProgram(machine, command) || ContainerInside.InSomeVenv(machine, command) : Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
     internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(RhcsaGapNames).Concat(["apropos", "mandb", "whatis"]);
@@ -210,6 +210,8 @@ public sealed partial class SimCommands(SimMachine start)
         if (command is "cp" or "mv" or "install" && rest is not ["--help"] && TakePlacing(command, rest, user) is { } misplaced) return misplaced;
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
+        // So does the inside of a container, which has only what its image brought.
+        if (machine.Inside is not null && Boxed(ref command, rest, stdin, user) is { } boxed) return boxed;
         // The practice server, and Rocky Linux, answer some commands their own way.
         if (machine.IsRhcsa)
         {
@@ -246,6 +248,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "continue": return LeaveLoop(Jump.Continue, command);
             case "read": return ReadLine(rest, stdin);
             case "false": return new Result("", 1);
+            case "umask": return UbuntuUmask(rest);
+            case "gzip" or "gunzip" or "zcat": return Compressor(command, rest, stdin, user);
             case "sleep": return Sleep(rest);
             case "xargs": return Xargs(rest, stdin, user);
             case "echo": return Echo(rest);
@@ -338,9 +342,9 @@ public sealed partial class SimCommands(SimMachine start)
             case "traceroute": return Traceroute(rest);
             case "crontab": return Crontab(rest, stdin, user);
             case "git": return Git(rest, user);
-            case "docker": return Docker(rest, user);
+            case "docker": return Docker(rest, stdin, user);
             case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
-            case "curl": return Curl(rest);
+            case "curl": return Curl(rest, user);
             case "reboot" or "shutdown": return Fail($"{command}: {NoRestart}");
             case "netplan": return RunNetplan(rest, user);
             case "nft": return Nft(rest, user);
@@ -385,13 +389,13 @@ public sealed partial class SimCommands(SimMachine start)
         return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(rest, stdin, runAs);
     }
 
-    private static Result Sleep(List<string> rest)
+    private Result Sleep(List<string> rest)
     {
         if (rest.Count == 0) return Missing("sleep", "missing operand");
-        // Nothing here takes time, so there is nothing to wait for.
-        return rest.FirstOrDefault(a => !SleepTime().IsMatch(a)) is { } odd
-            ? Missing("sleep", $"invalid time interval ‘{odd}’")
-            : new Result("");
+        if (rest.Find(a => !SleepTime().IsMatch(a)) is { } odd) return Missing("sleep", $"invalid time interval ‘{odd}’");
+        // Nothing here takes time, so there is nothing to wait for. On a copy that is being checked the clock moves on.
+        if (machine.SleepMovesClock) machine.Ahead += TimeSpan.FromSeconds(Math.Min(rest.Sum(a => Seconds(a) ?? 0), 86400));
+        return new Result("");
     }
 
     private Result IdOf(string who, List<string> flags)
@@ -430,9 +434,9 @@ public sealed partial class SimCommands(SimMachine start)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "gunzip", "gzip", "htop", "ip6tables", "iptables", "jobs", "join", "last",
+        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join", "last",
         "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
-        "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "umask", "watch", "whereis", "yes", "zip", "unzip",
+        "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "watch", "whereis", "yes", "zip", "unzip",
     };
 
     // ---- paths, reading and writing ----------------------------------------------------------
@@ -509,10 +513,10 @@ public sealed partial class SimCommands(SimMachine start)
         lock (machine.Gate)
         {
             path = Follow(path);
-            if (!machine.IsRhcsa && IsAccountFile(path))
+            if (!machine.IsRhcsa && machine.Inside is null && IsAccountFile(path))
                 return "The simulated server writes this file itself. Change accounts with usermod, passwd, chsh or gpasswd, "
                     + "and keep sudo rules in /etc/sudoers.d";
-            if (machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
+            if (machine.Inside is { } box ? box.ReadOnly(path) : machine.IsRhcsa && machine.MountedWith(path, "ro")) return "Read-only file system";
             if (machine.NoRoom(path, !machine.Files.ContainsKey(path))) return "No space left on device";
             if (machine.Files.TryGetValue(path, out var file))
             {
@@ -531,7 +535,7 @@ public sealed partial class SimCommands(SimMachine start)
             // A setgid folder hands its group to what is made inside it.
             var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : machine.PrimaryGroup(user);
             machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
-            if (machine.IsRhcsa) machine.Files[path].Mode = NewMode(user, folder: false);
+            machine.Files[path].Mode = machine.IsRhcsa ? NewMode(user, folder: false) : SimMachine.Octal("666") & ~_mask;
             return null;
         }
     }

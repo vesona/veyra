@@ -16,7 +16,7 @@ public sealed partial class SimCommands
             .Where(n => n != "labuser" && n != SimMachine.Learner && !TeamShare.People.Contains(n)).ToList().IndexOf(name))),
     };
 
-    private int Id(string name) => machine.IsRhcsa ? machine.RhcsaId(name) : Number(name, machine);
+    private int Id(string name) => machine.Inside is { } box ? box.UserId(name) : int.TryParse(name, System.Globalization.NumberStyles.None, null, out var number) ? number : machine.IsRhcsa ? machine.RhcsaId(name) : Number(name, machine);
 
     private Result Membership(string command, List<string> args, string user)
     {

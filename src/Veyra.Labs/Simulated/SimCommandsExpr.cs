@@ -143,11 +143,12 @@ public sealed partial class SimCommands
         return result.Code == 127 && result.Error.Contains("command not found", StringComparison.Ordinal)
             ? Fail($"timeout: failed to run command ‘{command[0]}’: No such file or directory", 127) : result;
 
-        static double? Seconds(string text)
-        {
-            var match = Regex.Match(text, @"\A([0-9]*\.?[0-9]+)([smhd]?)\z", RegexOptions.CultureInvariant);
-            if (!match.Success) return text == "infinity" ? double.MaxValue : null;
-            return double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * (match.Groups[2].Value switch { "m" => 60, "h" => 3600, "d" => 86400, _ => 1 });
-        }
+    }
+
+    private static double? Seconds(string text)
+    {
+        var match = Regex.Match(text, @"\A([0-9]*\.?[0-9]+)([smhd]?)\z", RegexOptions.CultureInvariant);
+        if (!match.Success) return text == "infinity" ? double.MaxValue : null;
+        return double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * (match.Groups[2].Value switch { "m" => 60, "h" => 3600, "d" => 86400, _ => 1 });
     }
 }

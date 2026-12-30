@@ -243,8 +243,10 @@ public sealed partial class SimCommands
         foreach (var (pid, _, server) in WebProcesses())
             yield return new(server.Address, server.Port, pid, "python3");
         var proxy = 2400;
-        foreach (var published in Containers().Where(c => c.Status == "running").SelectMany(c => c.Ports))
-            yield return new("0.0.0.0", int.Parse(published.Split(':')[0], CultureInfo.InvariantCulture), proxy++, "docker-proxy");
+        // Nothing asks this from inside a container, which has no list of its own.
+        if (machine.Inside is not null || machine.Files.ContainsKey(DockerDown)) yield break;
+        foreach (var published in Containers().Where(c => c.Running).SelectMany(c => c.Ports))
+            yield return new(published.Address, published.Outside, proxy++, "docker-proxy");
     }
 
     private Result Netstat(List<string> args, string user)
@@ -486,7 +488,13 @@ public sealed partial class SimCommands
         log.Append($"Connecting to {(literal ? $"{uri.Host}:{uri.Port}" : $"{uri.Host} ({uri.Host})|{address}|:{uri.Port}")}... ");
         var blocked = Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port);
         // Asked of the same servers as curl.
-        var (status, content) = blocked ? (0, "") : machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
+        var container = DockerFetch(uri.Host, uri.Port, uri.PathAndQuery, "GET");
+        if (container is { Status: 0 })
+        {
+            log.Append("connected.\nHTTP request sent, awaiting response... Read error (Connection reset by peer) in headers.\nGiving up.\n\n");
+            return End(4);
+        }
+        var (status, content) = container is not null ? (container.Status, container.Body) : blocked ? (0, "") : machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
         if (status == 0)
         {
             log.Append($"failed: Connection {(blocked ? "timed out.\nGiving up." : "refused.")}\n");
@@ -582,8 +590,9 @@ public sealed partial class SimCommands
         return new Result(header + replies + summary, answered ? 0 : 1);
     }
 
-    private Result Curl(List<string> args)
+    private Result Curl(List<string> args, string user)
     {
+        if (CurlContainer(args, user) is { } container) return container;
         var url = args.FirstOrDefault(a => a.StartsWith("http://") || a.StartsWith("localhost") || a.StartsWith("127."));
         if (url is null) return Fail("curl: try 'curl http://127.0.0.1:PORT/health'", 2);
         if (!Uri.TryCreate(url.Contains("://") ? url : "http://" + url, UriKind.Absolute, out var uri)) return Fail("curl: (3) URL rejected", 3);
@@ -595,7 +604,7 @@ public sealed partial class SimCommands
             return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
         }
         var method = CurlFlag(args, 'I', "--head") ? "HEAD" : "GET";
-        var (status, body) = DockerFetch(uri.Host, uri.Port, uri.AbsolutePath, method) ?? machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
+        var (status, body) = machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
         var format = CurlValue(args, 'w', "--write-out");
         var discard = CurlValue(args, 'o', "--output") >= 0;
         var head = method == "HEAD" || CurlFlag(args, 'i', "--include");

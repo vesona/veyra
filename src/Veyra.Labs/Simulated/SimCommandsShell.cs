@@ -167,7 +167,7 @@ public sealed partial class SimCommands
         }
     }
 
-    private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
+    private string HomeOf(string user) => machine.Inside is { } box ? box.HomeOf(user) : machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
     /// <summary>Whether EDITOR or VISUAL was set to nano, which visudo and crontab then open in place of vi.</summary>
     internal bool PrefersNano => (_variables.GetValueOrDefault("VISUAL") ?? _variables.GetValueOrDefault("EDITOR"))?.EndsWith("nano", StringComparison.Ordinal) == true;

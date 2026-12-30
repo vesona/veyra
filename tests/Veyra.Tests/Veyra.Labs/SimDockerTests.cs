@@ -20,8 +20,8 @@ public sealed class SimDockerTests
         return shell;
     }
 
-    private static SimCommands Web() => Shell("echo hello > /home/student/index.html",
-        "sudo docker run -d --name web -p 8080:80 -e MODE=prod -v /home/student:/usr/share/nginx/html:ro nginx:alpine");
+    private static SimCommands Web() => Shell("sudo mkdir -p /srv/site", "echo hello | sudo tee /srv/site/index.html",
+        "sudo docker run -d --name web -p 8080:80 -e MODE=prod -v /srv/site:/usr/share/nginx/html:ro nginx:alpine");
 
     [Fact]
     public void A_published_web_server_answers_logs_and_is_listed()
@@ -35,6 +35,14 @@ public sealed class SimDockerTests
         shell.Run("sudo docker exec web env").Output.Should().Contain("MODE=prod\n");
         shell.Run("sudo docker inspect -f '{{.State.Status}} {{.Config.Image}}' web").Output.Should().Be("running nginx:alpine\n");
         shell.Run("sudo docker inspect web").Output.Should().Contain("\"HostPort\": \"8080\"");
+    }
+
+    [Fact]
+    public void A_folder_the_web_server_may_not_enter_gives_an_error_page()
+    {
+        SimCommands shell = Shell("echo hello > /home/student/index.html", "sudo docker run -d -p 8080:80 -v /home/student:/usr/share/nginx/html:ro nginx:alpine");
+
+        shell.Run("curl -s http://127.0.0.1:8080/").Output.Should().Contain("403 Forbidden");
     }
 
     [Fact]
@@ -58,8 +66,8 @@ public sealed class SimDockerTests
         shell.Run("docker ps").Error.Should().Contain("permission denied while trying to connect");
         shell.Run("sudo docker run -d --name web nginx:alpine").Error.Should().Contain("is already in use");
         shell.Run("sudo docker run -d --name two -p 8080:80 nginx:alpine").Error.Should().Contain("port is already allocated");
-        shell.Run("sudo docker run -d postgres").Error.Should().Contain("pull access denied");
-        shell.Run("sudo docker build .").Error.Should().Contain("does not have docker build");
+        shell.Run("sudo docker run -d mysqll").Error.Should().Contain("pull access denied");
+        shell.Run("sudo docker build .").Error.Should().Contain("failed to read dockerfile: open Dockerfile: no such file or directory");
         shell.Run("sudo docker run alpine echo hi").Output.Should().Be("hi\n");
     }
 }
