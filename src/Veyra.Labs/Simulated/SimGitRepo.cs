@@ -8,7 +8,8 @@ namespace Veyra.Labs.Simulated;
 /// <summary>One file as git records it: "100644", "100755" or "120000" (a link), and the id of its content.</summary>
 internal sealed record GitEntry(string Mode, string Blob);
 
-internal sealed record GitCommit(string Id, string Tree, List<string> Parents, string Author, long Time, string Zone, string Message)
+/// <summary>Time and Zone are the author's: a commit that was copied to another place keeps them. Saved is when it was made there.</summary>
+internal sealed record GitCommit(string Id, string Tree, List<string> Parents, string Author, long Time, string Zone, string Message, long Saved)
 {
     public string Short => Id[..7];
     public string Subject => Message.Split('\n')[0];
@@ -18,11 +19,13 @@ internal sealed record GitCommit(string Id, string Tree, List<string> Parents, s
 /// A repository kept as files under ".git", so it is copied, saved and removed with the folder it is in.
 /// Object ids are worked out as git does, so the same commit has the same id as on a real machine.
 /// </summary>
-internal sealed partial class SimGitRepo(SimMachine machine, string root, string user)
+/// <param name="bare">A repository to push to, with no files checked out: the folder itself is what ".git" is elsewhere.</param>
+internal sealed partial class SimGitRepo(SimMachine machine, string root, string user, bool bare = false)
 {
     public string Root { get; } = root;
+    public bool Bare { get; } = bare;
 
-    private string Dir => Root + "/.git";
+    public string Dir { get; } = bare ? root : root + "/.git";
 
     // ---- files under .git -------------------------------------------------------------------
 
@@ -126,8 +129,14 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
 
     public void Attach(string branch) => Set("HEAD", $"ref: refs/heads/{branch}\n");
 
-    /// <summary>Moves what HEAD stands for to a commit.</summary>
-    public void MoveHead(string id) => Set(Branch is { } branch ? "refs/heads/" + branch : "HEAD", id + "\n");
+    /// <summary>Moves what HEAD stands for to a commit, and notes why in the reflog.</summary>
+    public void MoveHead(string id, string why)
+    {
+        var was = HeadId;
+        if (Branch is { } branch) SetRef("refs/heads/" + branch, id, why);
+        else Set("HEAD", id + "\n");
+        Note("HEAD", was, id, why);
+    }
 
     // ---- commits ----------------------------------------------------------------------------
 
@@ -138,14 +147,16 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
         var head = text[..split].Split('\n');
         var author = head.First(l => l.StartsWith("author ", StringComparison.Ordinal))[7..].Split(' ');
         return new GitCommit(id, head[0][5..], [.. head.Where(l => l.StartsWith("parent ", StringComparison.Ordinal)).Select(l => l[7..])],
-            string.Join(' ', author[..^2]), long.Parse(author[^2], CultureInfo.InvariantCulture), author[^1], text[(split + 2)..].TrimEnd('\n'));
+            string.Join(' ', author[..^2]), long.Parse(author[^2], CultureInfo.InvariantCulture), author[^1], text[(split + 2)..].TrimEnd('\n'),
+            long.Parse(head.First(l => l.StartsWith("committer ", StringComparison.Ordinal)).Split(' ')[^2], CultureInfo.InvariantCulture));
     }
 
-    public GitCommit Save(SortedDictionary<string, GitEntry> files, List<string> parents, string who, DateTimeOffset now, string message)
+    /// <param name="from">The commit this one is a copy of: its author and date stay.</param>
+    public GitCommit Save(SortedDictionary<string, GitEntry> files, List<string> parents, string who, DateTimeOffset now, string message, GitCommit? from = null)
     {
         var zone = (now.Offset < TimeSpan.Zero ? "-" : "+") + now.Offset.ToString("hhmm", CultureInfo.InvariantCulture);
         var stamp = $"{who} {now.ToUnixTimeSeconds()} {zone}";
-        var text = $"tree {StoreTree(files)}\n" + string.Concat(parents.Select(p => $"parent {p}\n")) + $"author {stamp}\ncommitter {stamp}\n\n{message}\n";
+        var text = $"tree {StoreTree(files)}\n" + string.Concat(parents.Select(p => $"parent {p}\n")) + $"author {(from is null ? stamp : $"{from.Author} {from.Time} {from.Zone}")}\ncommitter {stamp}\n\n{message}\n";
         var id = Hex(Hash("commit", Encoding.UTF8.GetBytes(text)));
         Set(ObjectPath(id), text);
         return Commit(id)!;
@@ -160,7 +171,7 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
         var order = 0;
         void Add(string? id)
         {
-            if (id is not null && seen.Add(id) && Commit(id) is { } commit) queue.Enqueue(commit, (-commit.Time, order++));
+            if (id is not null && seen.Add(id) && Commit(id) is { } commit) queue.Enqueue(commit, (-commit.Saved, order++));
         }
         Add(from);
         while (queue.TryDequeue(out var commit, out _))
@@ -171,15 +182,11 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
         return found;
     }
 
-    /// <summary>The commit a name such as HEAD~2, a branch or a short id stands for.</summary>
+    /// <summary>The commit a name such as HEAD~2, a branch, origin/main, a tag, HEAD@{1} or a short id stands for.</summary>
     public string? Find(string name)
     {
         var steps = RevisionSteps().Match(name);
-        var at = steps.Success ? steps.Groups[1].Value : name;
-        var id = at is "HEAD" or "@" ? HeadId : BranchId(at);
-        if (id is null && at.Length >= 4 && at.All(char.IsAsciiHexDigitLower))
-            id = machine.Files.Keys.Where(k => k.StartsWith($"{Dir}/objects/{at[..2]}/{at[2..]}", StringComparison.Ordinal))
-                .Select(k => at[..2] + k[(Dir.Length + 12)..]).FirstOrDefault(found => Commit(found) is not null);
+        var id = FindRef(steps.Success ? steps.Groups[1].Value : name);
         foreach (Match step in Step().Matches(steps.Success ? steps.Groups[2].Value : ""))
         {
             var count = step.Groups[2].Length == 0 ? 1 : int.TryParse(step.Groups[2].Value, out var n) ? n : 0;

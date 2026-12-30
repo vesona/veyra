@@ -1,0 +1,1312 @@
+# Git work with what a real Git 2.43 printed, compared by RealGitTests.cs. The clock starts at 2026-03-02 10:00 UTC.
+# "== " starts an empty home folder, "$ " a command, "  " what it printed, "? " its exit code, "@ " a command that only prepares, "+" a minute later.
+
+== two people
+@ git config --global user.name Sam
+@ git config --global user.email sam@example.com
+@ git config --global init.defaultBranch main
+$ git init --bare /srv/git/o.git
+  Initialized empty Git repository in /srv/git/o.git/
+$ git clone /srv/git/o.git a
+  Cloning into 'a'...
+  warning: You appear to have cloned an empty repository.
+  done.
+@ cd a
+@ printf 'a\nb\nc\n' > f
+@ git add f
+$ git commit -m one
+  [main (root-commit) b32255c] one
+   1 file changed, 3 insertions(+)
+   create mode 100644 f
+$ git push
+  To /srv/git/o.git
+   * [new branch]      main -> main
+$ git push -u origin main
+  branch 'main' set up to track 'origin/main'.
+  Everything up-to-date
+@ cd ..
+$ git clone /srv/git/o.git b
+  Cloning into 'b'...
+  done.
+@ cd b
++
+@ printf 'a\nB\nc\n' > f
+@ git commit -am bee
+$ git status
+  On branch main
+  Your branch is ahead of 'origin/main' by 1 commit.
+    (use "git push" to publish your local commits)
+  
+  nothing to commit, working tree clean
+$ git push
+  To /srv/git/o.git
+     b32255c..57c996e  main -> main
+$ git switch -c side
+  Switched to a new branch 'side'
+@ echo s > s; git add s
+@ git commit -m s
+$ git push
+  fatal: The current branch side has no upstream branch.
+  To push the current branch and set the remote as upstream, use
+  
+      git push --set-upstream origin side
+  
+  To have this happen automatically for branches without a tracking
+  upstream, see 'push.autoSetupRemote' in 'git help config'.
+  
+? 128
+$ git push -u origin side
+  branch 'side' set up to track 'origin/side'.
+  To /srv/git/o.git
+   * [new branch]      side -> side
+$ git push
+  Everything up-to-date
+@ cd ../a
++
+@ printf 'a\nA\nc\n' > f
+@ git commit -am ay
+$ git push
+  To /srv/git/o.git
+   ! [rejected]        main -> main (fetch first)
+  error: failed to push some refs to '/srv/git/o.git'
+  hint: Updates were rejected because the remote contains work that you do not
+  hint: have locally. This is usually caused by another repository pushing to
+  hint: the same ref. If you want to integrate the remote changes, use
+  hint: 'git pull' before pushing again.
+  hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+? 1
+$ git pull
+  From /srv/git/o
+     b32255c..57c996e  main       -> origin/main
+   * [new branch]      side       -> origin/side
+  hint: You have divergent branches and need to specify how to reconcile them.
+  hint: You can do so by running one of the following commands sometime before
+  hint: your next pull:
+  hint: 
+  hint:   git config pull.rebase false  # merge
+  hint:   git config pull.rebase true   # rebase
+  hint:   git config pull.ff only       # fast-forward only
+  hint: 
+  hint: You can replace "git config" with "git config --global" to set a default
+  hint: preference for all repositories. You can also pass --rebase, --no-rebase,
+  hint: or --ff-only on the command line to override the configured default per
+  hint: invocation.
+  fatal: Need to specify how to reconcile divergent branches.
+? 128
+$ git status
+  On branch main
+  Your branch and 'origin/main' have diverged,
+  and have 1 and 1 different commits each, respectively.
+    (use "git pull" if you want to integrate the remote branch with yours)
+  
+  nothing to commit, working tree clean
+$ git push
+  To /srv/git/o.git
+   ! [rejected]        main -> main (non-fast-forward)
+  error: failed to push some refs to '/srv/git/o.git'
+  hint: Updates were rejected because the tip of your current branch is behind
+  hint: its remote counterpart. If you want to integrate the remote changes,
+  hint: use 'git pull' before pushing again.
+  hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+? 1
+$ git pull --no-rebase
+  Auto-merging f
+  CONFLICT (content): Merge conflict in f
+  Automatic merge failed; fix conflicts and then commit the result.
+? 1
+$ git status
+  On branch main
+  Your branch and 'origin/main' have diverged,
+  and have 1 and 1 different commits each, respectively.
+    (use "git pull" if you want to integrate the remote branch with yours)
+  
+  You have unmerged paths.
+    (fix conflicts and run "git commit")
+    (use "git merge --abort" to abort the merge)
+  
+  Unmerged paths:
+    (use "git add <file>..." to mark resolution)
+  	both modified:   f
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+$ git stash
+  f: needs merge
+? 1
+$ git diff
+  diff --cc f
+  index 77f2fe0,7be73ce..0000000
+  --- a/f
+  +++ b/f
+  @@@ -1,3 -1,3 +1,7 @@@
+    a
+  ++<<<<<<< HEAD
+   +A
+  ++=======
+  + B
+  ++>>>>>>> 57c996ea5c88264ec42356fa540f3de1ed7ef8de
+    c
+$ git merge --abort
+$ git rebase origin/main
+  Auto-merging f
+  CONFLICT (content): Merge conflict in f
+  error: could not apply 71344a6... ay
+  hint: Resolve all conflicts manually, mark them as resolved with
+  hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+  hint: You can instead skip this commit: run "git rebase --skip".
+  hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+  Could not apply 71344a6... ay
+? 1
+$ git status
+  interactive rebase in progress; onto 57c996e
+  Last command done (1 command done):
+     pick 71344a6 ay
+  No commands remaining.
+  You are currently rebasing branch 'main' on '57c996e'.
+    (fix conflicts and then run "git rebase --continue")
+    (use "git rebase --skip" to skip this patch)
+    (use "git rebase --abort" to check out the original branch)
+  
+  Unmerged paths:
+    (use "git restore --staged <file>..." to unstage)
+    (use "git add <file>..." to mark resolution)
+  	both modified:   f
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+@ printf 'a\nAB\nc\n' > f
+$ git add f
+$ git status
+  interactive rebase in progress; onto 57c996e
+  Last command done (1 command done):
+     pick 71344a6 ay
+  No commands remaining.
+  You are currently rebasing branch 'main' on '57c996e'.
+    (all conflicts fixed: run "git rebase --continue")
+  
+  Changes to be committed:
+    (use "git restore --staged <file>..." to unstage)
+  	modified:   f
+  
+$ git rebase --continue
+  [detached HEAD 28aeeb6] ay
+   1 file changed, 1 insertion(+), 1 deletion(-)
+  
+  Successfully rebased and updated refs/heads/main.
+$ git push
+  To /srv/git/o.git
+     57c996e..28aeeb6  main -> main
+@ git reflog
+$ git branch -avv
+  * main                28aeeb6 [origin/main] ay
+    remotes/origin/main 28aeeb6 ay
+    remotes/origin/side 2702ce6 s
+$ git branch -a
+  * main
+    remotes/origin/main
+    remotes/origin/side
+$ git log --oneline --graph --all --decorate
+  * 28aeeb6 (HEAD -> main, origin/main) ay
+  | * 2702ce6 (origin/side) s
+  |/  
+  * 57c996e bee
+  * b32255c one
+@ echo x >> f; echo n > n
+$ git stash
+  Saved working directory and index state WIP on main: 28aeeb6 ay
+$ git stash list
+  stash@{0}: WIP on main: 28aeeb6 ay
+@ git stash pop
+$ git stash -u
+  Saved working directory and index state WIP on main: 28aeeb6 ay
+$ git stash show
+   f | 1 +
+   1 file changed, 1 insertion(+)
+@ git stash drop
+$ git switch side
+  branch 'side' set up to track 'origin/side'.
+  Switched to a new branch 'side'
+$ git status
+  On branch side
+  Your branch is up to date with 'origin/side'.
+  
+  nothing to commit, working tree clean
++
+@ echo z > z; git add z; git commit -m z
+$ git status
+  On branch side
+  Your branch is ahead of 'origin/side' by 1 commit.
+    (use "git push" to publish your local commits)
+  
+  nothing to commit, working tree clean
+$ git status -sb
+  ## side...origin/side [ahead 1]
+$ git branch -vv
+    main 28aeeb6 [origin/main] ay
+  * side 6200f1c [origin/side: ahead 1] z
+$ git switch main
+  Your branch is up to date with 'origin/main'.
+  Switched to branch 'main'
++
+$ git merge side
+  Merge made by the 'ort' strategy.
+   s | 1 +
+   z | 1 +
+   2 files changed, 2 insertions(+)
+   create mode 100644 s
+   create mode 100644 z
+$ git log --graph --oneline --decorate --all
+  *   08e9361 (HEAD -> main) Merge branch 'side'
+  |\  
+  | * 6200f1c (side) z
+  | * 2702ce6 (origin/side) s
+  * | 28aeeb6 (origin/main) ay
+  |/  
+  * 57c996e bee
+  * b32255c one
+$ git merge origin/side
+  Already up to date.
+$ git log -1
+  commit 08e93618950022533691c4b87915e23aabbe66a5
+  Merge: 28aeeb6 6200f1c
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:04:00 2026 +0000
+  
+      Merge branch 'side'
+$ git branch -d side
+  warning: not deleting branch 'side' that is not yet merged to
+           'refs/remotes/origin/side', even though it is merged to HEAD
+  error: the branch 'side' is not fully merged.
+  If you are sure you want to delete it, run 'git branch -D side'
+? 1
+$ git push --force-with-lease
+  To /srv/git/o.git
+     28aeeb6..08e9361  main -> main
+$ git tag v1
+$ git push origin v1
+  To /srv/git/o.git
+   * [new tag]         v1 -> v1
+$ git push origin --delete side
+  To /srv/git/o.git
+   - [deleted]         side
+$ git fetch -p
+$ git remote -v
+  origin	/srv/git/o.git (fetch)
+  origin	/srv/git/o.git (push)
+$ git remote show origin
+  * remote origin
+    Fetch URL: /srv/git/o.git
+    Push  URL: /srv/git/o.git
+    HEAD branch: main
+    Remote branch:
+      main tracked
+    Local branches configured for 'git pull':
+      main merges with remote main
+      side merges with remote side
+    Local ref configured for 'git push':
+      main pushes to main (up to date)
++
+$ git revert -m 1 HEAD --no-edit
+  [main 652b206] Revert "Merge branch 'side'"
+   Date: Mon Mar 2 10:05:00 2026 +0000
+   2 files changed, 2 deletions(-)
+   delete mode 100644 s
+   delete mode 100644 z
+$ git cherry-pick HEAD~1
+  error: commit 08e93618950022533691c4b87915e23aabbe66a5 is a merge but no -m option was given.
+  fatal: cherry-pick failed
+? 128
+$ git log --oneline main~2..main
+  652b206 Revert "Merge branch 'side'"
+  08e9361 Merge branch 'side'
+  6200f1c z
+  2702ce6 s
+$ git merge nope
+  merge: nope - not something we can merge
+? 1
+$ git push origin nope
+  error: src refspec nope does not match any
+  error: failed to push some refs to '/srv/git/o.git'
+? 1
+$ git blame f
+  ^b32255c (Sam 2026-03-02 10:00:00 +0000 1) a
+  28aeeb6f (Sam 2026-03-02 10:02:00 +0000 2) AB
+  ^b32255c (Sam 2026-03-02 10:00:00 +0000 3) c
+@ git config --list
+$ git config branch.main.remote
+  origin
+$ git remote get-url origin
+  /srv/git/o.git
+$ git rev-parse --short HEAD
+  652b206
+$ git rev-parse --abbrev-ref HEAD
+  main
+$ cat .git/config
+  [core]
+  	repositoryformatversion = 0
+  	filemode = true
+  	bare = false
+  	logallrefupdates = true
+  [remote "origin"]
+  	url = /srv/git/o.git
+  	fetch = +refs/heads/*:refs/remotes/origin/*
+  [branch "main"]
+  	remote = origin
+  	merge = refs/heads/main
+  [branch "side"]
+  	remote = origin
+  	merge = refs/heads/side
+$ git log --format='%h %an %s' -3
+  652b206 Sam Revert "Merge branch 'side'"
+  08e9361 Sam Merge branch 'side'
+  6200f1c Sam z
+$ git switch nope
+  fatal: invalid reference: nope
+? 128
+$ git checkout nope
+  error: pathspec 'nope' did not match any file(s) known to git
+? 1
+$ git checkout HEAD~1
+  Note: switching to 'HEAD~1'.
+  
+  You are in 'detached HEAD' state. You can look around, make experimental
+  changes and commit them, and you can discard any commits you make in this
+  state without impacting any branches by switching back to a branch.
+  
+  If you want to create a new branch to retain commits you create, you may
+  do so (now or later) by using -c with the switch command. Example:
+  
+    git switch -c <new-branch-name>
+  
+  Or undo this operation with:
+  
+    git switch -
+  
+  Turn off this advice by setting config variable advice.detachedHead to false
+  
+  HEAD is now at 08e9361 Merge branch 'side'
+$ git switch -
+  Your branch is ahead of 'origin/main' by 1 commit.
+    (use "git push" to publish your local commits)
+  Previous HEAD position was 08e9361 Merge branch 'side'
+  Switched to branch 'main'
+$ git switch --detach v1
+  HEAD is now at 08e9361 Merge branch 'side'
+$ git status
+  HEAD detached at v1
+  nothing to commit, working tree clean
+$ git switch main
+  Your branch is ahead of 'origin/main' by 1 commit.
+    (use "git push" to publish your local commits)
+  Previous HEAD position was 08e9361 Merge branch 'side'
+  Switched to branch 'main'
+== merges and names
+@ git config --global user.name Sam
+@ git config --global user.email sam@example.com
+@ git config --global init.defaultBranch main
+@ git init g
+@ cd g
+@ echo 0 > a; git add a; git commit -m base
++
+@ git switch -c x; echo x > fx; git add fx; git commit -m x1
++
+@ echo x2 > fx; git commit -am x2
++
+@ git switch -c y main; echo y > fy; git add fy; git commit -m y1
++
+@ git switch main; echo m > fm; git add fm; git commit -m m1
++
+$ git merge x
+  Merge made by the 'ort' strategy.
+   fx | 1 +
+   1 file changed, 1 insertion(+)
+   create mode 100644 fx
++
+$ git merge y
+  Merge made by the 'ort' strategy.
+   fy | 1 +
+   1 file changed, 1 insertion(+)
+   create mode 100644 fy
+$ git log --oneline --graph --decorate
+  *   8d2ed82 (HEAD -> main) Merge branch 'y'
+  |\  
+  | * b13a2dc (y) y1
+  * |   1b79724 Merge branch 'x'
+  |\ \  
+  | * | 1007db4 (x) x2
+  | * | b8277d3 x1
+  | |/  
+  * / d144d17 m1
+  |/  
+  * ac9ba24 base
+@ git switch -c z HEAD~2; echo z > fz; git add fz; git commit -m z1
++
+@ git merge main -m "z takes main"
++
+@ git switch y; echo yy > fy; git commit -am y2
++
+@ git merge x -m "y takes x"
++
+$ git log --oneline --graph --all
+  *   2a2d2c0 y takes x
+  |\  
+  * | 71bb160 y2
+  | | *   5efdf21 z takes main
+  | | |\  
+  | | | *   8d2ed82 Merge branch 'y'
+  | | | |\  
+  | |_|_|/  
+  |/| | |   
+  * | | | b13a2dc y1
+  | | | *   1b79724 Merge branch 'x'
+  | | | |\  
+  | | |_|/  
+  | |/| |   
+  | * | | 1007db4 x2
+  | * | | b8277d3 x1
+  |/ / /  
+  | * / 557a1ae z1
+  | |/  
+  | * d144d17 m1
+  |/  
+  * ac9ba24 base
+@ git log --graph --all -4
+@ git switch main
++
+$ git merge y
+  Merge made by the 'ort' strategy.
+   fy | 2 +-
+   1 file changed, 1 insertion(+), 1 deletion(-)
++
+$ git merge z
+  Merge made by the 'ort' strategy.
+   fz | 1 +
+   1 file changed, 1 insertion(+)
+   create mode 100644 fz
+@ git log --oneline --graph
+@ git log --oneline --graph --all --decorate
+$ git log --oneline --merges
+  a0729a2 Merge branch 'z'
+  1ae6576 Merge branch 'y'
+  2a2d2c0 y takes x
+  5efdf21 z takes main
+  8d2ed82 Merge branch 'y'
+  1b79724 Merge branch 'x'
+$ git log --oneline --first-parent
+  a0729a2 Merge branch 'z'
+  1ae6576 Merge branch 'y'
+  8d2ed82 Merge branch 'y'
+  1b79724 Merge branch 'x'
+  d144d17 m1
+  ac9ba24 base
+$ git log --oneline --no-merges
+  71bb160 y2
+  557a1ae z1
+  d144d17 m1
+  b13a2dc y1
+  1007db4 x2
+  b8277d3 x1
+  ac9ba24 base
+$ git log --oneline main ^x
+  a0729a2 Merge branch 'z'
+  1ae6576 Merge branch 'y'
+  2a2d2c0 y takes x
+  71bb160 y2
+  5efdf21 z takes main
+  8d2ed82 Merge branch 'y'
+  557a1ae z1
+  1b79724 Merge branch 'x'
+  d144d17 m1
+  b13a2dc y1
+$ git log --stat -2
+  commit a0729a2721243994ce5b6b6d6d80bcc49c2fde66
+  Merge: 1ae6576 5efdf21
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:12:00 2026 +0000
+  
+      Merge branch 'z'
+  
+  commit 1ae65761729373421789387b8a012c94fbbb3898
+  Merge: 8d2ed82 2a2d2c0
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:11:00 2026 +0000
+  
+      Merge branch 'y'
+$ git log -p -1 --no-merges
+  commit 71bb160c479e2cecc50141f89afbf6978de925b5
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:08:00 2026 +0000
+  
+      y2
+  
+  diff --git a/fy b/fy
+  index 975fbec..6baf3dd 100644
+  --- a/fy
+  +++ b/fy
+  @@ -1 +1 @@
+  -y
+  +yy
+$ git show HEAD
+  commit a0729a2721243994ce5b6b6d6d80bcc49c2fde66
+  Merge: 1ae6576 5efdf21
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:12:00 2026 +0000
+  
+      Merge branch 'z'
+  
+$ git show HEAD --stat
+  commit a0729a2721243994ce5b6b6d6d80bcc49c2fde66
+  Merge: 1ae6576 5efdf21
+  Author: Sam <sam@example.com>
+  Date:   Mon Mar 2 10:12:00 2026 +0000
+  
+      Merge branch 'z'
+  
+   fz | 1 +
+   1 file changed, 1 insertion(+)
+$ git diff x...main --name-only
+  fm
+  fy
+  fz
+$ git diff x..main --stat
+   fm | 1 +
+   fy | 1 +
+   fz | 1 +
+   3 files changed, 3 insertions(+)
+$ git diff --name-status x main
+  A	fm
+  A	fy
+  A	fz
+$ git log --format='%H|%h|%an|%ae|%ad|%s|%d|%p' -2
+  a0729a2721243994ce5b6b6d6d80bcc49c2fde66|a0729a2|Sam|sam@example.com|Mon Mar 2 10:12:00 2026 +0000|Merge branch 'z'| (HEAD -> main)|1ae6576 5efdf21
+  1ae65761729373421789387b8a012c94fbbb3898|1ae6576|Sam|sam@example.com|Mon Mar 2 10:11:00 2026 +0000|Merge branch 'y'||8d2ed82 2a2d2c0
+$ git log --pretty=oneline -2
+  a0729a2721243994ce5b6b6d6d80bcc49c2fde66 Merge branch 'z'
+  1ae65761729373421789387b8a012c94fbbb3898 Merge branch 'y'
+$ git log --author=Sam --oneline -1
+  a0729a2 Merge branch 'z'
+$ git log --grep=y1 --oneline
+  b13a2dc y1
+$ git log --since='2026-03-02 10:05' --oneline
+  a0729a2 Merge branch 'z'
+  1ae6576 Merge branch 'y'
+  2a2d2c0 y takes x
+  71bb160 y2
+  5efdf21 z takes main
+  8d2ed82 Merge branch 'y'
+  557a1ae z1
+  1b79724 Merge branch 'x'
+$ git log -S yy --oneline
+  71bb160 y2
+$ git log --oneline -- fx
+  1007db4 x2
+  b8277d3 x1
+$ git log --oneline --follow -- fx
+  1007db4 x2
+  b8277d3 x1
+$ git reset --hard HEAD~1
+  HEAD is now at 1ae6576 Merge branch 'y'
+$ git reset --hard ORIG_HEAD
+  HEAD is now at a0729a2 Merge branch 'z'
+$ git reset --soft HEAD~1
+$ git status
+  On branch main
+  Changes to be committed:
+    (use "git restore --staged <file>..." to unstage)
+  	new file:   fz
+  
+$ git reset
+$ git reset --hard ORIG_HEAD
+  HEAD is now at 1ae6576 Merge branch 'y'
+$ git reflog -5
+  1ae6576 HEAD@{0}: reset: moving to ORIG_HEAD
+  1ae6576 HEAD@{1}: reset: moving to HEAD
+  1ae6576 HEAD@{2}: reset: moving to HEAD~1
+  a0729a2 HEAD@{3}: reset: moving to ORIG_HEAD
+  1ae6576 HEAD@{4}: reset: moving to HEAD~1
+$ git reset --hard HEAD@{2}
+  HEAD is now at 1ae6576 Merge branch 'y'
+$ git log -g --oneline -3
+  1ae6576 HEAD@{0}: reset: moving to HEAD@{2}
+  1ae6576 HEAD@{1}: reset: moving to ORIG_HEAD
+  1ae6576 HEAD@{2}: reset: moving to HEAD
+$ git branch --merged
+  * main
+    x
+    y
+$ git branch --no-merged main
+    z
+$ git branch -d x
+  Deleted branch x (was 1007db4).
+$ git branch -D z
+  Deleted branch z (was 5efdf21).
+$ git branch -m y why
+$ git branch
+  * main
+    why
+$ git branch -d main
+  error: cannot delete branch 'main' used by worktree at '/home/student/g'
+? 1
+$ git branch main
+  fatal: a branch named 'main' already exists
+? 128
+$ git branch new x9
+  fatal: not a valid object name: 'x9'
+? 128
+$ git switch -c main
+  fatal: a branch named 'main' already exists
+? 128
+$ git merge-base main why
+  2a2d2c07688466cced8c3b3db9f001bf021f7774
+$ git rev-list --count HEAD
+  10
+$ git rev-list --left-right --count main...why
+  4	0
+@ git show-ref
+$ git describe --tags
+  fatal: No names found, cannot describe anything.
+? 128
+$ git tag -a v1 -m 'First'
+@ git tag -n
+$ git tag
+  v1
+@ git show v1
+$ git describe
+  v1
+$ git tag v1
+  fatal: tag 'v1' already exists
+? 128
+@ git tag -d v1
+$ git ls-files
+  a
+  fm
+  fx
+  fy
+$ git rm fx
+  rm 'fx'
+$ git status -s
+  D  fx
+  ?? fz
+$ git restore --staged --worktree fx
+$ git status -s
+  ?? fz
+$ git mv a b
+@ git status
+@ git commit -m move
+@ git show --stat
+@ echo q >> b
+$ git commit
+  On branch main
+  Changes not staged for commit:
+    (use "git add <file>..." to update what will be committed)
+    (use "git restore <file>..." to discard changes in working directory)
+  	modified:   b
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	fz
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+? 1
+$ git commit -m q
+  On branch main
+  Changes not staged for commit:
+    (use "git add <file>..." to update what will be committed)
+    (use "git restore <file>..." to discard changes in working directory)
+  	modified:   b
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	fz
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+? 1
+@ git commit -am q --amend
+@ git commit --amend --no-edit
+@ git commit --amend --no-edit
+$ git log --oneline -2
+  bb06450 q
+  1ae6576 Merge branch 'y'
+@ git cat-file -p HEAD
+@ git cat-file -t HEAD
+$ git clean -n
+  Would remove fz
+@ echo j > junk
+$ git clean -n
+  Would remove fz
+  Would remove junk
+$ git clean
+  fatal: clean.requireForce defaults to true and neither -i, -n, nor -f given; refusing to clean
+? 128
+$ git clean -f
+  Removing fz
+  Removing junk
+$ git clean -fd
+$ git remote add origin /nope
+$ git remote add origin /nope
+  error: remote origin already exists.
+? 3
+$ git remote
+  origin
+$ git push
+  fatal: The current branch main has no upstream branch.
+  To push the current branch and set the remote as upstream, use
+  
+      git push --set-upstream origin main
+  
+  To have this happen automatically for branches without a tracking
+  upstream, see 'push.autoSetupRemote' in 'git help config'.
+  
+? 128
+$ git push origin main
+  fatal: '/nope' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 128
+$ git fetch
+  fatal: '/nope' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 128
+$ git pull
+  fatal: '/nope' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 1
+$ git remote set-url origin /nope2
+$ git remote -v
+  origin	/nope2 (fetch)
+  origin	/nope2 (push)
+$ git remote rename origin up
+$ git remote remove up
+$ git remote remove up
+  error: No such remote: 'up'
+? 2
+$ git fetch origin
+  fatal: 'origin' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 128
+$ git push origin main
+  fatal: 'origin' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 128
+$ git push
+  fatal: No configured push destination.
+  Either specify the URL from the command-line or configure a remote repository using
+  
+      git remote add <name> <url>
+  
+  and then push using the remote name
+  
+      git push <name>
+  
+? 128
+== undoing and sharing
+@ git config --global user.name Sam
+@ git config --global user.email sam@example.com
+@ git config --global init.defaultBranch main
+@ git init --bare /srv/git/o.git
+@ git clone /srv/git/o.git a; cd a
+@ seq 1 12 > f; echo r > README; git add .; git commit -m base; git push -u origin main; cd ..; git clone /srv/git/o.git b; cd b
++
+@ git switch -c feature
+@ sed -i 's/^3$/three/' f; git commit -am three
++
+@ sed -i 's/^10$/ten/' f; git commit -am ten
++
+@ git push -u origin feature; git switch main; git merge --no-ff feature -m "Merge branch 'feature'"
++
+@ echo later >> README; git commit -am later; git push
++
+$ git revert HEAD~1
+  error: commit 429bca10850e7b6774883ebdc0732551b5e539da is a merge but no -m option was given.
+  fatal: revert failed
+? 128
+$ git revert -m 1 HEAD~1 --no-edit
+  [main 5e5dedc] Revert "Merge branch 'feature'"
+   Date: Mon Mar 2 10:05:00 2026 +0000
+   1 file changed, 2 insertions(+), 2 deletions(-)
+$ git log --oneline
+  5e5dedc Revert "Merge branch 'feature'"
+  1514efc later
+  429bca1 Merge branch 'feature'
+  19dd56e ten
+  f1f1a48 three
+  b403ece base
+$ git merge feature
+  Already up to date.
+$ git revert HEAD --no-edit
+  [main 7a65b02] Reapply "Merge branch 'feature'"
+   Date: Mon Mar 2 10:05:00 2026 +0000
+   1 file changed, 2 insertions(+), 2 deletions(-)
++
+$ git diff main~2 --stat
+$ git revert --no-commit HEAD
+$ git status
+  On branch main
+  Your branch is ahead of 'origin/main' by 2 commits.
+    (use "git push" to publish your local commits)
+  
+  You are currently reverting commit 7a65b02.
+    (all conflicts fixed: run "git revert --continue")
+    (use "git revert --skip" to skip this patch)
+    (use "git revert --abort" to cancel the revert operation)
+  
+  Changes to be committed:
+    (use "git restore --staged <file>..." to unstage)
+  	modified:   f
+  
+$ git revert --abort
+$ git status
+  On branch main
+  Your branch is ahead of 'origin/main' by 2 commits.
+    (use "git push" to publish your local commits)
+  
+  nothing to commit, working tree clean
+$ git switch feature
+  Your branch is up to date with 'origin/feature'.
+  Switched to branch 'feature'
++
+@ echo b >> README; git commit -am 'readme b'
+$ git merge main
+  Auto-merging README
+  CONFLICT (content): Merge conflict in README
+  Automatic merge failed; fix conflicts and then commit the result.
+? 1
+$ git status
+  On branch feature
+  Your branch is ahead of 'origin/feature' by 1 commit.
+    (use "git push" to publish your local commits)
+  
+  You have unmerged paths.
+    (fix conflicts and run "git commit")
+    (use "git merge --abort" to abort the merge)
+  
+  Unmerged paths:
+    (use "git add <file>..." to mark resolution)
+  	both modified:   README
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+$ git diff --name-only --diff-filter=U
+  README
+$ git checkout --theirs README
+  Updated 1 path from the index
+$ git add README
+$ git status
+  On branch feature
+  Your branch is ahead of 'origin/feature' by 1 commit.
+    (use "git push" to publish your local commits)
+  
+  All conflicts fixed but you are still merging.
+    (use "git commit" to conclude merge)
+  
+  Changes to be committed:
+  	modified:   README
+  
+$ git commit --no-edit
+  [feature 9d83121] Merge branch 'main' into feature
++
+$ git log --graph --oneline
+  *   9d83121 Merge branch 'main' into feature
+  |\  
+  | * 7a65b02 Reapply "Merge branch 'feature'"
+  | * 5e5dedc Revert "Merge branch 'feature'"
+  | * 1514efc later
+  | *   429bca1 Merge branch 'feature'
+  | |\  
+  * | | ad1d9c3 readme b
+  | |/  
+  |/|   
+  * | 19dd56e ten
+  * | f1f1a48 three
+  |/  
+  * b403ece base
+$ git cherry-pick main
+  On branch feature
+  Your branch is ahead of 'origin/feature' by 6 commits.
+    (use "git push" to publish your local commits)
+  
+  You are currently cherry-picking commit 7a65b02.
+    (all conflicts fixed: run "git cherry-pick --continue")
+    (use "git cherry-pick --skip" to skip this patch)
+    (use "git cherry-pick --abort" to cancel the cherry-pick operation)
+  
+  nothing to commit, working tree clean
+  The previous cherry-pick is now empty, possibly due to conflict resolution.
+  If you wish to commit it anyway, use:
+  
+      git commit --allow-empty
+  
+  Otherwise, please use 'git cherry-pick --skip'
+? 1
+$ git cherry-pick main~1
+  [feature 3031918] Revert "Merge branch 'feature'"
+   Date: Mon Mar 2 10:05:00 2026 +0000
+   1 file changed, 2 insertions(+), 2 deletions(-)
+$ git status
+  On branch feature
+  Your branch is ahead of 'origin/feature' by 7 commits.
+    (use "git push" to publish your local commits)
+  
+  nothing to commit, working tree clean
+$ git cherry-pick --skip
+  error: no cherry-pick in progress
+  fatal: cherry-pick failed
+? 128
+$ git cherry-pick --abort
+  error: no cherry-pick or revert in progress
+  fatal: cherry-pick failed
+? 128
+$ git push
+  To /srv/git/o.git
+     19dd56e..3031918  feature -> feature
+@ cd ../a
+$ git pull
+  Updating b403ece..1514efc
+  Fast-forward
+   README | 1 +
+   f      | 4 ++--
+   2 files changed, 3 insertions(+), 2 deletions(-)
+  From /srv/git/o
+     b403ece..1514efc  main       -> origin/main
+   * [new branch]      feature    -> origin/feature
+$ git branch -r
+    origin/feature
+    origin/main
+$ git checkout feature
+  branch 'feature' set up to track 'origin/feature'.
+  Switched to a new branch 'feature'
+$ git pull
+  Already up to date.
+$ git status
+  On branch feature
+  Your branch is up to date with 'origin/feature'.
+  
+  nothing to commit, working tree clean
+$ git log --oneline -3
+  3031918 Revert "Merge branch 'feature'"
+  9d83121 Merge branch 'main' into feature
+  ad1d9c3 readme b
++
+@ echo q >> f; git commit -am q; git commit --amend -m q2; git push; git commit --amend -m q3
+$ git status
+  On branch feature
+  Your branch and 'origin/feature' have diverged,
+  and have 1 and 1 different commits each, respectively.
+    (use "git pull" if you want to integrate the remote branch with yours)
+  
+  nothing to commit, working tree clean
+$ git push
+  To /srv/git/o.git
+   ! [rejected]        feature -> feature (non-fast-forward)
+  error: failed to push some refs to '/srv/git/o.git'
+  hint: Updates were rejected because the tip of your current branch is behind
+  hint: its remote counterpart. If you want to integrate the remote changes,
+  hint: use 'git pull' before pushing again.
+  hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+? 1
+$ git push --force
+  To /srv/git/o.git
+   + 842d9df...261307b feature -> feature (forced update)
+@ cd ../b
+$ git fetch
+  From /srv/git/o
+     3031918..261307b  feature    -> origin/feature
+$ git status
+  On branch feature
+  Your branch is behind 'origin/feature' by 1 commit, and can be fast-forwarded.
+    (use "git pull" to update your local branch)
+  
+  nothing to commit, working tree clean
+$ git pull
+  Updating 3031918..261307b
+  Fast-forward
+   f | 1 +
+   1 file changed, 1 insertion(+)
+$ git pull --ff-only
+  Already up to date.
+$ git pull --rebase
+  Already up to date.
+$ git status
+  On branch feature
+  Your branch is up to date with 'origin/feature'.
+  
+  nothing to commit, working tree clean
+$ git log --oneline -4
+  261307b q3
+  3031918 Revert "Merge branch 'feature'"
+  9d83121 Merge branch 'main' into feature
+  ad1d9c3 readme b
+$ git reset --hard origin/feature
+  HEAD is now at 261307b q3
+$ git switch main
+  Your branch is ahead of 'origin/main' by 2 commits.
+    (use "git push" to publish your local commits)
+  Switched to branch 'main'
+@ echo w > w
+$ git stash -u -m 'my work'
+  Saved working directory and index state On main: my work
+$ git stash list
+  stash@{0}: On main: my work
+$ git stash show -p
+$ git stash apply
+  Already up to date.
+  On branch main
+  Your branch is ahead of 'origin/main' by 2 commits.
+    (use "git push" to publish your local commits)
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	w
+  
+  nothing added to commit but untracked files present (use "git add" to track)
+$ git status -s
+  ?? w
+$ git stash pop
+  Already up to date.
+  On branch main
+  Your branch is ahead of 'origin/main' by 2 commits.
+    (use "git push" to publish your local commits)
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	w
+  
+  nothing added to commit but untracked files present (use "git add" to track)
+  The stash entry is kept in case you need it again.
+  w already exists, no checkout
+  error: could not restore untracked files from stash
+? 1
+$ git stash clear
+$ git stash list
+$ git stash pop
+  No stash entries found.
+? 1
+$ git stash
+  No local changes to save
+@ echo k >> f
+$ git switch feature
+  error: Your local changes to the following files would be overwritten by checkout:
+  	f
+  Please commit your changes or stash them before you switch branches.
+  Aborting
+? 1
+@ git stash
+@ sed -i '$s/.*/zzz/' f; git commit -am zz
+$ git stash pop
+  Auto-merging f
+  CONFLICT (content): Merge conflict in f
+  On branch main
+  Your branch is ahead of 'origin/main' by 3 commits.
+    (use "git push" to publish your local commits)
+  
+  Unmerged paths:
+    (use "git restore --staged <file>..." to unstage)
+    (use "git add <file>..." to mark resolution)
+  	both modified:   f
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	w
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+  The stash entry is kept in case you need it again.
+? 1
+$ git status
+  On branch main
+  Your branch is ahead of 'origin/main' by 3 commits.
+    (use "git push" to publish your local commits)
+  
+  Unmerged paths:
+    (use "git restore --staged <file>..." to unstage)
+    (use "git add <file>..." to mark resolution)
+  	both modified:   f
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	w
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+$ git stash list
+  stash@{0}: WIP on main: 7a65b02 Reapply "Merge branch 'feature'"
+$ git restore --staged f
+$ git checkout -- f
+$ git status -s
+  ?? w
+@ git stash drop
+$ git rebase main
+  Current branch main is up to date.
+$ git rebase --abort
+  fatal: No rebase in progress?
+? 128
+$ git rebase nope
+  fatal: invalid upstream 'nope'
+? 128
+$ git rebase --continue
+  fatal: No rebase in progress?
+? 128
+$ git rebase feature
+  Auto-merging f
+  CONFLICT (content): Merge conflict in f
+  error: could not apply 5431545... zz
+  hint: Resolve all conflicts manually, mark them as resolved with
+  hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+  hint: You can instead skip this commit: run "git rebase --skip".
+  hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+  Could not apply 5431545... zz
+? 1
+$ git rebase HEAD~1
+  fatal: It seems that there is already a rebase-merge directory, and
+  I wonder if you are in the middle of another rebase.  If that is the
+  case, please try
+  	git rebase (--continue | --abort | --skip)
+  If that is not the case, please
+  	rm -fr ".git/rebase-merge"
+  and run me again.  I am stopping in case you still have something
+  valuable there.
+  
+? 128
+$ git switch main
+  fatal: cannot switch branch while rebasing
+  Consider "git rebase --quit" or "git worktree add".
+? 128
+$ git rebase --onto main~1 main~2 feature
+  fatal: It seems that there is already a rebase-merge directory, and
+  I wonder if you are in the middle of another rebase.  If that is the
+  case, please try
+  	git rebase (--continue | --abort | --skip)
+  If that is not the case, please
+  	rm -fr ".git/rebase-merge"
+  and run me again.  I am stopping in case you still have something
+  valuable there.
+  
+? 128
+$ git status -sb
+  ## HEAD (no branch)
+  UU f
+  ?? w
+$ git rebase --abort
+$ git status
+  On branch main
+  Your branch is ahead of 'origin/main' by 3 commits.
+    (use "git push" to publish your local commits)
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	w
+  
+  nothing added to commit but untracked files present (use "git add" to track)
+$ git push origin feature:other
+  To /srv/git/o.git
+   * [new branch]      feature -> other
+$ git push origin :other
+  To /srv/git/o.git
+   - [deleted]         other
+$ git push origin :other
+  error: unable to delete 'other': remote ref does not exist
+  error: failed to push some refs to '/srv/git/o.git'
+? 1
+$ git push origin +feature
+  Everything up-to-date
+$ git push --force-with-lease origin feature
+  Everything up-to-date
+$ git push --all
+  To /srv/git/o.git
+     1514efc..5431545  main -> main
+$ git push --tags
+  Everything up-to-date
+$ git push -n
+  Everything up-to-date
+$ git fetch --all
+$ git fetch origin main
+  From /srv/git/o
+   * branch            main       -> FETCH_HEAD
+$ git fetch origin nope
+  fatal: couldn't find remote ref nope
+? 128
+$ git pull origin main
+  Already up to date.
+  From /srv/git/o
+   * branch            main       -> FETCH_HEAD
+$ git pull origin nope
+  fatal: couldn't find remote ref nope
+? 1
+$ git push -u nowhere main
+  fatal: 'nowhere' does not appear to be a git repository
+  fatal: Could not read from remote repository.
+  
+  Please make sure you have the correct access rights
+  and the repository exists.
+? 128
+$ git clone /srv/git/o.git
+  Cloning into 'o'...
+  done.
+$ git clone /srv/git/o.git
+  fatal: destination path 'o' already exists and is not an empty directory.
+? 128
+$ git clone -b feature /srv/git/o.git c2
+  Cloning into 'c2'...
+  done.
+$ git clone /srv/git/none.git
+  fatal: repository '/srv/git/none.git' does not exist
+? 128
+$ git branch -u origin/main
+  branch 'main' set up to track 'origin/main'.
+$ git branch --unset-upstream
+$ git push -u origin HEAD
+  branch 'main' set up to track 'origin/main'.
+  Everything up-to-date
+$ git ls-remote origin
+  5431545387f2264a415c95e0171d360618fa99eb	HEAD
+  261307b8d4e3d016400004050466beeb6200104a	refs/heads/feature
+  5431545387f2264a415c95e0171d360618fa99eb	refs/heads/main
+$ git ls-remote --heads origin
+  261307b8d4e3d016400004050466beeb6200104a	refs/heads/feature
+  5431545387f2264a415c95e0171d360618fa99eb	refs/heads/main
+@ rm README
+$ git status
+  On branch main
+  Your branch is up to date with 'origin/main'.
+  
+  Changes not staged for commit:
+    (use "git add/rm <file>..." to update what will be committed)
+    (use "git restore <file>..." to discard changes in working directory)
+  	deleted:    README
+  
+  Untracked files:
+    (use "git add <file>..." to include in what will be committed)
+  	c2/
+  	o/
+  	w
+  
+  no changes added to commit (use "git add" and/or "git commit -a")
+$ git restore README
+$ git blame -L 1,3 f
+  ^b403ece (Sam 2026-03-02 10:00:00 +0000 1) 1
+  ^b403ece (Sam 2026-03-02 10:00:00 +0000 2) 2
+  7a65b022 (Sam 2026-03-02 10:05:00 +0000 3) three
+$ git blame README
+  ^b403ece (Sam 2026-03-02 10:00:00 +0000 1) r
+  1514efcc (Sam 2026-03-02 10:04:00 +0000 2) later
+$ git show HEAD:README
+  r
+  later
+$ git show main:nope
+  fatal: path 'nope' does not exist in 'main'
+? 128
+$ git diff HEAD~1 HEAD -- README
+$ git diff --staged
+$ git log origin/main..HEAD --oneline
+$ git log ..origin/main --oneline
+@ git cherry -v main feature
+@ git shortlog -sn HEAD

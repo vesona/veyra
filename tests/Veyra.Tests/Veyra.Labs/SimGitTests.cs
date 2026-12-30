@@ -98,8 +98,8 @@ public sealed class SimGitTests
         Shell("git status").Run("git status").Error.Should().Contain("not a git repository");
         Shell("git init -q p; cd p; touch f; git add f").Run("git commit -m x").Error.Should().Contain("Please tell me who you are");
         Repository().Run("sudo git status").Error.Should().Contain("dubious ownership");
-        Repository().Run("git push").Error.Should().Contain("does not have git push");
-        Repository().Run("git stash").Error.Should().Contain("does not have git stash");
+        Repository().Run("git push").Error.Should().Contain("No configured push destination");
+        Repository().Run("git bisect").Error.Should().Contain("does not have git bisect");
         Repository("echo x > .env", "echo .env > .gitignore").Run("git status -s").Output.Should().Be("?? .gitignore\n");
     }
 }
