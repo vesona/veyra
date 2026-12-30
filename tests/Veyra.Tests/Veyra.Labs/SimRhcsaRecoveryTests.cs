@@ -81,6 +81,19 @@ public sealed class SimRhcsaRecoveryTests
         Assert.Contains("etc_t", Said(shell.Run("sudo ls -Z /etc/sudoers.d/student")));
     }
 
+    [Fact]
+    public void A_rules_file_left_with_the_umask_of_that_shell_is_not_used()
+    {
+        SimCommands shell = AtInit();
+        shell.Run("mount -o remount,rw /; echo 'student ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/student");
+        foreach (string line in new[] { "passwd", Password, Password, "touch /.autorelabel", "exec /usr/sbin/init" })
+        {
+            shell.Run(line);
+        }
+
+        Assert.Contains("sudo: /etc/sudoers.d/student is world writable", Said(shell.Run("sudo -n whoami")));
+    }
+
     [Theory]
     [InlineData($"echo root:{Password} | /usr/sbin/chpasswd")]
     [InlineData($"echo {Password} | passwd --stdin root")]
