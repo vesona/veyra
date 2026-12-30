@@ -10,7 +10,7 @@ public sealed partial class SimCommands
 {
     internal static readonly string[] RhcsaStorageNames =
     [
-        "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2",
+        "lsblk", "blkid", "findmnt", "df", "mount", "umount", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2",
         "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "fsck", "fsck.ext4", "e2fsck", "xfs_repair", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
         "pvcreate", "pvs", "pvscan", "pvdisplay", "pvresize", "pvmove", "pvremove", "vgchange", "vgcreate", "vgs", "vgscan", "vgdisplay", "vgextend", "vgreduce", "vgrename", "vgremove",
         "lvcreate", "lvs", "lvscan", "lvdisplay", "lvextend", "lvreduce", "lvresize", "lvrename", "lvremove",
@@ -26,7 +26,6 @@ public sealed partial class SimCommands
             case "lsblk": return ExamLsblk(args);
             case "findmnt": return ExamFindmnt(args);
             case "df": return ExamDf(args);
-            case "free": return ExamFree(args);
             case "blkid": return user == "root" ? ExamBlkid(args) : new Result("", 2);
             case "mount" when args is [] or ["-l"]: return ExamMountList(null);
             case "mount" when args is ["-t" or "--types", var types]: return ExamMountList(types);
@@ -156,21 +155,6 @@ public sealed partial class SimCommands
         var widths = Enumerable.Range(0, count).Select(i => Math.Max(i == 0 ? 14 : i == count - 1 ? 0 : types && i == 1 ? 4 : i == count - 2 ? 4 : 5, rows.Max(r => r[i].Length))).ToArray();
         return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => Left(i) ? cell.PadRight(widths[i]) : cell.PadLeft(widths[i]))).TrimEnd() + "\n"));
     }
-
-    private Result ExamFree(List<string> args)
-    {
-        var disks = machine.ReadDisks();
-        var swap = machine.ActiveSwap().Sum(d => Math.Max(0, machine.SwapBytes(disks, d) - 4096));
-        string Show(long bytes) => args.Contains("-h") || args.Contains("--human") ? (bytes == 0 ? "0B" : OneDecimal(Binary(bytes, "BKMGT")) + "i")
-            : (bytes / (args.Contains("-m") ? DiskSet.MiB : 1024)).ToString(CultureInfo.InvariantCulture);
-        return new Result("               total        used        free      shared  buff/cache   available\n"
-            + $"Mem:    {Show(2048 * DiskSet.MiB),12}{Show(412 * DiskSet.MiB),12}{Show(1302 * DiskSet.MiB),12}{Show(8 * DiskSet.MiB),12}{Show(334 * DiskSet.MiB),12}{Show(1636 * DiskSet.MiB),12}\n"
-            + $"Swap:   {Show(swap),12}{Show(0),12}{Show(swap),12}\n");
-    }
-
-    // free writes "2.0G" where the others write "2G", and "13G" where they write "12.9G".
-    private static string OneDecimal(string size) => double.Parse(size[..^1], CultureInfo.InvariantCulture) is var value && value < 10
-        ? value.ToString("0.0", CultureInfo.InvariantCulture) + size[^1] : value.ToString("0", CultureInfo.InvariantCulture) + size[^1];
 
     private Result SwapShow(List<string> args)
     {
@@ -369,7 +353,7 @@ public sealed partial class SimCommands
         if (named is [var one]) entries = [.. entries.Where(e => e.Target == one || e.Source == one)];
         if (entries.Count == 0) return new Result("", 1);
         List<string[]> rows = headings ? [columns] : [];
-        rows.AddRange(entries.Select(e => columns.Select(c => c switch { "TARGET" => e.Target, "SOURCE" => e.Source, "FSTYPE" => e.Type, "OPTIONS" => e.Options, "UUID" => disks.Signatures.GetValueOrDefault(disks.Resolve(e.Source))?.Uuid ?? "", _ => "" }).ToArray()));
+        rows.AddRange(entries.Select(e => columns.Select(c => c switch { "TARGET" => e.Target, "SOURCE" => e.Source, "FSTYPE" => e.Type, "OPTIONS" => e.Options, "UUID" => SystemHolds.GetValueOrDefault(e.Source.Replace("/dev/", "", StringComparison.Ordinal)).Uuid ?? disks.Signatures.GetValueOrDefault(disks.Resolve(e.Source))?.Uuid ?? "", _ => "" }).ToArray()));
         return new Result(Columns(rows));
     }
 

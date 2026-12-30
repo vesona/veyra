@@ -10,7 +10,7 @@ public sealed partial class SimMachine
     internal const string Mounts = "/run/veyra/mounts";
     internal const string Swaps = "/run/veyra/swaps";
     private const string SystemSwap = "/dev/vda3";
-    private const string RootUuid = "726bc781-b6f1-49ed-b938-17929071430d";
+    internal const string RootUuid = "726bc781-b6f1-49ed-b938-17929071430d";
     private const string FirmwareUuid = "07AF-A9AC";
     private const string SwapUuid = "5b9e1c3a-6f0e-4d0a-9a51-2f4f7a1d8c22";
 

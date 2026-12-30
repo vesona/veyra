@@ -53,9 +53,19 @@ public sealed partial class SimCommands
         ? 2 + Children(path).Count(c => machine.Files[c] is { IsDirectory: true, Link: null })
         : machine.Files.Values.Count(f => ReferenceEquals(f, file));
 
+    // How this ls writes the times, when it was asked for something else than usual.
+    private string? _lsTime;
+
     /// <summary>ls of any number of names: the files first, then each folder under its own heading, as GNU ls does.</summary>
     private Result ListAll(List<string> operands, List<string> flags, string user)
     {
+        // --full-time is -l with the whole time, and --time-style=+FORMAT writes it as date would.
+        var style = flags.LastOrDefault(f => f.StartsWith("--time-style=", StringComparison.Ordinal))?[13..] ?? (flags.Contains("--full-time") ? "full-iso" : "locale");
+        if (flags.Contains("--full-time")) flags = [.. flags, "-l"];
+        _lsTime = style switch { "full-iso" => "%F %T.%N %z", "long-iso" => "%F %R", "iso" => "%m-%d %R", ['+', ..] => style[1..], _ => null };
+        if (_lsTime is null && style != "locale")
+            return new Result("", 2, $"ls: invalid argument ‘{style}’ for ‘time style’\nValid arguments are:\n  - [posix-]full-iso\n  - [posix-]long-iso\n  - [posix-]iso\n  - [posix-]locale\n"
+                + "  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\nTry 'ls --help' for more information.\n");
         bool Has(char c) => flags.Any(f => !f.StartsWith("--", StringComparison.Ordinal) && f.Contains(c))
             || (c == 'a' && flags.Contains("--all")) || (c == 'A' && flags.Contains("--almost-all"))
             || (c == 'd' && flags.Contains("--directory")) || (c == 'h' && flags.Contains("--human-readable"));
@@ -155,6 +165,7 @@ public sealed partial class SimCommands
             text.Append($"total {rows.Sum(r => r.File.Link is not null ? 0 : r.File.IsDirectory ? 4 : (Bytes(r.File) + 4095) / 4096 * 4)}\n");
         var sizes = rows.Select(r => has('h') ? Human(Bytes(r.File)) : Bytes(r.File).ToString(CultureInfo.InvariantCulture)).ToList();
         var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
+        Func<DateTime, string> time = _lsTime is null ? Stamp : at => TimeText(_lsTime, new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Unspecified), machine.LocalZone.GetUtcOffset(DateTime.SpecifyKind(at, DateTimeKind.Unspecified))), false);
         // -n shows the numbers of the owner and the group.
         string Who(string name) => has('n') && machine.IsRhcsa ? Id(name).ToString(CultureInfo.InvariantCulture) : name;
         var owners = rows.Select(r => Who(r.File.Owner).Length).DefaultIfEmpty(1).Max();
@@ -163,7 +174,7 @@ public sealed partial class SimCommands
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {time(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

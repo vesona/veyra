@@ -19,7 +19,7 @@ public sealed partial class SimMachine
     internal const string RootPasswordFile = "/var/lib/veyralab/root-password";
 
     internal const string Kernel = "6.12.0-124.el10.x86_64";
-    private const string RootDevice = "root=/dev/mapper/rocky-root ro";
+    private const string RootDevice = $"root=UUID={RootUuid} ro";
 
     private void SetUpBoot()
     {
@@ -209,7 +209,7 @@ public sealed partial class SimCommands
                 string Field(string key) => lines.FirstOrDefault(l => l.StartsWith(key + " ", StringComparison.Ordinal))?[(key.Length + 1)..] ?? "";
                 var options = Field("options").Split(' ').Where(o => !o.StartsWith("root=", StringComparison.Ordinal) && o != "ro");
                 said.Append($"index={(path.Contains("rescue", StringComparison.Ordinal) ? 1 : 0)}\nkernel=\"/boot{Field("linux")}\"\nargs=\"ro {string.Join(' ', options)}\"\n"
-                    + $"root=\"/dev/mapper/rocky-root\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\n");
+                    + $"root=\"UUID={SimMachine.RootUuid}\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\n");
             }
             return new Result(said.ToString());
         }
@@ -331,7 +331,7 @@ public sealed partial class SimCommands
                     case "mount" when args is ["-o", var o, "/sysroot"] && o.Split(',').Contains("remount") && o.Split(',').Contains("rw"): return At("", "rw");
                     case "mount" when args is ["-o", var o, "/"] && o.Contains("rw", StringComparison.Ordinal):
                         return new Result("", 32, "mount: /: mount point not mounted or bad option.\n");
-                    case "mount": return new Result($"/dev/mapper/rocky-root on /sysroot type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
+                    case "mount": return new Result($"/dev/vda4 on /sysroot type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
                     case "chroot" when args is ["/sysroot", ..]: return At("", "chroot");
                     case "passwd":
                         if (!Has("chroot")) return new Result("", 1, "sh: passwd: command not found\n");
@@ -360,7 +360,7 @@ public sealed partial class SimCommands
                 switch (command)
                 {
                     case "mount" when args is ["-o", var o, "/"] && o.Split(',').Contains("remount") && o.Split(',').Contains("rw"): return At("", "rw");
-                    case "mount": return new Result($"/dev/mapper/rocky-root on / type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
+                    case "mount": return new Result($"/dev/vda4 on / type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
                     case "passwd":
                         return !Has("rw") ? new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1)
                             : At("New password: \n", "pw1");
