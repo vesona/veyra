@@ -222,12 +222,16 @@ public sealed partial class SimCommands
         string Said(string why) => why.EndsWith(".", StringComparison.Ordinal) && !why.Contains("can't find", StringComparison.Ordinal) ? why + more : why;
         string? type = null, options = null;
         var rest = new List<string>();
-        var all = false;
+        bool all = false, verbose = false;
+        void With(string option) => options = options is null ? option : $"{options},{option}";
+        args = OneByOne(args, "otLUTO");
         for (var i = 0; i < args.Count; i++)
-            if (args[i] is "-t" && i + 1 < args.Count) type = args[++i];
-            else if (args[i] is "-o" && i + 1 < args.Count) options = args[++i];
+            if (args[i] is "-t" or "--types" && i + 1 < args.Count) type = args[++i];
+            else if (args[i] is "-o" or "--options" && i + 1 < args.Count) With(args[++i]);
+            else if (args[i] is "-r" or "--read-only") With("ro");
+            else if (args[i] is "-w" or "--rw" or "--read-write") With("rw");
             else if (args[i] is "-a" or "--all") all = true;
-            else if (args[i] is "-v" or "--verbose") continue;
+            else if (args[i] is "-v" or "--verbose") verbose = true;
             else if (args[i] is "-U" && i + 1 < args.Count) rest.Add("UUID=" + args[++i]);
             else if (args[i] is "-L" && i + 1 < args.Count) rest.Add("LABEL=" + args[++i]);
             else rest.Add(args[i]);
@@ -237,15 +241,25 @@ public sealed partial class SimCommands
         if (all)
         {
             var errors = new StringBuilder(string.Concat(UnreadableLines(listed).Select(n => $"mount: {table}: parse error at line {n} -- ignored\n")));
-            var failed = false;
-            foreach (var each in SimMachine.ReadFstab(listed).Where(e => !SimMachine.SystemEntry(e) && e.Type is not ("swap" or "autofs") && !e.Has("noauto") && OfType(e.Type, type)))
+            var (output, hint) = (new StringBuilder(), FstabHint());
+            var (worked, failed) = (0, 0);
+            foreach (var each in SimMachine.ReadFstab(listed))
             {
-                var alreadyThere = each.IsShare && machine.NetworkMounts().Any(m => m.Target == each.Folder.TrimEnd('/'));
-                if (alreadyThere) continue;
-                if (machine.MountEntry(each) is { } why && !each.Has("nofail")) { errors.Append(Said(why) + "\n"); failed = true; }
+                void Tell(string what) { if (verbose) output.Append($"{each.Folder,-25}: {what}\n"); }
+                if (each.Folder == "/" || each.Type is "swap" or "autofs" || each.Has("noauto") || !OfType(each.Type, type)) { Tell("ignored"); continue; }
+                if (SimMachine.SystemEntry(each) || IsMounted(each)) { Tell("already mounted"); continue; }
+                var why = machine.MountEntry(each);
+                output.Append(hint);
+                hint = "";
+                if (why is null) { worked++; Tell("successfully mounted"); }
+                // "nofail" only keeps a disk that is missing from counting as a mistake.
+                else if (each.Has("nofail")) worked++;
+                else { errors.Append(Said(why) + "\n"); failed++; }
             }
-            return new Result("", failed ? 32 : 0, errors.ToString());
+            // 64 says that some of them worked.
+            return new Result(output.ToString(), failed == 0 ? 0 : worked == 0 ? 32 : 64, errors.ToString());
         }
+        string Done(string what, string where) => verbose ? $"mount: {what} mounted on {where}.\n" : "";
         if (options?.Split(',').Contains("remount") == true && rest is [.., var mounted])
             return machine.Remount(Full(mounted), options) is { } unchanged ? Fail(Said(unchanged), 32) : new Result("");
         if (rest is [var one])
@@ -254,17 +268,39 @@ public sealed partial class SimCommands
             var entry = SimMachine.ReadFstab(listed).LastOrDefault(e => e.Folder == full || e.Spec == one || (disks.Resolve(e.Spec) is { Length: > 0 } d && d == disks.Resolve(full)));
             if (entry is null) return Fail($"mount: {one}: can't find in /etc/fstab.");
             var there = machine.Mounted().Count;
-            return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32) : new Result("", 0, machine.Mounted().Count > there ? FstabHint() : "");
+            return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32)
+                : new Result(Done(disks.Resolve(entry.Spec) is { Length: > 0 } from ? DiskSet.PathOf(from) : entry.Spec, entry.Folder), 0, machine.Mounted().Count > there ? FstabHint() : "");
         }
         if (rest is not [var source, var target]) return Fail("mount: bad usage\nTry 'mount --help' for more information.");
         var folder = Full(target);
         // "server:/folder" is a share. A device path may hold a ":" too, but begins with "/".
         var isShare = type is "nfs" or "nfs4" || type is null && !source.StartsWith('/') && source.Contains(':');
-        if (isShare) return machine.MountNfs(source, folder, options ?? "defaults") is { } refused ? Fail(refused, 32) : new Result("");
+        if (isShare) return machine.MountNfs(source, folder, options ?? "defaults") is { } refused ? Fail(refused, 32) : new Result(Done(source, folder));
         var spec = source.Contains('=') ? source : Full(source);
         if (machine.Files.GetValueOrDefault(folder) is not { IsDirectory: true }) return Fail($"mount: {target}: mount point does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
         if (disks.Resolve(spec) is not { Length: > 0 } device) return Fail($"mount: {target}: special device {source} does not exist.\n       dmesg(1) may have more information after failed mount system call.", 32);
-        return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(Said(error), 32) : new Result("");
+        return machine.MountEntry(new(spec, folder, type ?? "auto", options ?? "defaults")) is { } error ? Fail(Said(error), 32) : new Result(Done(DiskSet.PathOf(device), folder));
+
+        bool IsMounted(SimMachine.FstabEntry each) => each.IsShare ? machine.NetworkMounts().Any(m => m.Target == each.Folder.TrimEnd('/'))
+            : disks.Resolve(each.Spec) is { Length: > 0 } its && machine.Mounted().Any(m => m.Device == its && m.Folder == each.Folder);
+    }
+
+    // "-av" is "-a -v", and "-oro" is "-o ro": letters written together, where those in "takesValue" have something behind them.
+    private static List<string> OneByOne(List<string> args, string takesValue)
+    {
+        var apart = new List<string>();
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] is not ['-', not '-', _, ..]) { apart.Add(args[i]); continue; }
+            for (var j = 1; j < args[i].Length; j++)
+            {
+                apart.Add("-" + args[i][j]);
+                if (!takesValue.Contains(args[i][j])) continue;
+                if (j + 1 < args[i].Length) apart.Add(args[i][(j + 1)..]);
+                break;
+            }
+        }
+        return apart;
     }
 
     private Result ExamUmount(List<string> args)

@@ -143,7 +143,7 @@ public sealed partial class SimCommands
             : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : "");
         // -Z puts the SELinux context before each name.
         var labels = has('Z') && machine.IsRhcsa;
-        if (!has('l'))
+        if (!has('l') && !(has('n') && machine.IsRhcsa))
         {
             var contexts = labels ? entries.Select(e => machine.ContextOf(e.Path).Length).DefaultIfEmpty(0).Max() : 0;
             var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path).PadLeft(contexts)} " : "") + Marked(e)).ToList();
@@ -155,13 +155,15 @@ public sealed partial class SimCommands
             text.Append($"total {rows.Sum(r => r.File.Link is not null ? 0 : r.File.IsDirectory ? 4 : (Bytes(r.File) + 4095) / 4096 * 4)}\n");
         var sizes = rows.Select(r => has('h') ? Human(Bytes(r.File)) : Bytes(r.File).ToString(CultureInfo.InvariantCulture)).ToList();
         var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
-        var owners = rows.Select(r => r.File.Owner.Length).DefaultIfEmpty(1).Max();
-        var groups = rows.Select(r => r.File.Group.Length).DefaultIfEmpty(1).Max();
+        // -n shows the numbers of the owner and the group.
+        string Who(string name) => has('n') && machine.IsRhcsa ? Id(name).ToString(CultureInfo.InvariantCulture) : name;
+        var owners = rows.Select(r => Who(r.File.Owner).Length).DefaultIfEmpty(1).Max();
+        var groups = rows.Select(r => Who(r.File.Group).Length).DefaultIfEmpty(1).Max();
         var labelWidth = labels ? rows.Select(r => machine.ContextOf(r.Path).Length).DefaultIfEmpty(0).Max() : 0;
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {file.Owner.PadRight(owners)} {file.Group.PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

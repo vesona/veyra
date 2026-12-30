@@ -83,7 +83,8 @@ public sealed class SimRhcsaShareTests
         Works(shell, "mkdir /srv/docs /data", "mkfs.xfs /dev/vdb");
         Works(shell, "echo 'serverb:/shares/none /srv/docs nfs defaults 0 0' >> /etc/fstab", "echo '/dev/vdb /data xfs defaults 0 0' >> /etc/fstab");
         SimCommands.Result result = shell.Run("mount -a");
-        result.Code.Should().Be(32);
+        // 64: one line failed and another worked.
+        result.Code.Should().Be(64);
         result.Error.Should().Be("mount.nfs: mounting serverb:/shares/none failed, reason given by server: No such file or directory\n");
         Works(shell, "findmnt -n -o SOURCE /data").Should().Be("/dev/vdb\n");
     }
