@@ -218,8 +218,9 @@ public sealed partial class SimMachine
             case RhcsaCatalog.Restored:
                 return FilesUnder("/root/restore").Where(f => !f.Value.IsDirectory).ToList() is [var one_] && one_.Key.EndsWith("/settings.ini", StringComparison.Ordinal) && one_.Value.Content == OldSettings;
             case RhcsaCatalog.LinesEnding:
-                return Files.ContainsKey(args["path"]) && TextLines(args["path"]).Order(StringComparer.Ordinal)
-                    .SequenceEqual(TextLines(args["source"]).Where(l => l.EndsWith(args["ending"], StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+                // A line another task may add later, named by how it starts, counts on neither side.
+                IEnumerable<string> Counted(string from) => TextLines(from).Where(l => !args.TryGetValue("later", out var later) || !l.StartsWith(later, StringComparison.Ordinal)).Order(StringComparer.Ordinal);
+                return Files.ContainsKey(args["path"]) && Counted(args["path"]).SequenceEqual(Counted(args["source"]).Where(l => l.EndsWith(args["ending"], StringComparison.Ordinal)));
             case RhcsaCatalog.LinkTo:
                 return Files.TryGetValue(args["path"], out var link) && link.Link is not null
                     && Plain(args["path"]) is { } reached && Files.TryGetValue(args["target"], out var aim) && ReferenceEquals(reached, aim);
@@ -269,7 +270,7 @@ public sealed partial class SimMachine
                 var allowed = still.Sshd("allowusers", Learner, "");
                 return (allowed.Length == 0 || allowed.Split(' ').Any(n => n.Split('@')[0] == Learner))
                     && !still.Sshd("denyusers", Learner, "").Split(' ').Contains(Learner)
-                    && (still.Sshd("passwordauthentication", Learner, "yes") == "yes" || still.Sshd("pubkeyauthentication", Learner, "yes") == "yes");
+                    && (still.SshTakes("password", Learner) || still.SshTakes("publickey", Learner) || still.SshTakes("publickey,password", Learner));
             case RhcsaCatalog.PathTypes:
                 return Runnable("/usr/local/bin/pathinfo")
                     && new[] { ("/etc", "directory"), ("/etc/hostname", "file"), ("/no/such/thing", "missing"), ("/var/log", "directory") }

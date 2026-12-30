@@ -202,6 +202,9 @@ public static partial class RhcsaCatalog
             Restored => """
                 test "$(find /root/restore -type f | wc -l)" = 1 && f=$(find /root/restore -name settings.ini) && test -n "$f" && test "$(cat "$f")" = "$(printf "%s\n" "[release]" version=4.0 cache=/var/cache/webshop)"
                 """,
+            LinesEnding when args.ContainsKey("later") => """
+                test -f {path} && test "$(grep -v "^{later}" {path} | sort)" = "$(grep "{ending}$" {source} | grep -v "^{later}" | sort)"
+                """,
             LinesEnding => """
                 test "$(sort {path})" = "$(grep "{ending}$" {source} | sort)"
                 """,
