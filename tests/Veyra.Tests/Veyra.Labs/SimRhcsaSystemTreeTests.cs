@@ -105,4 +105,12 @@ public sealed class SimRhcsaSystemTreeTests
         Root("matchpathcon /mnt/disk /mnt/disk/file /tmp/a").Should().Be("/mnt/disk\tsystem_u:object_r:mnt_t:s0\n/mnt/disk/file\t<<none>>\n/tmp/a\t<<none>>\n");
         Root("semanage fcontext -a -t httpd_sys_content_t '/mnt/disk(/.*)?'; restorecon -R /mnt/disk; ls -Z /mnt/disk").Should().Be("unconfined_u:object_r:httpd_sys_content_t:s0 file\n");
     }
+
+    [Theory]
+    [InlineData("mkfs.xfs -qf /dev/vdb; mkfs.xfs -qfL two /dev/vdb; blkid -s LABEL -o value /dev/vdb", "two\n")]
+    [InlineData("mkfs.ext4 -qFLdata /dev/vdb; blkid -s LABEL -o value /dev/vdb", "data\n")]
+    [InlineData("mkfs -t ext4 -n /dev/vdb > /dev/null 2>&1; mkfs.xfs -N /dev/vdb > /dev/null; blkid /dev/vdb; echo $?", "2\n")]
+    [InlineData("mkfs.xfs -y /dev/vdb 2>&1 | head -1; mkfs.ext4 -y /dev/vdb 2>&1 | head -1; blkid /dev/vdb; echo $?", "mkfs.xfs: invalid option -- 'y'\nmkfs.ext4: invalid option -- 'y'\n2\n")]
+    [InlineData("dnf -y -q install tree; dnf -y -q install tree; dnf -y -q remove tree", "\nInstalled:\n  tree-2.1.0-8.el10.x86_64\n\n\nRemoved:\n  tree-2.1.0-8.el10.x86_64\n\n")]
+    public void Options_of_mkfs_and_dnf_are_read_as_on_the_real_server(string line, string answer) => Root("rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-10", line).Should().Be(answer);
 }

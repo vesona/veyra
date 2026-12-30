@@ -75,7 +75,7 @@ public sealed partial class SimCommands
 
     private string? MountedAt(string device) => machine.Mounted().LastOrDefault(m => m.Device == device).Folder;
 
-    private void Format(DiskSet disks, string device, string type, string label)
+    private void Format(DiskSet disks, string device, string type, string label, bool pretend = false)
     {
         // A filesystem on the whole disk takes the place of its partitions.
         if (disks.FindDisk(device) is { } disk) disk.Clear(disks);
@@ -83,6 +83,7 @@ public sealed partial class SimCommands
         var mib = disks.Size(device) / DiskSet.MiB;
         var sig = new DiskSet.Signature { Type = type, Uuid = disks.NewUuid(type), Label = label, SizeMiB = mib, SmallBlocks = IsExt(type) && mib < 512 };
         disks.Signatures[device] = sig;
+        if (pretend) return;
         machine.WriteDisks(disks);
         if (type != "swap") machine.PutOnVolume(sig.Uuid, "", "");
         if (IsExt(type)) machine.PutOnVolume(sig.Uuid, "lost+found/", "");
@@ -93,18 +94,30 @@ public sealed partial class SimCommands
         var disks = machine.ReadDisks();
         var type = command.Length > 4 ? command[5..] : "ext2";
         var label = "";
-        bool force = false, quiet = false;
+        bool force = false, quiet = false, pretend = false;
         string? named = null;
+        if (command == "mkfs" && args.IndexOf("-t") is >= 0 and var at && at + 1 < args.Count)
+        {
+            type = args[at + 1];
+            args.RemoveRange(at, 2);
+        }
+        var (alone, valued) = MkfsLetters(type);
+        args = [.. args.SelectMany(a => Parted(a, valued))];
         for (var i = 0; i < args.Count; i++)
-            if (args[i] is "-t" && i + 1 < args.Count && command == "mkfs") type = args[++i];
-            else if (args[i] is "-L" && type == "vfat")
-                return Fail("mkfs.vfat: invalid option -- 'L'\nUsage: mkfs.vfat [OPTIONS] TARGET [BLOCKS]\n  -n LABEL        Set volume name to LABEL (up to 11 characters long)\nmkfs.fat 4.2 (2021-01-31)");
-            else if (args[i] is "-L" or "-n" && i + 1 < args.Count) label = args[++i];
-            else if (args[i] is "-f" or "-F" && type != "vfat") force = true;
-            else if (args[i] is "-F" or "-b" or "-m" or "-i" or "-s" or "-d" or "-l" or "-O" or "-E" && i + 1 < args.Count) i++;
-            else if (args[i] is "-q") quiet = true;
-            else if (args[i] is "-I" && type == "vfat") force = true;
-            else if (!args[i].StartsWith('-')) named = args[i];
+        {
+            if (args[i] is not ['-', var letter])
+            {
+                if (!args[i].StartsWith('-')) named ??= args[i];
+                continue;
+            }
+            if (!(alone + valued).Contains(letter)) return MkfsRefuses(type, letter, withoutValue: false);
+            if (valued.Contains(letter) && ++i == args.Count) return MkfsRefuses(type, letter, withoutValue: true);
+            if (letter == (type is "vfat" or "fat" ? 'n' : 'L')) label = args[i];
+            force |= letter == (type switch { "xfs" => 'f', "vfat" or "fat" => 'I', _ => 'F' });
+            quiet |= letter == 'q';
+            // These two show what would be made, and make nothing.
+            pretend |= letter == (type switch { "xfs" => 'N', "vfat" or "fat" => ' ', _ => 'n' });
+        }
         // Two names for one program.
         if (type == "fat") type = "vfat";
         if (type is not ("xfs" or "ext4" or "ext3" or "ext2" or "vfat")) return Fail($"mkfs: failed to execute mkfs.{type}: No such file or directory");
@@ -147,8 +160,10 @@ public sealed partial class SimCommands
                 warning = $"Warning: label too long; will be truncated to '{label}'\n";
             }
             if (type == "vfat" && label.Any(char.IsAsciiLetterLower)) warning = "mkfs.fat: Warning: lowercase labels might not work properly on some systems\n";
-            Format(disks, device, type, label);
-            return new Result(type switch { "vfat" => "mkfs.fat 4.2 (2021-01-31)\n", _ when quiet => "", "xfs" => XfsMade(named, disks.Size(device)), _ => intro + ExtMade(disks, device) }, 0, warning);
+            Format(disks, device, type, label, pretend);
+            var made = type switch { "vfat" => "mkfs.fat 4.2 (2021-01-31)\n", _ when quiet => "", "xfs" => XfsMade(named, disks.Size(device), !pretend), _ => intro + ExtMade(disks, device) };
+            if (pretend && IsExt(type) && !quiet) made = made[..(made.IndexOf("\nAllocating", StringComparison.Ordinal) + 1)];
+            return new Result(made, 0, warning);
         }
         // mke2fs asks before it writes over something, but only when somebody can answer.
         if (IsExt(type) && !force && (old is not null || table is not null) && stdin.Length == 0)
@@ -164,6 +179,15 @@ public sealed partial class SimCommands
             return new Result("");
         }
         return Make();
+    }
+
+    // Letters may stand together, and a value right behind its letter: -qf, -Ldata.
+    private static IEnumerable<string> Parted(string word, string valued)
+    {
+        if (word.Length < 3 || word[0] != '-' || word[1] == '-') return [word];
+        var letters = word[1..].TakeWhile(c => !valued.Contains(c)).Count();
+        var parts = word[1..].Take(letters + 1).Select(c => $"-{c}");
+        return letters + 2 < word.Length ? parts.Append(word[(letters + 2)..]) : parts;
     }
 
     private static string XfsMade(string named, long bytes, bool made = true)
