@@ -10,6 +10,8 @@ internal sealed class Proc
     public int Pid, Parent = 1, Nice, Job;
     public string User = "root", Comm = "", Args = "", Tty = "?", Unit = "", State = "S", Script = "";
     public double Cpu;
+    /// <summary>Whether it runs in the foreground of the terminal, which only ps and what it is piped to do here.</summary>
+    public bool Front;
     public int Kib = 3200;
     public DateTime Started, Ends = DateTime.MaxValue;
 }
@@ -295,35 +297,45 @@ public sealed partial class SimCommands
         return null;
     }
 
-    private Result RhcsaKill(List<string> args, string user)
+    // Bash has its own kill, which knows jobs. "sudo kill", xargs and /usr/bin/kill run the program, which knows names of programs.
+    private Result RhcsaKill(List<string> args, string user, bool program)
     {
         if (args is ["-l" or "-L", .. var names]) return SignalList(names);
+        Result NoSignal(string name) => Fail(program ? $"kill: invalid signal name or number: {name}" : $"bash: kill: {name}: invalid signal specification");
         var signal = 15;
         if (args.Count > 1 && args[0] is "-s" or "-n" or "--signal")
         {
-            if (SignalNumber(args[1]) is not { } named) return Fail($"bash: kill: {args[1]}: invalid signal specification");
+            if (SignalNumber(args[1]) is not { } named) return NoSignal(args[1]);
             (signal, args) = (named, args[2..]);
         }
         else if (args.Count > 0 && args[0].Length > 1 && args[0][0] == '-' && args[0] != "--")
         {
-            if (SignalNumber(args[0][1..]) is not { } named) return Fail($"bash: kill: {args[0][1..]}: invalid signal specification");
+            if (SignalNumber(args[0][1..]) is not { } named) return NoSignal(args[0][1..]);
             (signal, args) = (named, args[1..]);
         }
         if (args is ["--", ..]) args = args[1..];
-        if (args.Count == 0) return Fail("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", 2);
+        if (args.Count == 0) return program ? Fail("kill: not enough arguments") : Fail("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", 2);
         var errors = new StringBuilder();
         var notices = new StringBuilder();
+        void Say(string text) => errors.Append(program ? "kill: " : "bash: kill: ").Append(text).Append('\n');
         foreach (var target in args)
         {
-            Proc? process;
-            if (target.StartsWith('%'))
+            List<Proc> chosen;
+            if (int.TryParse(target, out var pid))
             {
-                process = FindJob(target);
-                if (process is null) { errors.Append($"bash: kill: {target}: no such job\n"); continue; }
+                chosen = machine.Procs().Where(p => p.Pid == pid).ToList();
+                if (chosen.Count == 0) { Say(program ? $"sending signal to {pid} failed: No such process" : $"({pid}) - No such process"); continue; }
             }
-            else if (!int.TryParse(target, out var pid)) { errors.Append($"bash: kill: {target}: arguments must be process or job IDs\n"); continue; }
-            else if ((process = machine.Procs().FirstOrDefault(p => p.Pid == pid)) is null) { errors.Append($"bash: kill: ({pid}) - No such process\n"); continue; }
-            if (Deliver(process, signal, user, notices) is { } why) errors.Append($"bash: kill: ({process.Pid}) - {why}\n");
+            else if (program)
+            {
+                chosen = machine.Procs().Where(p => p.Comm == target).ToList();
+                if (chosen.Count == 0) { Say($"cannot find process \"{target}\""); continue; }
+            }
+            else if (!target.StartsWith('%')) { Say($"{target}: arguments must be process or job IDs"); continue; }
+            else if (FindJob(target) is { } job) chosen = [job];
+            else { Say($"{target}: no such job"); continue; }
+            foreach (var process in chosen)
+                if (Deliver(process, signal, user, notices) is { } why) Say(program ? $"sending signal to {process.Pid} failed: {why}" : $"({process.Pid}) - {why}");
         }
         return new Result(notices.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }

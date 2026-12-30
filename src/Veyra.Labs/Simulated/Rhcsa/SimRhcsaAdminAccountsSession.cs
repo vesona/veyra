@@ -249,7 +249,7 @@ public sealed partial class SimCommands
             (_underSudo, _sudoGiven) = (true, given);
             try
             {
-                var ran = Execute(rest, input, target);
+                var ran = Execute(AsProgram(rest), input, target);
                 // sudo itself says that it cannot find a program, also one that may not be run, and ends with 1.
                 var missing = ran.Code is 126 or 127 && ran.Error.TrimEnd('\n') is var why
                     && (why.EndsWith($"{command}: command not found", StringComparison.Ordinal) || why == $"bash: {command}: Permission denied");

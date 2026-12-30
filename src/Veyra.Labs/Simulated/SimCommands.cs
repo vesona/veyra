@@ -172,6 +172,9 @@ public sealed partial class SimCommands(SimMachine start)
             or "install" or "ln" or "mkdir" or "printf" or "restorecon" or "rm" or "set" or "sleep" or "test" or "touch" or "true" or "umask"
         && !command.Any(t => t is { Operator: true, Text: "|" });
 
+    // What stands behind the command that is running now. A real shell has started it too, so ps lists it.
+    private IEnumerable<Token> _downThePipe = [];
+
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {
         var errors = "";
@@ -180,6 +183,7 @@ public sealed partial class SimCommands(SimMachine start)
         for (var i = 0; i <= tokens.Count; i++)
         {
             if (i < tokens.Count && tokens[i] is not { Operator: true, Text: "|" }) continue;
+            _downThePipe = tokens.Skip(i + 1);
             result = Stage(tokens.GetRange(start, i - start), stdin, user, piped: i < tokens.Count);
             if (result.Mixed is { } mixed) result = result with { Mixed = errors + mixed };
             errors += result.Error;
@@ -189,11 +193,18 @@ public sealed partial class SimCommands(SimMachine start)
         return result with { Error = errors };
     }
 
+    // Whether the command being run was named with its folder. That runs the program where the shell has one of its own.
+    private bool _byPath;
+
+    // What sudo and xargs start is never part of the shell.
+    private List<string> AsProgram(List<string> words) => machine.IsRhcsa && words[0] == "kill" ? ["/usr/bin/kill", .. words.Skip(1)] : words;
+
     /// <summary>Runs one command, its words already filled in. This switch is where a command's name leads to its code.</summary>
     private Result Execute(List<string> args, string stdin, string user)
     {
         if (args.Count == 0) return new Result("");
         var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
+        _byPath = command != args[0];
         var rest = args.Skip(1).ToList();
         if (command is "cp" or "mv" or "install" && rest is not ["--help"] && TakePlacing(command, rest, user) is { } misplaced) return misplaced;
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
@@ -379,7 +390,7 @@ public sealed partial class SimCommands(SimMachine start)
         if (!machine.UserExists(runAs)) return Fail($"sudo: unknown user {runAs}");
         // Only the learner is in the sudo group.
         if (user is not ("root" or SimMachine.Learner)) return Fail($"{user} is not in the sudoers file.");
-        return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(rest, stdin, runAs);
+        return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(AsProgram(rest), stdin, runAs);
     }
 
     private static Result Sleep(List<string> rest)

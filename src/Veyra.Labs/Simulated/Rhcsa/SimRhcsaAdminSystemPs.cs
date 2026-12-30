@@ -12,7 +12,7 @@ public sealed partial class SimCommands
 
     private static string One(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
 
-    private static string Stat(Proc p) => p.State + (p.Nice > 0 ? "N" : p.Nice < 0 ? "<" : "") + (p.Pid == 1 || p.Unit.Length > 0 ? "s" : "") + (p.Tty != "?" && p.Pid != SimMachine.LoginShell && p.Args.StartsWith("ps", StringComparison.Ordinal) ? "+" : "");
+    private static string Stat(Proc p) => p.State + (p.Nice > 0 ? "N" : p.Nice < 0 ? "<" : "") + (p.Pid == 1 || p.Unit.Length > 0 ? "s" : "") + (p.Front ? "+" : "");
 
     private string CpuTime(Proc p)
     {
@@ -47,6 +47,26 @@ public sealed partial class SimCommands
         "unit" => ("UNIT", false, p => p.Unit.Length > 0 ? p.Unit : "-"),
         _ => null,
     };
+
+    // The programs that read what ps writes run beside it, as in "ps aux | grep sshd".
+    private List<Proc> DownThePipe(string user, Proc ps)
+    {
+        var found = new List<Proc>();
+        var words = new List<string>();
+        var file = false;
+        foreach (var token in _downThePipe.Append(new Token("|", true)))
+        {
+            // The word behind ">" is a file.
+            if (!token.Operator && !file) words.Add(token.Text);
+            file = token.Operator && token.Text != "|";
+            if (token is not { Operator: true, Text: "|" } || words.Count == 0) continue;
+            if (_aliases.TryGetValue(words[0], out var alias)) words[0] = alias;
+            if (!ShellBuiltins.Contains(words[0]))
+                found.Add(new Proc { Pid = ps.Pid + found.Count + 1, Parent = ps.Parent, User = user, Comm = words[0].Split(' ')[0], Args = string.Join(' ', words), Tty = ps.Tty, Started = ps.Started, Kib = 2400, Front = true });
+            words.Clear();
+        }
+        return found;
+    }
 
     private Result RhcsaPs(List<string> args, string user)
     {
@@ -103,9 +123,9 @@ public sealed partial class SimCommands
         var self = new Proc
         {
             Pid = 2990, Parent = SimMachine.LoginShell, User = user, Comm = "ps", Args = "ps" + string.Concat(args.Select(x => " " + x)), Tty = "pts/0",
-            State = "R", Started = machine.Now, Kib = 3600,
+            State = "R", Started = machine.Now, Kib = 3600, Front = true,
         };
-        List<Proc> all = [.. machine.Procs(), self];
+        List<Proc> all = [.. machine.Procs(), self, .. DownThePipe(user, self)];
         IEnumerable<Proc> chosen = all;
         var selected = pids is not null || users is not null || commands is not null;
         if (selected) chosen = all.Where(p => (pids?.Contains($"{p.Pid}") ?? false) || (users?.Contains(p.User) ?? false) || (commands?.Contains(p.Comm) ?? false));
@@ -150,23 +170,29 @@ public sealed partial class SimCommands
         else
         {
             string[] names = userFormat ? ["user", "pid", "%cpu", "%mem", "vsz", "rss", "tty", "stat", "start", "time", "command"]
-                : longFormat ? ["s", "uid", "pid", "ppid", "pri", "ni", "tty", "time", "cmd"]
+                : longFormat ? ["f", "s", "uid", "pid", "ppid", "%cpu", "pri", "ni", "addr", "wchan", "tty", "time", "comm"]
                 : fullFormat ? ["user", "pid", "ppid", "%cpu", "start", "tty", "time", "cmd"]
-                : bsdAll || bsdNoTty ? ["pid", "tty", "stat", "time", "command"] : ["pid", "tty", "time", "cmd"];
+                : bsdAll || bsdNoTty ? ["pid", "tty", "stat", "time", "command"] : ["pid", "tty", "time", "comm"];
             // "ps aux" writes the time a program has used as minutes and seconds, "ps -ef" with the hours.
             var minutes = userFormat || bsdAll || bsdNoTty;
             foreach (var name in names)
             {
-                var column = Column(name)!.Value;
+                var column = name switch
+                {
+                    "f" => ("F", true, p => p.User == "root" ? "4" : "0"),
+                    "addr" => ("ADDR SZ", true, p => $"- {p.Kib * 3 / 4,5}"),
+                    "wchan" => ("WCHAN", false, p => p.State == "R" ? "-" : p.Comm switch { "bash" => "do_wai", "sleep" => "hrtime", _ => "do_epo" }),
+                    _ => Column(name)!.Value,
+                };
                 if (fullFormat && name == "user") column.Header = "UID";
-                if (fullFormat && name == "%cpu") column = ("C", true, p => $"{(int)p.Cpu}");
+                if ((fullFormat || longFormat) && !userFormat && name == "%cpu") column = ("C", true, p => $"{(int)p.Cpu}");
                 if (fullFormat && name == "start") column.Header = "STIME";
                 if (longFormat && !userFormat && name == "pri") column = ("PRI", true, p => $"{80 + p.Nice}");
-                if (longFormat && !userFormat && name == "cmd") column.Value = p => p.Comm;
-                if (name is "cmd" or "command" && column.Header != "CMD" && !userFormat && !bsdAll && !bsdNoTty) column.Header = "CMD";
+                if (longFormat && fullFormat && name == "comm") column.Value = p => p.Args;
+                if (name is "comm" or "command" && column.Header != "CMD" && !userFormat && !bsdAll && !bsdNoTty) column.Header = "CMD";
                 if (minutes && name == "time") column.Value = p => CpuTime(p).Split(':') is [var h, var m, var sec] ? $"{int.Parse(h, CultureInfo.InvariantCulture) * 60 + int.Parse(m, CultureInfo.InvariantCulture)}:{sec}" : "0:00";
                 columns.Add(column);
-                least.Add(fullFormat && name == "%cpu" ? 2 : name == "time" && minutes ? 6 : LeastWidth(name));
+                least.Add(name == "%cpu" && column.Header == "C" ? 2 : name == "wchan" ? 6 : name == "comm" ? 0 : name == "time" && minutes ? 6 : LeastWidth(name));
             }
         }
         var table = rows.Select(p => columns.Select(c => c.Value(p)).ToList()).ToList();

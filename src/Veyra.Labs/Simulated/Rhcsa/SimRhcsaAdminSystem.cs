@@ -152,7 +152,7 @@ public sealed partial class SimCommands
         "top" => RhcsaTop(args, user),
         "pgrep" or "pkill" => RhcsaPgrep(command, args, user),
         "pidof" => RhcsaPidof(args),
-        "kill" => RhcsaKill(args, user),
+        "kill" => RhcsaKill(args, user, program: _byPath),
         "killall" => RhcsaKillall(args, user),
         "nice" => Nice(args, stdin, user),
         "renice" => Renice(args, user),

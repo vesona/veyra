@@ -113,4 +113,20 @@ public sealed class SimRhcsaSystemTreeTests
     [InlineData("mkfs.xfs -y /dev/vdb 2>&1 | head -1; mkfs.ext4 -y /dev/vdb 2>&1 | head -1; blkid /dev/vdb; echo $?", "mkfs.xfs: invalid option -- 'y'\nmkfs.ext4: invalid option -- 'y'\n2\n")]
     [InlineData("dnf -y -q install tree; dnf -y -q install tree; dnf -y -q remove tree", "\nInstalled:\n  tree-2.1.0-8.el10.x86_64\n\n\nRemoved:\n  tree-2.1.0-8.el10.x86_64\n\n")]
     public void Options_of_mkfs_and_dnf_are_read_as_on_the_real_server(string line, string answer) => Root("rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-10", line).Should().Be(answer);
+
+    [Fact]
+    public void Ps_lists_what_it_is_piped_to_and_kill_as_a_program_speaks_for_itself()
+    {
+        SimCommands shell = new(_lab.Machine);
+        string Learner(string line) => shell.Run(line, "student") is var r ? r.Output + r.Error : "";
+        Learner("ps -ef | grep crond > /tmp/x; cut -c53- /tmp/x").Should().Be("/usr/sbin/crond -n\ngrep --color=auto crond\n");
+        Learner("ps | tail -n 2").Should().MatchRegex(@"\A +\d+ pts/0    00:00:00 ps\n +\d+ pts/0    00:00:00 tail\n\z");
+        Learner("ps -l").Should().StartWith("F S   UID     PID    PPID  C PRI  NI ADDR SZ WCHAN  TTY          TIME CMD\n").And.Contain(" 80   0 - ").And.EndWith(" ps\n");
+        Learner("echo 99999 | xargs kill; echo $?").Should().Be("123\nkill: sending signal to 99999 failed: No such process\n");
+        Learner("kill 99999").Should().Be("bash: kill: (99999) - No such process\n");
+        Learner("sleep 600 &");
+        Learner("/usr/bin/kill %1").Should().Be("kill: cannot find process \"%1\"\n");
+        Learner("jobs").Should().Contain("Running").And.Contain("sleep 600");
+        Learner("sudo kill sleep; jobs").Should().NotContain("Running");
+    }
 }
