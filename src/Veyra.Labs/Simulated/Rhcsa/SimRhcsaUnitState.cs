@@ -22,7 +22,7 @@ public sealed partial class SimMachine
         "dnf-makecache.timer", "fstrim.timer", "logrotate.timer",
     };
 
-    internal static string PresetOf(string unit) => PresetOn.Contains(unit) ? "enabled" : "disabled";
+    internal static string PresetOf(string unit) => PresetOn.Contains(unit) || OtherUnits.GetValueOrDefault(unit)?.FileState == "enabled" ? "enabled" : "disabled";
 
     // ---- the text of a unit --------------------------------------------------------------------
 
@@ -106,15 +106,17 @@ public sealed partial class SimMachine
     /// <summary>The two words systemctl uses for a unit's state, such as "active" and "running".</summary>
     internal (string Active, string Sub) UnitStateOf(string unit)
     {
+        if (UnitFileOf(unit) is null && OtherUnits.TryGetValue(unit, out var other)) return IsOtherUnitActive(unit) ? ("active", other.Sub.Length > 0 ? other.Sub : "active") : ("inactive", "dead");
         if (IsUnitActive(unit))
-            return ("active", unit.EndsWith(".timer", StringComparison.Ordinal) ? (NextElapse(unit, Now) is null ? "elapsed" : "waiting") : unit.EndsWith(".mount", StringComparison.Ordinal) ? "mounted"
+            return ("active", unit.EndsWith(".timer", StringComparison.Ordinal) ? (NextElapse(unit, Now) is null ? "elapsed" : "waiting") : unit.EndsWith(".mount", StringComparison.Ordinal) ? "mounted" : IsSwapUnit(unit) ? "active"
                 : UnitFileOf(unit)?.StartsWith(UnitFolder, StringComparison.Ordinal) == true && UnitSettingsOf(unit).GetValueOrDefault("Type") == "oneshot" ? "exited" : "running");
         if (LastEnd(unit)?.Result.StartsWith(AutoRestart, StringComparison.Ordinal) == true) return ("activating", "auto-restart");
         return IsUnitFailed(unit) ? ("failed", "failed") : ("inactive", "dead");
     }
 
     /// <summary>What is-enabled says: "static" is a unit without an [Install] section, which something else starts.</summary>
-    internal string UnitFileStateOf(string unit) => IsUnitMasked(unit) ? "masked" : KernelMounts.ContainsKey(unit) ? "static" : UnitFileOf(unit) is not { } path ? "not-found"
+    internal string UnitFileStateOf(string unit) => IsUnitMasked(unit) ? "masked" : KernelMounts.ContainsKey(unit) ? "static"
+        : UnitFileOf(unit) is not { } path ? OtherUnits.TryGetValue(unit, out var other) && other.FileState.Length > 0 ? other.FileState : "not-found"
         : path.StartsWith(GeneratedUnits, StringComparison.Ordinal) ? "generated" : IsUnitEnabled(unit) ? "enabled" : HasInstallSection(path) ? "disabled" : "static";
 
     private bool HasInstallSection(string path) => Text(path).Split('\n').Select(l => l.Trim())
@@ -122,7 +124,9 @@ public sealed partial class SimMachine
 
     internal string DescriptionOf(string unit) => UnitSettingsOf(unit).GetValueOrDefault("Description") is { Length: > 0 } text ? text
         : KernelMounts.TryGetValue(unit, out var kernel) ? kernel.Description
-        : unit.EndsWith(".mount", StringComparison.Ordinal) && MountPlace(unit).Where is { Length: > 0 } folder ? folder : unit;
+        : OtherUnits.TryGetValue(unit, out var other) ? other.Description
+        : unit.EndsWith(".mount", StringComparison.Ordinal) && MountPlace(unit).Where is { Length: > 0 } folder ? folder
+        : IsSwapUnit(unit) && SwapPlace(unit) is { Length: > 0 } swap ? swap : unit;
 
     // "sshd.service - OpenSSH server daemon", as the journal and status name a unit.
     internal string NamedUnit(string unit) => DescriptionOf(unit) is var text && text == unit ? unit : $"{unit} - {text}";

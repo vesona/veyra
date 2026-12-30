@@ -56,8 +56,11 @@ public sealed partial class SimCommands
         var quiet = options.ContainsKey("q") || options.ContainsKey("quiet");
         if (RescueVerb(words, trusted ? "root" : user) is { } switched) return quiet ? switched with { Output = "" } : switched;
         if (!SystemctlVerbs.Contains(verb)) return Fail($"Unknown command verb '{verb}'{(Closest(verb, SystemctlVerbs) is { } near ? $", did you mean '{near}'?" : ".")}");
+        if (type == "help") return new Result("Available unit types:\nservice\nmount\nswap\nsocket\ntarget\ndevice\nautomount\ntimer\npath\nslice\nscope\n");
+        if (type.Split(',').FirstOrDefault(t => t.Length > 0 && !UnitTypes.Contains("." + t)) is { } odd) return Fail($"Unknown unit type or load state '{odd}'.\nUse -t help to see a list of allowed values.");
         switch (verb)
         {
+            case "list-sockets": return ListSockets();
             case "list-units": return ListUnits(asked, type, state, all);
             case "list-unit-files": return ListUnitFiles(asked, type, state);
             case "list-dependencies": return ListDependencies(asked.Count > 0 ? UnitName(asked[0]) : "default.target", options.ContainsKey("reverse"));
@@ -78,7 +81,7 @@ public sealed partial class SimCommands
         {
             case "isolate" or "set-default":
                 var target = asked[0].Contains('.') ? asked[0] : asked[0] + ".target";
-                if (IsTarget(target, out _) || target == "default.target") return TargetVerb(words, user);
+                if (IsTarget(target) || target == "default.target") return TargetVerb(words, user);
                 return verb == "set-default" ? Fail($"Failed to set default target: Unit {target} does not exist")
                     : Fail($"Failed to start {target}: Operation refused, unit may not be isolated.\nSee system logs and 'systemctl status {target}' for details.", 4);
             case "daemon-reload": machine.ReadUnitsAgain(); return new Result("");
@@ -131,7 +134,8 @@ public sealed partial class SimCommands
     private Result ListUnits(List<string> patterns, string type, string state, bool all)
     {
         var rows = new List<(string Mark, string[] Cells)>();
-        foreach (var unit in InListOrder(machine.UnitNamesOnDisk().Concat(machine.UnitsMountedByHand()).Where(u => Asked(u, patterns, type) && machine.IsUnitLoaded(u))))
+        foreach (var unit in InListOrder(machine.UnitNamesOnDisk().Concat(machine.UnitsMountedByHand()).Where(machine.IsUnitLoaded)
+            .Concat(SimMachine.OtherUnits.Keys.Where(machine.IsOtherUnitActive)).Where(u => Asked(u, patterns, type))))
         {
             var (active, sub) = machine.UnitStateOf(unit);
             if (state.Length > 0 ? !state.Split(',').Any(s => s == active || s == sub || s == "loaded") : !all && active == "inactive") continue;
@@ -151,11 +155,12 @@ public sealed partial class SimCommands
 
     private Result ListUnitFiles(List<string> patterns, string type, string state)
     {
-        var rows = InListOrder(machine.UnitNamesOnDisk().Concat(SimMachine.KernelMountUnits).Concat(MaskedUnits()).Distinct().Where(u => Asked(u, patterns, type)))
+        var rows = InListOrder(machine.UnitNamesOnDisk().Concat(SimMachine.KernelMountUnits)
+            .Concat(SimMachine.OtherUnits.Where(u => u.Value.FileState.Length > 0).Select(u => u.Key)).Concat(MaskedUnits()).Distinct().Where(u => Asked(u, patterns, type)))
             .Select(u => (Unit: u, State: machine.UnitFileStateOf(u))).Where(r => state.Length == 0 || state.Split(',').Contains(r.State)).ToList();
         var (first, second) = (rows.Select(r => r.Unit.Length).Append(9).Max(), rows.Select(r => r.State.Length).Append(5).Max());
         var text = new StringBuilder($"{"UNIT FILE".PadRight(first)} {"STATE".PadRight(second)} PRESET\n");
-        foreach (var (unit, is_) in rows) text.Append($"{unit.PadRight(first)} {is_.PadRight(second)} {(is_ is "static" or "generated" ? "-" : SimMachine.PresetOf(unit))}\n");
+        foreach (var (unit, is_) in rows) text.Append($"{unit.PadRight(first)} {is_.PadRight(second)} {(is_ is "static" or "generated" or "alias" ? "-" : SimMachine.PresetOf(unit))}\n");
         return new Result(text.Append($"\n{rows.Count} unit files listed.\n").ToString(), rows.Count == 0 && patterns.Count > 0 ? 1 : 0);
     }
 
@@ -196,21 +201,16 @@ public sealed partial class SimCommands
         foreach (var name in names)
         {
             var there = machine.UnitFileOf(name) is not null || machine.IsUnitMasked(name) || verb != "is-enabled" && machine.IsUnitActive(name);
-            var known = IsTarget(name, out var reached);
-            var said = verb == "is-enabled" ? (known ? "static" : machine.UnitFileStateOf(name)) : known ? (reached ? "active" : "inactive") : there ? machine.UnitStateOf(name).Active : "inactive";
+            var known = SimMachine.OtherUnits.ContainsKey(name);
+            var said = verb == "is-enabled" ? machine.UnitFileStateOf(name) : known || there ? machine.UnitStateOf(name).Active : "inactive";
             text.Append(said).Append('\n');
-            yes |= said is "enabled" or "static" or "generated" || said == (verb == "is-failed" ? "failed" : "active");
+            yes |= said is "enabled" or "static" or "generated" or "indirect" or "alias" || said == (verb == "is-failed" ? "failed" : "active");
             missing |= !there && !known;
         }
         return new Result(text.ToString(), yes ? 0 : missing ? 4 : verb == "is-active" ? 3 : 1);
     }
 
-    // The targets a running server has reached.
-    private bool IsTarget(string name, out bool reached)
-    {
-        reached = name == machine.DefaultTargetName || name is "basic.target" or "getty.target" or "local-fs.target" or "multi-user.target" or "network.target" or "sysinit.target" or "timers.target";
-        return reached || name.EndsWith(".target", StringComparison.Ordinal) && BootLab.Targets.Contains(name);
-    }
+    private static bool IsTarget(string name) => name.EndsWith(".target", StringComparison.Ordinal) && SimMachine.OtherUnits.ContainsKey(name);
 
     private Result CatUnits(List<string> names)
     {
@@ -280,16 +280,10 @@ public sealed partial class SimCommands
         var code = 0;
         foreach (var name in names)
         {
-            if (IsTarget(name, out var reached))
-            {
-                said.Add($"{(reached ? "●" : "○")} {name}\n     Loaded: loaded (/usr/lib/systemd/system/{name}; static)\n     Active: {(reached ? "active since " + SystemdTime(machine.ReadTime("/run/veyra/boot-time", machine.Now)) : "inactive (dead)")}\n");
-                if (!reached) code = 3;
-                continue;
-            }
-            if ((machine.UnitFileOf(name) ?? (machine.IsUnitActive(name) ? SimMachine.MountSource(name) : null)) is not { } path) { errors.Append($"Unit {name} could not be found.\n"); code = 4; continue; }
+            if ((machine.UnitFileOf(name) ?? (machine.IsUnitActive(name) ? SimMachine.MountSource(name) : SimMachine.OtherUnits.ContainsKey(name) ? SimMachine.VendorUnits + name : null)) is not { } path) { errors.Append($"Unit {name} could not be found.\n"); code = 4; continue; }
             if (machine.UnitChangedOnDisk(name)) errors.Append(ChangedOnDisk(name));
             said.Add(OneStatus(name, path, user, int.TryParse(lines, out var n) ? n : 10));
-            if (!machine.IsUnitActive(name) && code == 0) code = 3;
+            if (machine.UnitStateOf(name).Active != "active" && code == 0) code = 3;
         }
         return new Result(string.Join('\n', said), code, errors.ToString());
     }
@@ -306,7 +300,9 @@ public sealed partial class SimCommands
         text.Append(masked ? $"masked (Reason: Unit {name} is masked.)\n" : refused ? $"bad-setting (Reason: Unit {name} {SimMachine.BadSettingEnding})\n"
             : fileState switch
             {
-                "not-found" => $"loaded ({path})\n",
+                "not-found" when SimMachine.OtherUnits.ContainsKey(name) => "loaded\n",
+                "not-found" => SimMachine.IsSwapUnit(name) ? "loaded\n" : $"loaded ({path})\n",
+                "generated" when SimMachine.OtherUnits.ContainsKey(name) => $"loaded ({SimMachine.GeneratedUnits}{name}; generated)\n",
                 "generated" => "loaded (/etc/fstab; generated)\n",
                 _ => $"loaded ({path}; {fileState}{(fileState == "static" ? "" : $"; preset: {SimMachine.PresetOf(name)}")})\n",
             });
@@ -314,7 +310,7 @@ public sealed partial class SimCommands
             text.Append($"    Drop-In: {folder.Key}\n             └─{string.Join(", ", folder.Select(f => f[(f.LastIndexOf('/') + 1)..]))}\n");
         var result = end?.Result[(end.Result.IndexOf(':') + 1)..] ?? "";
         var since = on ? machine.UnitSince(name) : end?.At;
-        text.Append($"     Active: {active}{(active == "failed" ? "" : $" ({sub})")}{(active is "failed" or "activating" ? $" (Result: {result})" : "")}");
+        text.Append($"     Active: {active}{(active == "failed" || sub == active ? "" : $" ({sub})")}{(active is "failed" or "activating" ? $" (Result: {result})" : "")}");
         text.Append(since is { } at ? $" since {SystemdTime(at)}; {Ago(machine.Now - at)} ago\n" : "\n");
         var service = name.EndsWith(".service", StringComparison.Ordinal);
         var settings = machine.UnitSettingsOf(name);
@@ -327,6 +323,9 @@ public sealed partial class SimCommands
             var next = on ? machine.NextElapse(name, machine.Now) : null;
             text.Append($"    Trigger: {(next is { } n ? $"{SystemdTime(n)}; {Ago(n - machine.Now)} left" : "n/a")}\n   Triggers: ● {machine.TimerTarget(name)}\n");
         }
+        if (SimMachine.OtherUnits.GetValueOrDefault(name) is { Listens.Length: > 0 } socket)
+            text.Append(socket.Activates.Length > 0 ? $"   Triggers: ● {socket.Activates}\n" : "").Append($"     Listen: {string.Join("\n             ", socket.Listens)}\n");
+        if (SimMachine.IsSwapUnit(name)) text.Append($"       What: {machine.SwapPlace(name)}\n");
         if (name.EndsWith(".mount", StringComparison.Ordinal) && machine.MountPlace(name) is var place) text.Append($"      Where: {place.Where}\n       What: {place.What}\n");
         if (settings.GetValueOrDefault("Documentation") is { Length: > 0 } documents)
             text.Append($"       Docs: {string.Join("\n             ", documents.Split(' ', StringSplitOptions.RemoveEmptyEntries))}\n");
@@ -372,7 +371,7 @@ public sealed partial class SimCommands
         {
             var on = machine.IsUnitActive(name);
             if (verb is "start" or "restart" && machine.IsFstabUnit(name)) { machine.WatchFstabFolders(name); continue; }
-            if (IsTarget(name, out _)) continue;
+            if (IsTarget(name)) continue;
             if (machine.UnitFileOf(name) is null || machine.IsUnitMasked(name) && verb != "stop")
             {
                 var masked = machine.IsUnitMasked(name);
@@ -419,7 +418,7 @@ public sealed partial class SimCommands
         var acts = verb switch { "enable" or "reenable" => "enable", _ => verb };
         if (verb is "enable" or "disable" or "reenable")
         {
-            if (names.FirstOrDefault(n => machine.UnitFileOf(n) is null && !IsTarget(n, out _)) is { } missing) return Fail($"Failed to {acts} unit: Unit {missing} does not exist");
+            if (names.FirstOrDefault(n => machine.UnitFileOf(n) is null && !IsTarget(n)) is { } missing) return Fail($"Failed to {acts} unit: Unit {missing} does not exist");
             if (acts == "enable" && names.FirstOrDefault(machine.IsGenerated) is { } made) return Fail($"Failed to enable unit: Unit {machine.UnitFileOf(made)} is transient or generated");
             if (acts == "enable" && names.FirstOrDefault(machine.IsUnitMasked) is { } hidden) return Fail($"Failed to enable unit: Unit {SimMachine.UnitFolder}{hidden} is masked");
         }
@@ -456,7 +455,7 @@ public sealed partial class SimCommands
             }
         }
         machine.ReadUnitsAgain();
-        if (verb is "enable" or "disable" && names.All(n => machine.UnitFileStateOf(n) is "static" or "generated") && !names.Any(n => IsTarget(n, out _))) said.Append(NoInstallSection);
+        if (verb is "enable" or "disable" && names.All(n => machine.UnitFileStateOf(n) is "static" or "generated") && !names.Any(n => IsTarget(n))) said.Append(NoInstallSection);
         if (!now || verb is "mask" or "unmask") return new Result("", 0, said.ToString());
         var ran = RunUnits(verb == "disable" ? "stop" : "start", names);
         return ran with { Error = said + ran.Error };

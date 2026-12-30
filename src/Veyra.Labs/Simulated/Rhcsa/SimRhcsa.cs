@@ -181,7 +181,7 @@ public sealed partial class SimMachine
     }
 
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys
-        .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0)
+        .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0 && !Files[p].IsDirectory)
             || p.StartsWith(GeneratedUnits, StringComparison.Ordinal)
             || (p.StartsWith(LocalUnits, StringComparison.Ordinal) && p.IndexOf('/', LocalUnits.Length) < 0 && !Files[p].IsDirectory)
             || (p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.IndexOf('/', UnitFolder.Length) < 0 && Files[p].Link is null && !Files[p].IsDirectory))
@@ -227,13 +227,13 @@ public sealed partial class SimMachine
         }
         var oneshot = UnitSettingsOf(name).GetValueOrDefault("Type") == "oneshot";
         Files.Remove(EndedUnits + name);
-        var mount = name.EndsWith(".mount", StringComparison.Ordinal);
-        if (mount ? !LacksDevice(name) : IsSlowToStart(name)) Note("systemd[1]", $"{(mount ? "Mounting" : "Starting")} {NamedUnit(name)}...", 6, name);
+        var (mount, swap) = (name.EndsWith(".mount", StringComparison.Ordinal), IsSwapUnit(name));
+        if (mount || swap ? !LacksDevice(name) : IsSlowToStart(name)) Note("systemd[1]", $"{(mount ? "Mounting" : swap ? "Activating swap" : "Starting")} {NamedUnit(name)}...", 6, name);
         var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
         if (error is null)
         {
             Put(ActiveUnits + name, Now.ToString("s", CultureInfo.InvariantCulture) + "\n");
-            if (!oneshot) Note("systemd[1]", $"{(mount ? "Mounted" : "Started")} {NamedUnit(name)}.", 6, name);
+            if (!oneshot) Note("systemd[1]", $"{(mount ? "Mounted" : swap ? "Activated swap" : "Started")} {NamedUnit(name)}.", 6, name);
             error = StartedSystem(name);
             if (error is null)
             {
@@ -261,14 +261,14 @@ public sealed partial class SimMachine
     {
         if (!IsUnitActive(name)) return;
         var (named, pid) = (NamedUnit(name), Procs().FirstOrDefault(p => p.Unit == name)?.Pid ?? 0);
-        var mount = name.EndsWith(".mount", StringComparison.Ordinal);
-        if (mount || name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"{(mount ? "Unmounting" : "Stopping")} {named}...", 6, name);
+        var (mount, swap) = (name.EndsWith(".mount", StringComparison.Ordinal), IsSwapUnit(name));
+        if (mount || swap || name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"{(mount ? "Unmounting" : swap ? "Deactivating swap" : "Stopping")} {named}...", 6, name);
         EndUnit(name, "success", pid);
         StoppedStorage(name);
         StoppedNetwork(name);
         StoppedAdmin(name);
         Note("systemd[1]", $"{name}: Deactivated successfully.", 6, name);
-        Note("systemd[1]", $"{(mount ? "Unmounted" : "Stopped")} {named}.", 6, name);
+        Note("systemd[1]", $"{(mount ? "Unmounted" : swap ? "Deactivated swap" : "Stopped")} {named}.", 6, name);
     }
 
     // ---- grading -------------------------------------------------------------------------------

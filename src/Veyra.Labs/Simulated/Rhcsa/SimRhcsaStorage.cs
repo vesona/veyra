@@ -246,7 +246,11 @@ public sealed partial class SimMachine
 
     internal List<string> ActiveSwap() => [.. (Files.GetValueOrDefault(Swaps)?.Content ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)];
 
-    internal void SaveSwap(IEnumerable<string> devices) => Put(Swaps, string.Concat(devices.Select(d => d + "\n")));
+    internal void SaveSwap(IEnumerable<string> devices)
+    {
+        Put(Swaps, string.Concat(devices.Select(d => d + "\n")));
+        NoteSwapUnits(byHand: true);
+    }
 
     private void BootStorage()
     {
@@ -268,10 +272,8 @@ public sealed partial class SimMachine
             if (entry.Type == "swap")
             {
                 // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
-                if (entry.Has("nofail")) continue;
-                Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
-                Log("mount", error);
-                Log("systemd[1]", "Dependency failed for Swaps.");
+                NoteFailedMount(UnitPath(DevicePath(entry.Spec)) + ".swap", entry, error);
+                if (!entry.Has("nofail")) Log("systemd[1]", "Dependency failed for swap.target - Swaps.");
                 continue;
             }
             NoteFailedMount(MountUnitName(entry.Folder), entry, error);

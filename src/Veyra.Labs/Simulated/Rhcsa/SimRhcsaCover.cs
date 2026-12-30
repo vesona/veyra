@@ -177,7 +177,7 @@ public sealed partial class SimCommands
             _ => "",
         };
         if (words is ["is-active", var asked] && asked.EndsWith(".target", StringComparison.Ordinal))
-            return machine.IsTargetActive(asked) || !machine.InRescue && TargetList().Output.Contains($" {asked} ", StringComparison.Ordinal) ? new Result("active\n") : new Result("inactive\n", 3);
+            return machine.IsOtherUnitActive(asked) ? new Result("active\n") : new Result("inactive\n", 3);
         if (user != "root" || target.Length == 0) return null;
         if (machine.InRescue && BootLab.Targets.Contains(target)) return LeaveRescue(target);
         if (!machine.AtConsole || target is not ("rescue.target" or "emergency.target")) return null;
@@ -189,12 +189,4 @@ public sealed partial class SimCommands
     // The shell of a repair target is a service of its own.
     private (string Unit, string Description)? RescueShell() => !machine.InRescue ? null
         : machine.IsTargetActive("emergency.target") ? ("emergency.service", "Emergency Shell") : ("rescue.service", "Rescue Shell");
-
-    private string RescueTargets()
-    {
-        (string Name, string Description)[] targets = machine.IsTargetActive("emergency.target") ? [("emergency.target", "Emergency Mode")]
-            : [("local-fs-pre.target", "Preparation for Local File Systems"), ("local-fs.target", "Local File Systems"), ("rescue.target", "Rescue Mode"),
-                ("swap.target", "Swaps"), ("sysinit.target", "System Initialization")];
-        return "  UNIT                LOAD   ACTIVE SUB    DESCRIPTION\n" + string.Concat(targets.Select(t => $"  {t.Name,-19} loaded active active {t.Description}\n"));
-    }
 }

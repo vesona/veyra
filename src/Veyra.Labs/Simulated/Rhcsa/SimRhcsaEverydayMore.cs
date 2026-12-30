@@ -26,7 +26,6 @@ public sealed partial class SimCommands
         "shutdown" => Scheduled(args, user),
         "systemctl" when args.Contains("show") => UnitProperties(args),
         "systemctl" when args.Contains("daemon-reload") && user == "root" => ReadFstabAgain(),
-        "systemctl" when args.Contains("list-units") && (args.Contains("--type=target") || args.Contains("target")) => TargetList(),
         _ => null,
     };
 
@@ -179,18 +178,5 @@ public sealed partial class SimCommands
         var value = args.Contains("--value");
         var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
         return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));
-    }
-
-    private Result TargetList()
-    {
-        if (machine.InRescue) return new Result(RescueTargets());
-        var targets = new List<(string Name, string Description)>
-        {
-            ("basic.target", "Basic System"), ("getty.target", "Login Prompts"), ("local-fs.target", "Local File Systems"),
-            ("multi-user.target", "Multi-User System"), ("network.target", "Network"), ("sysinit.target", "System Initialization"), ("timers.target", "Timer Units"),
-        };
-        if (machine.DefaultTargetName == "graphical.target") targets.Insert(1, ("graphical.target", "Graphical Interface"));
-        return new Result("  UNIT              LOAD   ACTIVE SUB    DESCRIPTION\n"
-            + string.Concat(targets.Select(t => $"  {t.Name,-17} loaded active active {t.Description}\n")));
     }
 }

@@ -129,4 +129,31 @@ public sealed class SimRhcsaSystemTreeTests
         Learner("jobs").Should().Contain("Running").And.Contain("sleep 600");
         Learner("sudo kill sleep; jobs").Should().NotContain("Running");
     }
+
+    [Fact]
+    public void Swap_has_a_unit_from_fstab_or_one_named_after_its_device()
+    {
+        Root("mkswap /dev/vdb; swapon /dev/vdb; systemctl list-units -t swap | grep -c vdb").Should().EndWith("\n1\n");
+        Root("systemctl status dev-vdb.swap").Should().Contain("Loaded: loaded\n     Active: active since").And.Contain("What: /dev/vdb\n");
+        Root("swapoff /dev/vdb; systemctl status dev-vdb.swap").Should().Be("Unit dev-vdb.swap could not be found.\n");
+        Root("echo '/dev/vdb none swap defaults 0 0' >> /etc/fstab; echo 'UUID=1234 none swap defaults 0 0' >> /etc/fstab; systemctl daemon-reload; systemctl is-active dev-vdb.swap").Should().Be("inactive\n");
+        Root("systemctl start dev-vdb.swap; swapon --show=NAME --noheadings; systemctl is-active dev-vdb.swap").Should().Be("/dev/vda3\n/dev/vdb\nactive\n");
+        Root("systemctl stop dev-vdb.swap; swapon --show=NAME --noheadings").Should().Be("/dev/vda3\n");
+        Root(@"systemctl start 'dev-disk-by\x2duuid-1234.swap'").Should().Be("A dependency job for dev-disk-by\\x2duuid-1234.swap failed. See 'journalctl -xe' for details.\n");
+        Root("wipefs -qa /dev/vdb; systemctl start dev-vdb.swap").Should().Be("Job failed. See \"journalctl -xe\" for details.\n");
+        Root("systemctl --failed").Should().Contain("● dev-vdb.swap loaded failed failed /dev/vdb");
+    }
+
+    [Theory]
+    [InlineData("systemctl list-units -t socket", "  dbus.socket                     loaded active running   D-Bus System Message Bus Socket\n")]
+    [InlineData("systemctl list-units --type=target", "  multi-user.target        loaded active active Multi-User System\n")]
+    [InlineData("systemctl list-units --type=target", "22 loaded units listed. Pass --all to see loaded but inactive units, too.\n")]
+    [InlineData("systemctl list-units -t slice", "  user.slice                  loaded active active User and Session Slice\n")]
+    [InlineData("systemctl list-units -t nosuch", "Unknown unit type or load state 'nosuch'.\nUse -t help to see a list of allowed values.\n")]
+    [InlineData("systemctl list-sockets", "/run/dbus/system_bus_socket                dbus.socket                     dbus-broker.service\n")]
+    [InlineData("systemctl list-unit-files -t target", "ctrl-alt-del.target           alias    -\n")]
+    [InlineData("systemctl status multi-user.target", "● multi-user.target - Multi-User System\n     Loaded: loaded (/usr/lib/systemd/system/multi-user.target; indirect; preset: disabled)\n     Active: active since")]
+    [InlineData("systemctl status graphical.target; echo $?", "     Active: inactive (dead)\n")]
+    [InlineData("systemctl is-active sockets.target dbus.socket graphical.target", "active\nactive\ninactive\n")]
+    public void Systemctl_lists_the_units_that_are_no_services(string line, string answer) => Root(line).Should().Contain(answer);
 }
