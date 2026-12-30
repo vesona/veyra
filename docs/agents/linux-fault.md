@@ -15,7 +15,8 @@ and a rule for its output. Then make the simulator answer that command.
 
 **Files of the learner's own** need no engine change: the operation `install_home_file` (`path`, `text`) puts a file in
 their home folder, and the checks `home_path_exists`, `home_path_gone` and `home_file_has_line` (`path`, `line`) read it
-(`Environments/PracticeFiles.cs`).
+(`Environments/PracticeFiles.cs`). `install_home_database` (`path`, `sql`) puts an SQLite database there, on the simulated
+server only. `home_sql_fast` checks that a query gives the right `answer` in at most `most` of SQLite's own steps.
 
 **In Veyra Labs afterwards**
 

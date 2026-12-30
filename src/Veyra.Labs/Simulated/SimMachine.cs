@@ -287,6 +287,10 @@ public sealed partial class SimMachine
             case OperationCatalog.InstallHomeFile:
                 PutInHome(a["path"], a["text"]);
                 break;
+            case OperationCatalog.InstallHomeDatabase:
+                var made = (SimSqlite.Engine ?? throw new InvalidOperationException("The host supplies no database engine.")).Run("", [], [a["sql"]], "");
+                PutInHome(a["path"], made.Saved ?? throw new InvalidOperationException($"The database could not be made: {made.Error}"));
+                break;
             case OperationCatalog.InstallService:
                 Put(LabService.ProgramPath, LabService.Program);
                 Put(LabService.ConfigPath, LabService.Config(int.Parse(a["port"])), "root", LabService.User, "640");

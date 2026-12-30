@@ -157,7 +157,7 @@ public static partial class OperationCatalog
             InstallReport => ReportScript(),
             UnitSetting => UnitSettingScript(a["setting"]),
             InstallHomeFile => HomeFileScript(step),
-            BootDataDisk or BootTarget or RouteNetwork or InstallBoard or InstallTeamGit => throw new InvalidDataException("This problem runs on the simulated server only."),
+            BootDataDisk or BootTarget or RouteNetwork or InstallBoard or InstallTeamGit or InstallHomeDatabase => throw new InvalidDataException("This problem runs on the simulated server only."),
             _ => AccessScript(step) ?? FamilyScript(step),
         };
     }
