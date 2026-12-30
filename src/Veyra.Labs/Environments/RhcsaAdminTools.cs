@@ -262,11 +262,13 @@ public static partial class RhcsaCatalog
             PathUsage => """
                 out=$(/usr/local/bin/pathinfo 2>/dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/pathinfo 2>&1 | grep -qix "usage: pathinfo PATH"
                 """,
+            // "home" and "studen" stand in /etc/passwd too, but not as names of accounts.
             UsersChecked => """
-                printf "%s\n" student absent1 root studen absent2 > /var/tmp/check-names; test -x /usr/local/bin/check-users && test "$(/usr/local/bin/check-users /var/tmp/check-names)" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "studen: missing" "absent2: missing")"
+                f=$(mktemp) && printf "%s\n" student absent1 root studen home > $f && test -x /usr/local/bin/check-users && o=$(/usr/local/bin/check-users $f); rm -f $f; test "$o" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "studen: missing" "home: missing")"
                 """,
+            // Two accounts more, of which one only has "bash" in its description, and the name of the host is not written into the script.
             SysReport => """
-                test -x /usr/local/bin/sysreport && useradd -s /bin/bash extra1 && echo x > /etc/extra1.conf && { echo old report > /root/sysreport.txt; /usr/local/bin/sysreport >/dev/null; want=$(printf "%s\n" "host: $(hostname)" "shells: $(grep -c "bash$" /etc/passwd)" "confs: $(find /etc -maxdepth 1 -name "*.conf" ! -type d | wc -l)"); got=$(cat /root/sysreport.txt); userdel -r extra1; rm -f /etc/extra1.conf; test "$got" = "$want"; }
+                { userdel -r extra1; userdel -r extra2; } 2>/dev/null; test -x /usr/local/bin/sysreport && ! grep -q "host: $(hostname)" /usr/local/bin/sysreport && useradd -s /bin/bash extra1 && useradd -s /sbin/nologin -c bash extra2 && echo x > /etc/extra1.conf && { echo old report > /root/sysreport.txt; /usr/local/bin/sysreport >/dev/null; want=$(printf "%s\n" "host: $(hostname)" "shells: $(grep -c "bash$" /etc/passwd)" "confs: $(find /etc -maxdepth 1 -name "*.conf" ! -type d | wc -l)"); got=$(cat /root/sysreport.txt); userdel -r extra1; userdel -r extra2; rm -f /etc/extra1.conf; test "$got" = "$want"; }
                 """,
             _ => null,
         };

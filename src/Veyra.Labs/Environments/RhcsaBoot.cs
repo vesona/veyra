@@ -21,9 +21,11 @@ public static partial class RhcsaCatalog
         // Run after a restart, so answering at all means it started. It must not be waiting in rescue or emergency.
         "rhcsa_systems_boots" => "! systemctl is-active -q emergency.target && ! systemctl is-active -q rescue.target",
         "rhcsa_systems_default_target" => $"test \"$(systemctl get-default)\" = {args["target"]}",
-        "rhcsa_systems_grub_timeout" => $"grep -qE \"^ *set timeout={args["seconds"]}$\" /boot/grub2/grub.cfg && grep -qE \"^GRUB_TIMEOUT=\\\"?{args["seconds"]}\\\"?$\" /etc/default/grub",
+        // The file is a piece of shell, and grub2-mkconfig reads it as one.
+        "rhcsa_systems_grub_timeout" => $"grep -qE \"^ *set timeout={args["seconds"]}$\" /boot/grub2/grub.cfg && ( . /etc/default/grub && test \"$GRUB_TIMEOUT\" = {args["seconds"]} )",
         "rhcsa_systems_kernel_arg" => $"! grubby --info=ALL | awk \"/^kernel=/{{r=/rescue/}} /^args=/ && !r\" | grep -vqw -- {args["arg"]}",
-        "rhcsa_systems_no_kernel_arg" => $"! grubby --info=ALL | grep ^args= | grep -qw -- {args["arg"]}",
+        // "later=yes": nor a kernel that is installed later, which takes its options from /etc/kernel/cmdline.
+        "rhcsa_systems_no_kernel_arg" => $"! grubby --info=ALL | grep ^args= | grep -qw -- {args["arg"]}" + (args.ContainsKey("later") ? $" && ! grep -qsw -- {args["arg"]} /etc/kernel/cmdline" : ""),
         "rhcsa_systems_root_password" =>
             $"echo {args["password"]} | runuser -u nobody -- su -c true root && test \"$(stat -c %C /etc/shadow | cut -d: -f3)\" = shadow_t && test ! -e /.autorelabel"
             + " && test \"$(getenforce)\" = Enforcing && grep -q ^SELINUX=enforcing /etc/selinux/config",

@@ -86,6 +86,8 @@ public sealed partial class SimMachine
     private void SetUpSystem()
     {
         DefineUnit("systemd-journald.service", "Journal Service", enabled: true);
+        // Packaged like the others, but only the rescue target starts it.
+        Put(VendorUnits + "rescue.service", UnitText("rescue.service", "Rescue Shell", ""));
         DefineUnit("rsyslog.service", "System Logging Service", enabled: true);
         DefineUnit("atd.service", "Deferred execution scheduler", enabled: true);
         DefineUnit("chronyd.service", "NTP client/server", enabled: true);

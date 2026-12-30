@@ -71,7 +71,12 @@ public sealed partial class SimMachine
 
     internal IEnumerable<string> EntryPaths() => Files.Keys.Where(p => p.StartsWith(BootEntries, StringComparison.Ordinal) && p.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal);
 
-    internal string GrubValue(string key) => Regex.Match(Files.GetValueOrDefault(GrubDefault)?.Content ?? "", $"^{key}=\"?([^\"\n]*)\"?", RegexOptions.Multiline).Groups[1].Value;
+    /// <summary>A setting of /etc/default/grub as a shell reads it: with either kind of quotes or none, and the last line wins.</summary>
+    internal string GrubValue(string key)
+    {
+        var found = Regex.Matches(Files.GetValueOrDefault(GrubDefault)?.Content ?? "", $"^{key}=(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\\s#]*))", RegexOptions.Multiline);
+        return found.Count == 0 ? "" : string.Concat(found[^1].Groups.Values.Skip(1).Select(g => g.Value));
+    }
 
     /// <summary>What grub2-mkconfig does: the menu from /etc/default/grub, and with the flag the entries' kernel lines too.</summary>
     internal void WriteGrubConfig(bool updateEntries)
@@ -116,6 +121,7 @@ public sealed partial class SimMachine
                 return true;
             case "rhcsa_systems_kernel_arg":
                 SetKernelArgs(EntryPaths().ToList(), had => $"{had} {step.Args["arg"]}");
+                Put(KernelCmdline, $"{Text(KernelCmdline).Trim()} {step.Args["arg"]}\n");
                 return true;
             default:
                 return false;
@@ -129,7 +135,7 @@ public sealed partial class SimMachine
         "rhcsa_systems_grub_timeout" => Regex.IsMatch(Files.GetValueOrDefault(GrubConfig)?.Content ?? "", $"^set timeout={args["seconds"]}$", RegexOptions.Multiline)
             && GrubValue("GRUB_TIMEOUT") == args["seconds"],
         "rhcsa_systems_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => HasArg(p, args["arg"])),
-        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])),
+        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])) && (!args.ContainsKey("later") || !Text(KernelCmdline).Trim().Split(' ').Contains(args["arg"])),
         "rhcsa_systems_root_password" => !Files.ContainsKey(RootLockedFile) && TypeOf("/etc/shadow") == "shadow_t"
             && Regex.IsMatch(Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "", "^SELINUX=enforcing", RegexOptions.Multiline) && PasswordMatches("root", args["password"]),
         _ => null,
@@ -240,14 +246,9 @@ public sealed partial class SimCommands
         {
             var now = had.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
             now.RemoveAll(o => remove.Any(r => r == o || !r.Contains('=') && Key(o) == r));
-            foreach (var arg in add)
-            {
-                // A setting given again replaces its old value, except for consoles, of which there can be several.
-                if (Key(arg) != "console") now.RemoveAll(o => Key(o) == Key(arg));
-                else now.Remove(arg);
-                now.Add(arg);
-            }
-            return string.Join(' ', now);
+            // A setting given again replaces every old value of it, those of several consoles too.
+            now.RemoveAll(o => add.Any(a => Key(a) == Key(o)));
+            return string.Join(' ', now.Concat(add));
         });
         if (named == "ALL") machine.Put("/etc/kernel/cmdline", machine.Files[entries[^1]].Content.Split("options ")[1].Trim() + "\n");
         return new Result("");
@@ -326,7 +327,7 @@ public sealed partial class SimCommands
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
                     return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
                 // The last target named is the one that counts.
-                var target = words.LastOrDefault(w => w is "rescue" or "single" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
+                var target = words.LastOrDefault(w => w is "rescue" or "single" or "s" or "S" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
                 {
                     null => null, "3" => "multi-user.target", "5" => "graphical.target", "emergency" => "emergency.target",
                     var unit when unit.StartsWith("systemd.unit=", StringComparison.Ordinal) => unit["systemd.unit=".Length..],

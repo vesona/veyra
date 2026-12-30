@@ -83,7 +83,7 @@ public static partial class RhcsaCatalog
             "rhcsa_system_unit_on" => $"systemctl is-active --quiet {unit} && systemctl is-enabled --quiet {unit}",
             // With a user, that user's crontab must not start it again either, unless the program itself is gone.
             "rhcsa_system_no_process" => $"! {running} >/dev/null" + (user.Length > 0
-                ? $" && ! {{ test -x /usr/local/bin/{name} && grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | grep -qF {name}; }}" : ""),
+                ? $" && ! {{ test -x \"/usr/local/bin/{name}\" && grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | grep -qF {name}; }}" : ""),
             // One start for each start of the server.
             "rhcsa_system_not_restarted" => $"test -s /var/lib/{name}.starts && ! cut -d\" \" -f1 /var/lib/{name}.starts | sort | uniq -d | grep -q .",
             // A plus sign stands for a blank here and in the next check.

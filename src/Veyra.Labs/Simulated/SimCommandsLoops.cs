@@ -14,7 +14,7 @@ public sealed partial class SimCommands
 
     private Jump _jump;
     private int _loops;
-    // The lines "read" still has to give out. Null outside a loop that was given any.
+    // The lines "read" still has to give out, each with its line end if it has one. Null outside a loop that was given any.
     private Queue<string>? _feed;
     // What IFS was set to in front of the command running now, or null.
     private string? _ifs;
@@ -76,7 +76,13 @@ public sealed partial class SimCommands
         _variables.Clear();
         foreach (var (name, value) in before) _variables[name] = value;
 
-        static Queue<string> Lines(string text) => new(text.Length == 0 ? [] : text.TrimEnd('\n').Split('\n'));
+        static Queue<string> Lines(string text)
+        {
+            var lines = text.Split('\n');
+            Queue<string> feed = new(lines.SkipLast(1).Select(l => l + "\n"));
+            if (lines[^1].Length > 0) feed.Enqueue(lines[^1]);
+            return feed;
+        }
     }
 
     private Result LeaveLoop(Jump jump, string command)
@@ -100,8 +106,9 @@ public sealed partial class SimCommands
         else if (stdin.Length > 0) line = stdin.Split('\n')[0];
         else return Fail("The simulated server cannot wait for typing here. Feed the loop from a file (done < FILE) or a pipe.", 2);
 
-        var ended = line is null;
-        var text = line ?? "";
+        // A last line without a line end is read too, but read then answers no, so the loop does not see it.
+        var ended = line is null || _feed is not null && !line.EndsWith('\n');
+        var text = (line ?? "").TrimEnd('\n');
         if (text.Length > options.Most) text = text[..options.Most];
         if (!raw) text = text.Replace("\\", "", StringComparison.Ordinal);
         List<string> names = args.Count > 0 ? args : ["REPLY"];

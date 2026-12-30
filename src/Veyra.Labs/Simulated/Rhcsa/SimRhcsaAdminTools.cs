@@ -158,7 +158,19 @@ public sealed partial class SimCommands
 
     private Result PracticeStat(List<string> args, string user)
     {
+        args = [.. args.SelectMany(a => a is "-Lc" ? ["-L", "-c"] : a.StartsWith("--format=", StringComparison.Ordinal) ? ["-c", a["--format=".Length..]] : (string[])[a])];
         var at = args.IndexOf("-c");
+        // -L asks about the file that a link leads to, and still prints the name that was given.
+        if (args.RemoveAll(a => a is "-L" or "--dereference") > 0)
+        {
+            at = args.IndexOf("-c");
+            var given = args.Where((a, i) => at < 0 ? !a.StartsWith('-') : i != at && i != at + 1).ToList();
+            var asked = given.Select(n => machine.Files.ContainsKey(Resolve(Full(n), followLast: true))
+                ? at < 0 ? Named(PracticeStat([Resolve(Full(n), followLast: true)], user), n) : PracticeStat(["-c", args[at + 1].Replace("%n", n, StringComparison.Ordinal), Resolve(Full(n), followLast: true)], user)
+                : Fail($"stat: cannot statx '{n}': No such file or directory")).ToList();
+            return new Result(string.Concat(asked.Select(r => r.Output)), asked.Select(r => r.Code).DefaultIfEmpty(1).Max(), string.Concat(asked.Select(r => r.Error)));
+            static Result Named(Result said, string name) => said with { Output = $"  File: {name}\n{said.Output[(said.Output.IndexOf('\n') + 1)..]}" };
+        }
         // %i and %C (the SELinux context) are filled in here; the rest of the format goes on.
         if (at >= 0 && at + 1 < args.Count && (args[at + 1].Contains("%i", StringComparison.Ordinal) || args[at + 1].Contains("%C", StringComparison.Ordinal)))
         {

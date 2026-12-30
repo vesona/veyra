@@ -227,9 +227,12 @@ public sealed partial class SimMachine
         copy.Put("/tmp/vq/small", "0123456789");
         // Exactly 1024 bytes is not bigger than 1024.
         copy.Put("/tmp/vq/edge", new string('a', 1024));
-        var said = copy.RunAs($"{path} /tmp/vq/small /tmp/vq/edge /tmp/vq/big /tmp/vq/none", "root");
+        copy.Put("/tmp/vq/a b", "0123456789");
+        copy.Put("/tmp/vq/link", "");
+        copy.Files["/tmp/vq/link"].Link = "big";
+        var said = copy.RunAs($"{path} /tmp/vq/small /tmp/vq/edge /tmp/vq/big '/tmp/vq/a b' /tmp/vq/link /tmp/vq/none", "root");
         var none = copy.RunAs(path, "root");
-        return said.Code == 0 && said.Output.TrimEnd('\n') == "small: small\nedge: small\nbig: large\nnone: missing" && none.Code == 1 && none.Output.Length == 0;
+        return said.Output.TrimEnd('\n') == "small: small\nedge: small\nbig: large\na b: small\nlink: large\nnone: missing" && none.Code == 1 && none.Output.Length == 0;
     }
 
     private bool ScriptMakesAccounts(string path)
@@ -237,33 +240,36 @@ public sealed partial class SimMachine
         var copy = Scratch();
         if (!copy.TextLines("/etc/group").Any(l => l.StartsWith("trainees:", StringComparison.Ordinal))) return false;
         copy.Put("/tmp/vq", "vqa\nvqb\n");
-        // Run twice: accounts that are already there must not be an error.
+        // One of them is there already and keeps its other group. Run twice: accounts that exist must not be an error.
+        copy.RunAs("useradd -G users vqa", "root");
         if (copy.RunAs($"{path} /tmp/vq", "root").Code != 0 || copy.RunAs($"{path} /tmp/vq", "root").Code != 0) return false;
         return new[] { "vqa", "vqb" }.All(u => copy.RunAs($"id -nG {u}", "root").Output.Trim().Split(' ').Contains("trainees"))
-            && copy.RunAs(path, "root").Code != 0;
+            && new[] { "vqa", "users" }.All(copy.RunAs("id -nG vqa", "root").Output.Trim().Split(' ').Contains) && copy.RunAs(path, "root").Code != 0;
     }
 
     private bool ScriptCopies(string path)
     {
         var copy = Scratch();
         copy.Folder("/tmp/vq/in");
+        copy.Folder("/tmp/vq/none");
         copy.Put("/tmp/vq/in/a.conf", "one\n");
         copy.Put("/tmp/vq/in/b.txt", "two\n");
         copy.Put("/tmp/vq/in/c.conf", "three\n");
         var said = copy.RunAs($"{path} /tmp/vq/in /tmp/vq/out", "root");
         var made = copy.FilesUnder("/tmp/vq/out").Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
         return said.Code == 0 && said.Output.Trim() == "2" && made is ["/tmp/vq/out/a.conf", "/tmp/vq/out/c.conf"]
-            && copy.Text("/tmp/vq/out/c.conf") == "three\n" && copy.RunAs($"{path} /tmp/vq/nowhere /tmp/vq/out2", "root").Code != 0;
+            && copy.Text("/tmp/vq/out/c.conf") == "three\n" && copy.RunAs($"{path} /tmp/vq/none /tmp/vq/out", "root").Output.Trim() == "0"
+            && copy.RunAs($"{path} /tmp/vq/in/b.txt /tmp/vq/out2", "root").Code != 0 && copy.RunAs($"{path} /tmp/vq/nowhere /tmp/vq/out2", "root").Code != 0;
     }
 
     private bool ScriptReportsServices(string path)
     {
         var copy = Scratch();
-        copy.Put("/tmp/vq", "# core\ncrond\n\nvq-none\nsshd\n");
+        copy.Put("/tmp/vq", "# core\nsystemd-journald\n\nrescue\nsshd\n");
         var mixed = copy.RunAs($"{path} /tmp/vq", "root");
-        copy.Put("/tmp/vq", "crond\nsshd\n");
+        copy.Put("/tmp/vq", "systemd-journald\nsshd\n");
         var good = copy.RunAs($"{path} /tmp/vq", "root");
-        return mixed.Output.TrimEnd('\n') == "crond: up\nvq-none: down\nsshd: up" && mixed.Code != 0
-            && good.Output.TrimEnd('\n') == "crond: up\nsshd: up" && good.Code == 0;
+        return mixed.Output.TrimEnd('\n') == "systemd-journald: up\nrescue: down\nsshd: up" && mixed.Code != 0
+            && good.Output.TrimEnd('\n') == "systemd-journald: up\nsshd: up" && good.Code == 0;
     }
 }

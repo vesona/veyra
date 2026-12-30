@@ -11,6 +11,7 @@ public sealed partial class SimMachine
     private const string JournalMeta = "/var/lib/veyralab/journal-meta";
     private const string SyslogAt = "/var/lib/veyralab/syslog-at";
     internal const string BootLine = " kernel: Linux version ";
+    internal const string CommandLine = " kernel: Command line: ";
     private const string KernelStart = "Linux version 6.12.0-124.el10.x86_64";
 
     // The settings are those of Rocky Linux 10.3; the comments are ours.

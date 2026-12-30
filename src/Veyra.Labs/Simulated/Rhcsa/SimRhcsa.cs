@@ -135,6 +135,7 @@ public sealed partial class SimMachine
             // The kernel's own setting wins over the file.
             || KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         Log("kernel", KernelStart);
+        Log("kernel", $"Command line: BOOT_IMAGE=(hd0,gpt2)/vmlinuz-{Kernel} {KernelArgs()}");
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();

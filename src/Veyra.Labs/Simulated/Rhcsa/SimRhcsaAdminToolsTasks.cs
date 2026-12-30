@@ -287,15 +287,16 @@ public sealed partial class SimMachine
                 return Runnable("/usr/local/bin/pathinfo") && RunAs("/usr/local/bin/pathinfo", "root") is { Code: 2 } usage
                     && usage.Output.Trim().Length == 0 && usage.Error.Split('\n').Contains("usage: pathinfo PATH", StringComparer.OrdinalIgnoreCase);
             case RhcsaCatalog.UsersChecked:
-                // "studen" is only part of a name, so a loose search in /etc/passwd does not pass.
-                Put("/var/tmp/check-names", "student\nabsent1\nroot\nstuden\nabsent2\n");
-                return Runnable("/usr/local/bin/check-users") && RunAs("/usr/local/bin/check-users /var/tmp/check-names", "root").Output
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())
-                    .SequenceEqual(["student: present", "absent1: missing", "root: present", "studen: missing", "absent2: missing"]);
+                // "studen" is only part of a name and "home" only of a path, so a loose search in /etc/passwd does not pass.
+                var tried = Scratch();
+                tried.Put("/tmp/vq", "student\nabsent1\nroot\nstuden\nhome\n");
+                return Runnable("/usr/local/bin/check-users") && tried.RunAs("/usr/local/bin/check-users /tmp/vq", "root").Output.TrimEnd('\n')
+                    == "student: present\nabsent1: missing\nroot: present\nstuden: missing\nhome: missing";
             case RhcsaCatalog.SysReport:
                 if (!Runnable("/usr/local/bin/sysreport")) return false;
                 // Numbers that change, so a script with them written in does not pass.
                 RunAs("useradd -s /bin/bash extra1", "root");
+                RunAs("useradd -s /sbin/nologin -c bash extra2", "root");
                 Put("/etc/extra1.conf", "x\n");
                 Put("/etc/hostname", "checkhost\n");
                 Rename("checkhost");

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -102,9 +103,14 @@ public sealed partial class SimMachine
                     .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w == "●").ToArray())
                     .Where(w => w is [_, "loaded", "active", ..]).Select(w => w[0]).ToList();
                 return listed.Contains("rescue.target") && !listed.Contains("multi-user.target") && !listed.Contains("graphical.target");
+            case "rhcsa_cover_rescue_start":
+                return Journal.Exists(l => l.Contains(CommandLine, StringComparison.Ordinal)
+                    && l.Split(' ').Intersect(["systemd.unit=rescue.target", "rescue", "single", "s", "S", "1"]).Any());
             case "rhcsa_cover_script":
-                return Runnable(A("path")) && RunAs($"{A("path")} {A("args").Replace('+', ' ')}", Learner) is { Code: 0 } said
-                    && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace(',', '\n');
+                return Runnable(A("path")) && RunAs($"{A("path")} {string.Join(' ', A("args").Split('+').Select(w => w.Contains('%') ? $"'{w.Replace('%', ' ')}'" : w))}", Learner) is { Code: 0 } said
+                    && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace('%', ' ').Replace(',', '\n');
+            case "rhcsa_cover_first_line":
+                return Regex.IsMatch(Text(A("path")).Split('\n')[0], "^#! */(usr/)?bin/(env +)?(ba)?sh( |$)");
             case "rhcsa_cover_sshd":
                 return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
             case "rhcsa_cover_answer":
@@ -142,6 +148,8 @@ public sealed partial class SimCommands
     {
         var started = Restarted("... starting Linux ...\n", BootLab.Targets.Contains(target) ? target : "rescue.target");
         machine.Files["/proc/cmdline"].Content = $"{machine.Files["/proc/cmdline"].Content.TrimEnd()} {words}\n";
+        var at = machine.Journal.FindLastIndex(l => l.Contains(SimMachine.CommandLine, StringComparison.Ordinal));
+        machine.Journal[at] += " " + words;
         return started;
     }
 

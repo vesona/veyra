@@ -35,6 +35,8 @@ public static partial class RhcsaCatalog
 
     private static string LogError(string name, string code) => $"logger -t {name} -p daemon.info \"starting a run\"\nlogger -t {name} -p daemon.err \"the run failed with error {code}\"\n";
 
+    private static string Word(string word) => word.Contains('%') ? $"\"{word.Replace('%', ' ')}\"" : word;
+
     private static string? CoverCheck(string type, IReadOnlyDictionary<string, string> args)
     {
         string A(string name) => args.GetValueOrDefault(name) ?? "";
@@ -42,8 +44,12 @@ public static partial class RhcsaCatalog
         {
             // The saved list was made while the server was in the rescue target: rescue is active in it and multi-user is not.
             "rhcsa_cover_rescue_list" => $"grep -Eq \"rescue[.]target +loaded +active\" {A("path")} && ! grep -Eq \"(multi-user|graphical)[.]target +loaded +active\" {A("path")}",
-            // In "args" and "says" a "+" stands for a space, and in "says" a "," for the end of a line.
-            "rhcsa_cover_script" => $"test -x {A("path")} && out=$(runuser -u student -- {A("path")} {A("args").Replace('+', ' ')}) && test \"$(echo \"$out\" | tr \"\\n\" ,)\" = \"{A("says").Replace('+', ' ')},\"",
+            // The kernel writes its command line into the journal, so a start in rescue mode from the boot menu can still be seen after a restart.
+            "rhcsa_cover_rescue_start" => "journalctl -q -o cat _TRANSPORT=kernel -g \"command line: .*[ ](systemd[.]unit=rescue[.]target|rescue|single|[sS1])( |$)\" | grep -q .",
+            // In "args" a "+" stands between two words and a "%" for a space inside one. In "says" both are a space, and a "," is the end of a line.
+            "rhcsa_cover_script" => $"test -x {A("path")} && out=$(runuser -u student -- {A("path")} {string.Join(' ', A("args").Split('+').Select(Word))}) && test \"$(echo \"$out\" | tr \"\\n\" ,)\" = \"{A("says").Replace('+', ' ').Replace('%', ' ')},\"",
+            // Without this line the kernel cannot start the script; only a shell can.
+            "rhcsa_cover_first_line" => $"head -n 1 {A("path")} | grep -Eq \"^#! */(usr/)?bin/(env +)?(ba)?sh( |$)\"",
             "rhcsa_cover_sshd" => $"systemctl is-active --quiet sshd && sshd -T | grep -qix \"{A("setting")} {A("value")}\"",
             "rhcsa_cover_answer" => $"test \"$(tr -d \"[:space:]\" < {A("path")})\" = \"{A("text")}\"",
             "rhcsa_cover_restart_plan" => $"grep -Eq \"^Reboot scheduled for .* {A("time")}:00 \" {A("path")}",
