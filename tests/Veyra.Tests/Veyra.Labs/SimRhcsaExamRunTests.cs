@@ -79,6 +79,16 @@ public sealed class SimRhcsaExamRunTests
     }
 
     [Fact]
+    public void A_share_only_the_server_locks_says_rw_and_still_refuses_writing()
+    {
+        SimulatedLab lab = Server(Step("rhcsa_network_export", ("path", "/shares/docs")));
+        OnServerb(lab, "sed -i 's/rw/ro/' /etc/exports /etc/exports.d/*.exports; exportfs -ra");
+        Root(lab, "mkdir -p /mnt/docs; mount serverb:/shares/docs /mnt/docs; findmnt -no OPTIONS /mnt/docs")
+            .Should().StartWith("rw,relatime,vers=4.2,").And.Contain("clientaddr=172.25.250.10,local_lock=none,addr=172.25.250.11");
+        Root(lab, "touch /mnt/docs/new").Should().Contain("Read-only file system");
+    }
+
+    [Fact]
     public void Nc_tells_a_closed_port_from_one_the_firewall_refuses()
     {
         SimulatedLab lab = Server();
@@ -86,7 +96,7 @@ public sealed class SimRhcsaExamRunTests
         OnServerb(lab, "nc -zv 172.25.250.10 22").Should().Contain("command not found");
         far.Apply(Step("rhcsa_software_package", ("name", "nmap-ncat"), ("state", "present")));
         OnServerb(lab, "nc -zv 172.25.250.10 22").Should().Contain("Ncat: Connected to 172.25.250.10:22.");
-        OnServerb(lab, "nc -zv 172.25.250.10 5432").Should().Contain("Ncat: No route to host.");
+        OnServerb(lab, "nc -zvw 2 172.25.250.10 5432").Should().Contain("Ncat: No route to host.");
         Root(lab, "firewall-cmd --add-port=5432/tcp");
         OnServerb(lab, "nc -zv 172.25.250.10 5432").Should().Contain("Ncat: Connection refused.");
     }

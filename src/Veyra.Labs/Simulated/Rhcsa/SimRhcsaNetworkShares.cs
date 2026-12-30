@@ -28,12 +28,13 @@ public sealed partial class SimMachine
         .Where(p => p.StartsWith(NfsMounts, StringComparison.Ordinal)).Order(StringComparer.Ordinal)
         .Select(p => Files[p].Content.TrimEnd('\n').Split('\t')).Select(w => (w[0], w[1], w[2], w[3]));
 
-    // The options of the share a path lies on. Null for a path on this machine's own disks.
+    // The options that count on the share a path lies on, with "ro" too where only the server forbids writing. Null for a path on this machine's own disks.
     private string? ShareAt(string path)
     {
         if (Peers.Count == 0) return null;
         for (var end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
-            if (Files.TryGetValue(MountRecord(path[..end]), out var record)) return record.Content.TrimEnd('\n').Split('\t')[3];
+            if (Files.TryGetValue(MountRecord(path[..end]), out var record))
+                return record.Content.TrimEnd('\n').Split('\t') is var words && words.ElementAtOrDefault(4) == "ro" ? "ro," + words[3] : words[3];
         return null;
     }
 
@@ -90,9 +91,11 @@ public sealed partial class SimMachine
         var asked = options.Split(',');
         // A share brings no labels along. Everything in it has one type: nfs_t, or the one the context option names.
         folder.Label = asked.FirstOrDefault(o => o.StartsWith("context=", StringComparison.Ordinal))?.Trim('"').Split(':').ElementAtOrDefault(2) ?? "nfs_t";
-        var readOnly = shared is not { ReadOnly: false } || asked.Contains("ro");
+        // The client says "rw" even where the server lets nobody write.
         var limits = string.Concat(new[] { "nosuid", "nodev", "noexec" }.Where(asked.Contains).Select(o => "," + o));
-        Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(readOnly ? "ro" : "rw")}{limits},relatime,vers=4.2,hard,proto=tcp,sec=sys\n");
+        Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(asked.Contains("ro") ? "ro" : "rw")}{limits},relatime,vers=4.2,rsize=524288,wsize=524288,namlen=255,"
+            + $"{(asked.Contains("soft") ? "soft" : "hard")},fatal_neterrors=none,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr={SourceTo(found.Address)},local_lock=none,addr={found.Address}"
+            + $"\t{(shared is { ReadOnly: false } ? "rw" : "ro")}\n");
         NoteMountUnit(target, true);
         return null;
     }
@@ -110,7 +113,7 @@ public sealed partial class SimMachine
         var mine = Files.Keys.Where(p => p.StartsWith(target + "/", StringComparison.Ordinal)).ToList();
         var host = mount.Source.Split(':')[0];
         var server = Lookup(host) is { } found ? Peers.Values.FirstOrDefault(p => p.OwnAddresses().Contains(found.Address)) : null;
-        if (server is not null && mount.Options.StartsWith("rw", StringComparison.Ordinal))
+        if (server is not null && ShareAt(target)?.Split(',').Contains("ro") == false)
         {
             foreach (var file in server.Files.Keys.Where(p => p.StartsWith(path + "/", StringComparison.Ordinal)).ToList()) server.Files.Remove(file);
             foreach (var file in mine) server.Files[path + file[target.Length..]] = Clone(Files[file]);
@@ -352,7 +355,7 @@ public sealed partial class SimMachine
         // After a restart nothing is mounted until it is used.
         if (!IsUnitEnabled("autofs.service") || NfsFstab().Any(f => f.Target == target) || NetworkMounts().Any(m => m.Target == target)) return false;
         Automount(target + "/.");
-        return NetworkMounts().Any(m => m.Target == target && From(m.Source) && (args.GetValueOrDefault("writable") != "yes" || m.Options.Split(',').Contains("rw")));
+        return NetworkMounts().Any(m => m.Target == target && From(m.Source) && (args.GetValueOrDefault("writable") != "yes" || ShareAt(target)?.Split(',').Contains("ro") == false));
     }
 
     // "serverb:/share" and "serverb.lab.example:/share/" are the same share.

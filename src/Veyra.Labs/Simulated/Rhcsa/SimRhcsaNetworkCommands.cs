@@ -37,11 +37,11 @@ public sealed partial class SimCommands
         };
     }
 
-    /// <summary>nc -zv HOST PORT: whether anything answers there. A refusing firewall says "No route to host".</summary>
+    /// <summary>nc -zv HOST PORT, also with a time limit as in "-zvw 2": whether anything answers there. A refusing firewall says "No route to host".</summary>
     private Result TryPort(List<string> args)
     {
         var letters = string.Concat(args.Where(a => a.StartsWith('-')).Select(a => a[1..]));
-        var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || args[i - 1] != "-w")).ToList();
+        var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || !(args[i - 1].StartsWith('-') && args[i - 1].EndsWith('w')))).ToList();
         if (!letters.Contains('z') || letters.Any(c => !"zvnw46".Contains(c))) return Fail("The practice server has nc -zv HOST PORT.");
         if (words is not [var host, var number] || !int.TryParse(number, out var port) || port is < 1 or > 65535) return Fail("The practice server has nc -zv HOST PORT.");
         var version = letters.Contains('v') ? "Ncat: Version 7.92 ( https://nmap.org/ncat )\n" : "";
