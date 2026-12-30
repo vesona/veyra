@@ -120,7 +120,8 @@ public sealed partial class SimCommands
     // The path a copy went to, as it follows from what was typed: a file in a folder that was named, or the name itself.
     private string Shown(string target, string given) => Follow(Full(given)) == Parent(target) ? given.TrimEnd('/') + "/" + LastPart(target) : given;
 
-    private sealed record CopyHow(bool Recursive, bool Preserve, bool KeepLinks, Replacing Replacing);
+    // Link: 'l' or 's' for the hard or symbolic link that -l and -s put where the copy would be.
+    private sealed record CopyHow(bool Recursive, bool Preserve, bool KeepLinks, Replacing Replacing, char? Link = null, bool Force = false);
 
     // "cp -t FOLDER FILE...": the same words with the folder at the end, or null when -t is not given.
     private static List<string>? FolderFirst(List<string> args)
@@ -174,6 +175,7 @@ public sealed partial class SimCommands
             if (fresh || how.Preserve) Carry(folderSource, into, user, how.Preserve);
             return new Result("", errors.Length > 0 ? 1 : 0, errors.ToString());
         }
+        if (how.Link is { } kind) return LinkInstead(operands[0], operands[1], kind, how.Force, user);
         var (content, error) = Read(source, user);
         if (error == "No such file or directory") return Fail($"cp: cannot stat '{operands[0]}': {error}");
         if (error is not null) return Fail($"cp: cannot open '{operands[0]}' for reading: {error}");
@@ -201,6 +203,24 @@ public sealed partial class SimCommands
         machine.Files[Follow(target)].Size = machine.Files[source].Size;
         if (!there || how.Preserve) Carry(machine.Files[source], Follow(target), user, how.Preserve);
         return new Result("");
+    }
+
+    // "cp -l" and "cp -s": the file under a second name, or a link to it, in place of a copy.
+    private Result LinkInstead(string from, string to, char kind, bool force, string user)
+    {
+        if (!machine.Files.TryGetValue(Follow(Full(from)), out var source)) return Fail($"cp: cannot stat '{from}': No such file or directory");
+        var into = machine.Files.TryGetValue(Follow(Full(to)), out var at) && at.IsDirectory;
+        var name = into ? $"{to.TrimEnd('/')}/{LastPart(from)}" : to;
+        var path = into ? $"{Follow(Full(to)).TrimEnd('/')}/{LastPart(from)}" : Full(to);
+        var called = kind == 's' ? "symbolic" : "hard";
+        if (kind == 's' && !from.StartsWith('/') && Parent(path) != Cwd) return Fail($"cp: {name}: can make relative symbolic links only in current directory");
+        if (machine.Files.TryGetValue(path, out var there))
+        {
+            if (kind == 'l' && ReferenceEquals(there, source)) return new Result("");
+            if (!force) return Fail($"cp: cannot create {called} link '{name}' to '{from}': File exists");
+        }
+        var made = MakeLink([kind == 's' ? "-sf" : "-f", from, name], user);
+        return made.Code == 0 ? made : Fail($"cp: cannot create {called} link '{name}' to '{from}': {made.Error.Split(": ")[^1].Trim()}", made.Code);
     }
 
     /// <summary>

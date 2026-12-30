@@ -300,7 +300,8 @@ public sealed partial class SimCommands(SimMachine start)
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
                 var links = Has("L", "--dereference") ? false : Has("rRadP", "--recursive", "--archive", "--no-dereference");
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin));
+                char? link = Has("l", "--link") ? 'l' : Has("s", "--symbolic-link") ? 's' : null;
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin), link, Has("f", "--force"));
                 var copied = Told(command, flags, operands, () => Copy(operands, user, how));
                 // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
                 if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
