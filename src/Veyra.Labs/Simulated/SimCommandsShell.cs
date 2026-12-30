@@ -96,6 +96,7 @@ public sealed partial class SimCommands
         var result = _sumFailed ? new Result("", 1) : args.Count == 0 ? new Result("") : WithVariables(assignments, () => Guarded(args, stdin, user));
         _inputIsFile = false;
         _toTerminal = false;
+        if (output.Sink == Sink.File && _substitutions == 0 && Pending is { } asking) Pending = PrintingTo(output.Path, asking, user);
         if (machine.IsRhcsa && args.Count > 0) result = AsLoginShell(args, result);
         if (args.Count == 0 && substituted) result = result with { Code = _status };
         var shown = new StringBuilder();
@@ -136,6 +137,19 @@ public sealed partial class SimCommands
         }
         return new Result(shown.ToString(), code, complaints.ToString()) { Mixed = inOrder };
     }
+
+    // A command that first asks, such as ssh for a password, prints what comes after the answer to the file it was sent to.
+    private Asking PrintingTo(string path, Asking asking, string user) => asking with
+    {
+        Answer = line =>
+        {
+            _toTerminal = false;
+            var result = asking.Answer(line);
+            if (Pending is { } next) Pending = PrintingTo(path, next, user);
+            if (path != "/dev/null" && result.Output.Length > 0) Write(path, result.Output, user, append: true);
+            return result with { Output = "" };
+        },
+    };
 
     private string? CannotWrite(string path, string user, bool append = false)
     {

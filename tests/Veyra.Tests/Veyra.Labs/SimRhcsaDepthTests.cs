@@ -166,4 +166,21 @@ public sealed class SimRhcsaDepthTests
         shell.Answer("yes");
         shell.Answer("student").Output.Should().Contain("1 x/note").And.Contain("0 x/rest");
     }
+    [Fact]
+    public void What_ssh_prints_after_the_password_goes_to_the_file()
+    {
+        SimCommands shell = Shell();
+        shell.Run("ssh student@serverb 'echo first; echo second' > ~/from-serverb");
+        shell.Answer("yes");
+        shell.Answer("student").Output.Should().BeEmpty();
+        shell.Run("cat ~/from-serverb").Output.Should().Be("first\nsecond\n");
+    }
+
+    [Fact]
+    public void A_connection_without_any_setting_asks_for_its_address()
+    {
+        SimCommands shell = Shell();
+        shell.Run("sudo nmcli con add type ethernet ifname enp2s0 con-name plain").Output.Should().Contain("Connection 'plain'").And.Contain("successfully added");
+        shell.Run("nmcli -g ipv4.method con show plain").Output.Should().Be("auto\n");
+    }
 }

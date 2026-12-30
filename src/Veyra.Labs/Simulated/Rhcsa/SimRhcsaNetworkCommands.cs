@@ -483,7 +483,8 @@ public sealed partial class SimCommands
         profile.TryAdd("connection.id", profile.GetValueOrDefault("connection.interface-name") is { } device ? $"ethernet-{device}" : "ethernet");
         // Real nmcli allows two profiles with one name; here each keeps a name of its own.
         if (machine.Profile(profile["connection.id"]) is not null) return Fail($"Error: a connection named '{profile["connection.id"]}' is already there. Change it, or delete it first.", 4);
-        if (NmSet(profile, pairs) is { } why) return why;
+        // A profile that names no property is a complete one: it asks for its address.
+        if (pairs.Count > 0 && NmSet(profile, pairs) is { } why) return why;
         if (GatewayAlone(profile) is { } alone) return Fail($"Error: Failed to add '{profile["connection.id"]}' connection: {alone}", 1);
         if (SimMachine.ProfileError(profile) is { } error) return Fail($"Error: Failed to add '{profile["connection.id"]}' connection: {error}", 4);
         machine.SaveProfile(profile);
