@@ -76,7 +76,7 @@ public sealed partial class SimMachine
         var path = name is "bash" or "sh" && words.Count > 1 && !words[1].StartsWith('-') ? words[1] : program;
         if (!path.StartsWith('/') && path.Contains('/')) path = directory.TrimEnd('/') + "/" + (path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path);
         else if (!path.StartsWith('/') && Files.ContainsKey("/usr/local/bin/" + path)) path = "/usr/local/bin/" + path;
-        var script = Files.TryGetValue(path, out var file) && !file.IsDirectory ? path : "";
+        var script = Files.TryGetValue(path, out var file) && !file.IsDirectory && file.Link is null && !file.Content.StartsWith(ProgramStart, StringComparison.Ordinal) ? path : "";
         var args = string.Join(' ', words);
         var content = script.Length > 0 ? Text(script) : args;
         var comm = (script.Length > 0 ? script[(script.LastIndexOf('/') + 1)..] : name);

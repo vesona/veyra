@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>More everyday commands: the folder stack, eval, tracing scripts, and what a learner asks a running system.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "shutdown", "sysctl"];
+    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "shutdown", "sysctl", "yes"];
 
     private readonly Stack<string> _folders = new();
     private Result? RhcsaMore(string command, List<string> args, string stdin, string user) => command switch
@@ -19,6 +19,8 @@ public sealed partial class SimCommands
         "bash" or "sh" when args is [var option and ("-x" or "-n" or "-v"), var file, .. var rest] => RunScriptFile(command, file, rest, stdin, user, $"set {option}; "),
         "help" when args is [var builtin] && RhcsaManualPages.Entry("builtin/" + builtin) is { } text => new Result(text.TrimEnd('\n') + "\n"),
         "nproc" => new Result("2\n"),
+        // It never ends by itself. Whatever reads it here takes no more than this.
+        "yes" => new Result(string.Concat(Enumerable.Repeat((args.Count > 0 ? string.Join(' ', args) : "y") + "\n", 5000))),
         "last" => new Result(LastLogins()),
         "sysctl" => Sysctl(args, user),
         "shutdown" => Scheduled(args, user),

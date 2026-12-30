@@ -70,7 +70,7 @@ public sealed partial class SimCommands
             var print = !_hasAction;
             foreach (var start in starts.Count == 0 ? ["."] : starts)
             {
-                var path = shell.Full(start);
+                var path = start.EndsWith('/') ? shell.Follow(shell.Full(start)) : shell.Full(start);
                 if (!machine.Files.ContainsKey(path)) _errors.Append($"find: ‘{start}’: No such file or directory\n");
                 else if (!shell.Reachable(path, user)) _errors.Append($"find: ‘{start}’: Permission denied\n");
                 else Walk(path, start, 0, test, print);

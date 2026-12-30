@@ -539,7 +539,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     {
         var (resolved, _) = path.ResolveWithoutSymbolicLinks();
         if (resolved.Path == "/dev/null") return FileOpenResult.Opened(FileDescriptor.ForWritableDevNull(mode), 0);
-        var exists = _machine.Files.ContainsKey(_commands.Follow(resolved.Path));
+        var exists = _machine.Files.ContainsKey(Place(resolved.Path));
         if (exists && creationMode == FileCreationMode.CreateNew) return Refused("File exists", OperationErrorKind.AlreadyExists);
         // Writing nothing makes the file, or empties it, and says why it may not be written.
         var keep = mode != WritableFileOpenMode.WriteTruncate;
@@ -573,15 +573,18 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     }
 
     private bool ReadsAnother(FilePathLookup lookup) =>
-        _machine.Files.TryGetValue(_commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path), out var file) && Reads().IsMatch(file.Content);
+        _machine.Files.TryGetValue(Place(lookup.ResolveWithoutSymbolicLinks().Path.Path), out var file) && Reads().IsMatch(file.Content);
 
     [GeneratedRegex(@"(?:^|[;&|{(\s])(?:\.|source)\s", RegexOptions.Multiline)]
     private static partial Regex Reads();
 
+    // Where a path leads once every link in it is followed.
+    private string Place(string path) => _commands.Follow(_commands.Full(path));
+
     private FilePathResolutionResult Describe(FilePathLookup lookup, bool capture)
     {
         var (resolved, _) = lookup.ResolveWithoutSymbolicLinks();
-        var path = _commands.Follow(resolved.Path);
+        var path = Place(resolved.Path);
         if (path == "/dev/null")
             return FilePathResolutionResult.Success(new FilePathInfo(FilePathKind.CharacterDevice, Metadata(0, _machine.Now, 4 | 2))) with
             {
@@ -595,7 +598,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         var bits = new[] { 4, 2, 1 }.Where(bit => _machine.Allows(file, _user, bit)).Sum();
         var kind = file.IsDirectory ? FilePathKind.Directory : FilePathKind.File;
         var result = FilePathResolutionResult.Success(new FilePathInfo(kind,
-            Metadata(file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content), file.Modified, bits)));
+            Metadata(file.IsDirectory ? 4096 : Math.Max(file.Size, Encoding.UTF8.GetByteCount(file.Content)), file.Modified, bits)));
         if (!capture) return result;
         var (content, why) = _commands.Read(path, _user);
         return result with
@@ -622,7 +625,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
 
     private DirectoryListingResult List(FilePathLookup lookup)
     {
-        var path = _commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path);
+        var path = Place(lookup.ResolveWithoutSymbolicLinks().Path.Path);
         if (!_machine.Files.TryGetValue(path, out var folder))
             return DirectoryListingResult.Failure(Error("No such file or directory", OperationErrorKind.NotFound));
         if (!folder.IsDirectory) return DirectoryListingResult.Failure(Error("Not a directory", OperationErrorKind.NotDirectory));

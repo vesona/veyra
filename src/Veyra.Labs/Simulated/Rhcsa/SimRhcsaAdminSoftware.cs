@@ -154,7 +154,7 @@ public sealed partial class SimMachine
         foreach (var path in package.Files.Concat(settings).Distinct())
         {
             if (!Files.TryGetValue(path, out var file) || file.IsDirectory) continue;
-            var edited = file.Content != PackagedText(package.Name, path);
+            var edited = file.Content != PackagedText(package.Name, path) && !file.Content.StartsWith(ProgramStart, StringComparison.Ordinal) && file.Link is null;
             // What a fresh server came with is its own setup, which other parts of it may still read.
             if (edited && package.Base) continue;
             if (edited && settings.Contains(path))

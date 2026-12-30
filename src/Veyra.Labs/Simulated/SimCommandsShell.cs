@@ -174,7 +174,7 @@ public sealed partial class SimCommands
     [
         .. new[]
         {
-            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
+            ("SHELL", "/bin/bash"), ("PWD", NamedCwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
             ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
         }.Where(v => !(_exported.Contains(v.Item1) && _variables.ContainsKey(v.Item1))),
         .. _exported.Where(_variables.ContainsKey).Order(StringComparer.Ordinal).Select(n => (n, _variables[n])),
@@ -188,7 +188,7 @@ public sealed partial class SimCommands
             : $"{home}/.local/bin:{home}/bin:" + (user == "root" ? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin" : "/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin"));
         List<(string Name, string Value)> login =
         [
-            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
+            ("SHELL", "/bin/bash"), ("PWD", NamedCwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
         ];
         if (_underSudo)
             return [.. login.Where(v => _sudoGiven.All(g => g.Name != v.Name)), .. _sudoGiven, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];

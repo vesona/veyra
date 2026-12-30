@@ -44,6 +44,12 @@ public sealed partial class SimCommands(SimMachine start)
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 
+    // The current folder as "cd" was told, where that leads through a link.
+    private string _cwdAsWritten = "";
+
+    /// <summary>The current folder as pwd and the prompt name it: through the links it was reached by.</summary>
+    internal string NamedCwd => _cwdAsWritten.Length > 0 && Follow(Full(_cwdAsWritten)) == Cwd ? _cwdAsWritten : Cwd;
+
     /// <summary>Whether what a command prints lands on a terminal, as it does for a learner, and not in a check's capture.</summary>
     public bool Interactive { get; init; } = true;
 
@@ -261,8 +267,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "getent": return Getent(operands);
 
             // ---- files and folders ----
-            case "pwd": return new Result(Cwd + "\n");
-            case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? "~", user);
+            case "pwd": return new Result((flags.Contains("-P") ? Cwd : NamedCwd) + "\n");
+            case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? (rest.Contains("-") ? "-" : "~"), user, physical: flags.Contains("-P"));
             case "ls": return ListAll(operands, flags, user);
             case "find": return Find(rest, user, stdin);
             case "touch":
@@ -542,17 +548,30 @@ public sealed partial class SimCommands(SimMachine start)
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
-    private Result ChangeDirectory(string target, string user)
+    private Result ChangeDirectory(string target, string user, bool physical = false)
     {
         var back = target == "-";
         if (back) target = _previous;
-        var path = Follow(Full(target));
+        // ".." takes away the last name of the folder as it was written, also behind a link.
+        var written = WithoutDots(target.StartsWith('/') || target.StartsWith('~') ? target : NamedCwd.TrimEnd('/') + "/" + target);
+        var path = Follow(Full(written));
+        if (physical || !machine.Files.ContainsKey(path)) (written, path) = ("", Follow(Full(target)));
         if (!machine.Files.TryGetValue(path, out var dir)) return Fail($"bash: cd: {target}: No such file or directory");
         if (!dir.IsDirectory) return Fail($"bash: cd: {target}: Not a directory");
         if (!Reachable(path, user) || !machine.Allows(dir, user, 1)) return Fail($"bash: cd: {target}: Permission denied");
-        _previous = Cwd;
-        Cwd = path;
-        return new Result(back ? path + "\n" : "");
+        _previous = NamedCwd;
+        (Cwd, _cwdAsWritten) = (path, written.StartsWith('/') ? written : "");
+        return new Result(back ? NamedCwd + "\n" : "");
+    }
+
+    private static string WithoutDots(string path)
+    {
+        if (!path.StartsWith('/')) return path;
+        var names = new List<string>();
+        foreach (var name in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            if (name != "..") { if (name != ".") names.Add(name); }
+            else if (names.Count > 0) names.RemoveAt(names.Count - 1);
+        return "/" + string.Join('/', names);
     }
 
     /// <summary>The names in a folder, if this user could list it.</summary>

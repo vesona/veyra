@@ -86,6 +86,9 @@ public sealed partial class SimCommands
             else if (file.IsDirectory) kind = "directory";
             else if (!machine.Allows(file, user, 4)) kind = "regular file, no read permission";
             else if (file.Content.Length == 0) kind = "empty";
+            else if (file.Content.StartsWith(SimMachine.ProgramStart, StringComparison.Ordinal))
+                kind = $"{((file.Mode & SimMachine.Octal("4000")) != 0 ? "setuid " : (file.Mode & SimMachine.Octal("2000")) != 0 ? "setgid " : "")}ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), "
+                    + "dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped";
             else if (file.Content.StartsWith("#!", StringComparison.Ordinal))
             {
                 var first = file.Content.Split('\n')[0];

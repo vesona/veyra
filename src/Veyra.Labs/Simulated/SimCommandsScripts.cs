@@ -126,6 +126,7 @@ public sealed partial class SimCommands
         if (!machine.Files.TryGetValue(path, out var file) || file.IsDirectory) return null;
         // Even root may run only a file that has a right to be run.
         if (!machine.Allows(file, user, 1) || (file.Mode & 0b001_001_001) == 0 || machine.IsRhcsa && machine.MountedWith(Follow(path), "noexec")) return Fail($"bash: {command}: Permission denied", 126);
+        if (file.Content.StartsWith(SimMachine.ProgramStart, StringComparison.Ordinal)) return Execute([file.Content[SimMachine.ProgramStart.Length..], .. arguments], stdin, user);
         // With no "#!" line bash runs the file itself. A first line naming something else is not ours to run.
         var first = file.Content.Split('\n')[0];
         if (first.StartsWith("#!", StringComparison.Ordinal) && !first.EndsWith("sh", StringComparison.Ordinal)) return null;

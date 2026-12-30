@@ -96,15 +96,7 @@ public sealed partial class SimMachine
             Files.Remove(folder + "/.keep");
             Files[folder].Mode = Octal("1777");
         }
-        // Programs that run as their owner or group, which the permission lessons look at.
-        foreach (var (program, group, mode, size) in ((string, string, string, long)[])
-            [("passwd", "root", "4755", 91424), ("su", "root", "4755", 57344), ("sudo", "root", "4111", 297736), ("crontab", "root", "4755", 57520), ("write", "tty", "2755", 24160)])
-        {
-            var path = "/usr/bin/" + program;
-            if (Files.ContainsKey(path)) continue;
-            Put(path, "\x7f" + "ELF", "root", group, mode);
-            Files[path].Size = size;
-        }
+        SetUpPrograms();
         Reboot();
         Files.Remove("/var/lib/veyralab/boots");
     }

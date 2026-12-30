@@ -95,7 +95,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private string ShortCwd()
     {
         var home = _commands.Home;
-        return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
+        return _commands.NamedCwd is var at && at.StartsWith(home) ? "~" + at[home.Length..] : at;
     }
 
     private int PromptWidth() => _more is not null ? 2 : _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
