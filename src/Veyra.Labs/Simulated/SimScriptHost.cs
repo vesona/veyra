@@ -29,8 +29,6 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     /// <summary>How the message starts when a script had to be ended.</summary>
     internal const string StoppedLine = "The script was stopped: ";
     private const int MostOutput = 200_000, MostCommands = 5000;
-    // However busy the threads are, a script past its time is stopped after this long.
-    private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
             "column", "nl", "rev", "tac", "paste", "md5sum", "sha1sum", "sha512sum", "comm", "gzip", "gunzip", "zcat"];
@@ -53,6 +51,12 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private bool _flooded;
     private readonly CancellationTokenSource _stop = new();
     private readonly SimScriptClock _clock = SimScriptClock.Real();
+    // Tells a script's clock when one of the app's threads takes the script up, and when it lets go of it.
+    private static readonly AsyncLocal<SimScriptClock?> Running = new(change =>
+    {
+        change.PreviousValue?.LetGo();
+        change.CurrentValue?.TookUp();
+    });
 
     public SimScriptHost(SimMachine machine, SimCommands commands, string user, string input, int[] spent)
     {
@@ -71,30 +75,30 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     public SimScriptRun Run(string source)
     {
         var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), new DateTimeOffset(_machine.Now));
-        _clock.Waiting();
-        var running = Task.Run(() =>
+        // PreferFairness, here and in OnMachine: this thread is about to wait, and work it kept to itself would wait with it.
+        var running = Task.Factory.StartNew(() =>
         {
-            _clock.Started();
+            Running.Value = _clock;
             return BashScript.RunAsync(this, HomesFilled(ShellText.WithoutBackground(ScriptDepth.Watched(ExtendedGlobs.Rewrite(source)))), options, _stop.Token);
-        }, _stop.Token);
+        }, _stop.Token, TaskCreationOptions.PreferFairness, TaskScheduler.Default).Unwrap();
         running.ContinueWith(_ => _work.CompleteAdding(), TaskScheduler.Default);
         // The time is watched from this thread, since a timer needs a free thread too.
-        var whole = Stopwatch.StartNew();
+        var threadWasFree = false;
         while (!_work.IsCompleted)
         {
             if (_work.TryTake(out var work, 250)) work();
-            if (_stop.IsCancellationRequested || !_clock.Expired() && !(_clock.Stuck() && ThreadFree())) continue;
-            // A script waiting for a free thread between two commands is not going round either.
-            if (!_clock.NeverStarted && whole.Elapsed < MostWaited && !ThreadFree())
+            if (_stop.IsCancellationRequested) continue;
+            var idle = _clock.Idle();
+            if (idle >= SimScriptClock.Longest)
             {
-                _clock.Started();
-                continue;
+                _stop.Cancel();
+                _work.CompleteAdding();
+                return Stopped("the computer was too busy to run it. Try it again");
             }
-            _stop.Cancel();
-            if (!_clock.NeverStarted) continue;
-            _work.CompleteAdding();
-            _stop.Dispose();
-            return Stopped("the computer was too busy to start it. Try it again");
+            // A free thread takes up whatever waits. A script that still does nothing after that will never go on.
+            var stuck = idle >= SimScriptClock.Still;
+            if (_clock.Expired() || stuck && threadWasFree) _stop.Cancel();
+            threadWasFree = stuck && ThreadFree();
         }
         try
         {
@@ -155,15 +159,17 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     // Queues work on the machine for the thread that holds its lock, and waits for the answer.
     private Task<T> OnMachine<T>(Func<T> work)
     {
-        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<T>();
         try
         {
             _work.Add(() =>
             {
-                try { done.SetResult(work()); }
-#pragma warning disable CA1031 // The fault belongs to whoever asked, on its own thread.
-                catch (Exception fault) { done.SetException(fault); }
-#pragma warning restore CA1031
+                _clock.TookUp();
+                var asked = new Task<T>(work);
+                asked.RunSynchronously(TaskScheduler.Default);
+                _clock.LetGo();
+                // The script goes on on a shared thread, also when the work failed.
+                ThreadPool.UnsafeQueueUserWorkItem(static both => both.done.SetFromTask(both.asked), (done, asked), preferLocal: false);
             });
         }
         catch (InvalidOperationException)

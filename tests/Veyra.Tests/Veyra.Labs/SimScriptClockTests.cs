@@ -23,6 +23,7 @@ public sealed class SimScriptClockTests
     public void Clock_time_alone_does_not_stop_a_script(int seconds, int had, bool stopped)
     {
         SimScriptClock clock = Clock();
+        clock.TookUp();
         Pass(seconds, had);
         clock.Expired().Should().Be(stopped);
     }
@@ -31,6 +32,7 @@ public sealed class SimScriptClockTests
     public void Each_command_starts_the_time_again_and_none_counts_while_one_runs()
     {
         SimScriptClock clock = Clock();
+        clock.TookUp();
         Pass(4, 4);
         clock.Began();
         Pass(100, 100);
@@ -42,27 +44,37 @@ public sealed class SimScriptClockTests
         clock.Expired().Should().BeTrue();
     }
 
-    [Theory]
-    [InlineData(30, false)]
-    [InlineData(60, true)]
-    public void A_script_still_waiting_to_start_has_only_the_outer_limit(int seconds, bool stopped)
+    // Other work of the app may use the processor all that time.
+    [Fact]
+    public void Waiting_for_a_thread_is_not_the_scripts_own_time()
     {
         SimScriptClock clock = Clock();
-        clock.Waiting();
-        Pass(seconds, seconds);
-        clock.Expired().Should().Be(stopped);
-        clock.NeverStarted.Should().BeTrue();
+        Pass(50, 200);
+        clock.Expired().Should().BeFalse();
+        clock.Idle().Should().Be(TimeSpan.FromSeconds(50));
+        clock.TookUp();
+        Pass(3, 3);
+        clock.LetGo();
+        Pass(50, 200);
+        clock.Expired().Should().BeFalse();
+        clock.TookUp();
+        clock.Idle().Should().Be(TimeSpan.Zero);
+        Pass(1, 1);
+        clock.Expired().Should().BeFalse();
+        Pass(1, 1);
+        clock.Expired().Should().BeTrue();
     }
 
     [Fact]
-    public void The_time_starts_when_the_script_does()
+    public void Two_threads_at_once_count_once()
     {
         SimScriptClock clock = Clock();
-        clock.Waiting();
-        Pass(30, 30);
-        clock.Started();
-        Pass(4, 4);
+        clock.TookUp();
+        clock.TookUp();
+        Pass(4, 8);
+        clock.LetGo();
         clock.Expired().Should().BeFalse();
+        clock.Idle().Should().Be(TimeSpan.Zero);
         Pass(1, 1);
         clock.Expired().Should().BeTrue();
     }
