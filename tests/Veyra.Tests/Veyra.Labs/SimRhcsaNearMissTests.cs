@@ -69,7 +69,9 @@ public sealed class SimRhcsaNearMissTests
     [InlineData("rhcsa_network_only_address", "device=enp2s0;address=192.168.50.10/24")]
     [InlineData("rhcsa_storage_partition_count", "disk=vdb;count=2")]
     [InlineData("rhcsa_storage_swap", "on=vdb;min=500;max=520")]
-    public void The_check_for_a_real_server_is_valid_shell(string type, string args)
+    public void The_check_for_a_real_server_is_valid_shell(string type, string args) => ReadsAsShell(type, args);
+
+    internal static void ReadsAsShell(string type, string args)
     {
         if (OperatingSystem.IsWindows())
         {

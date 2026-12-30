@@ -45,7 +45,9 @@ public static partial class RhcsaCatalog
         {
             case "rhcsa_combined_group_folder":
                 var (path, group) = (A("path"), A("group"));
-                return $"test -d {path} && test \"$(stat -c \"%U %G\" {path})\" = \"root {group}\" && test -g {path} && m=$(stat -c %a {path}) "
+                // "mode" is for a ticket that leaves no choice, such as one that rules out the sticky bit.
+                var exact = args.GetValueOrDefault("mode") is { } mode ? $"&& test $m = {mode} " : "";
+                return $"test -d {path} && test \"$(stat -c \"%U %G\" {path})\" = \"root {group}\" && test -g {path} && m=$(stat -c %a {path}) {exact}"
                     + $"&& test $((0$m & 7)) = 0 && test $((0$m & 070)) = 56 && rm -f {path}/.veyra-check && runuser -u {A("member")} -- touch {path}/.veyra-check "
                     + $"&& test \"$(stat -c %G {path}/.veyra-check)\" = {group}; r=$?; rm -f {path}/.veyra-check; test $r = 0";
             case "rhcsa_combined_private":

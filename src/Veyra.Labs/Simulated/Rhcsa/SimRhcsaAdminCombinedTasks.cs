@@ -48,7 +48,8 @@ public sealed partial class SimMachine
             case "rhcsa_combined_group_folder":
             {
                 if (!Files.TryGetValue(A("path"), out var folder) || !folder.IsDirectory || folder.Owner != "root" || folder.Group != A("group")
-                    || (folder.Mode & SetGroupId) == 0 || (folder.Mode & Octal("070")) != Octal("070") || (folder.Mode & 7) != 0) return false;
+                    || (folder.Mode & SetGroupId) == 0 || (folder.Mode & Octal("070")) != Octal("070") || (folder.Mode & 7) != 0
+                    || args.GetValueOrDefault("mode") is { } exact && folder.Mode != Octal(exact)) return false;
                 var probe = A("path") + "/.veyra-check";
                 Files.Remove(probe);
                 var made = RunAs($"touch {probe}", A("member")).Code == 0 && Files.TryGetValue(probe, out var file) && file.Group == A("group");

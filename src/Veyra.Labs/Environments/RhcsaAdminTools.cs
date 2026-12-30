@@ -226,11 +226,13 @@ public static partial class RhcsaCatalog
             TeamSticky => """
                 runuser -u amira -- touch /srv/editors/check-b && { runuser -u bogdan -- rm -f /srv/editors/check-b 2>/dev/null; test -e /srv/editors/check-b; } && runuser -u amira -- rm /srv/editors/check-b
                 """,
+            // A report that is there already is emptied and not removed: whether reporter may write to it is part of the task.
             ReportRuns => """
-                rm -f /var/lib/reports/latest.txt; runuser -u reporter -- /opt/reports/collect.sh >/dev/null && test "$(cat /var/lib/reports/latest.txt)" = "report for orders"
+                f=/var/lib/reports/latest.txt; test ! -e $f || : > $f; runuser -u reporter -- /opt/reports/collect.sh >/dev/null && test "$(cat $f)" = "report for orders"
                 """,
+            // The password file is read as three people: a member of the group reporter, somebody in no group, and a member of root's.
             ReportSafe => """
-                m=$(stat -c %a /etc/reports/db.conf) && test "${m: -1}" = 0 && test $(( 0$m & 020 )) = 0 && ! find /opt/reports /etc/reports /var/lib/reports -perm -o+w | grep -q .
+                f=/etc/reports/db.conf; may() { setpriv --reuid=65534 --regid=$1 --clear-groups cat $f >/dev/null 2>&1; }; test "$(stat -c %U $f)" = root && may reporter && ! may 65534 && ! may root && test $(( 0$(stat -c %a $f) & 022 )) = 0 && ! find /opt/reports /etc/reports /var/lib/reports -perm -o+w | grep -q .
                 """,
             DocConfig => """
                 test "$(grep -v "^#" /etc/veyra-backup.conf | tr -d " " | sed "/^$/d")" = "$(printf "%s\n" SOURCE=/srv TARGET=/var/backups KEEP_DAYS=14)"
@@ -253,11 +255,12 @@ public static partial class RhcsaCatalog
             StudentSsh => """
                 ssh -o BatchMode=yes student@serverb true
                 """,
+            // Run by an ordinary user, and once with a name that holds a space, which a script without quotes gets wrong.
             PathTypes => """
-                p=/usr/local/bin/pathinfo; test -x $p && test "$($p /etc)" = directory && test "$($p /etc/hostname)" = file && test "$($p /no/such/thing)" = missing && test "$($p /var/log)" = directory
+                cd /tmp; p="runuser -u student -- /usr/local/bin/pathinfo"; d=$(mktemp -d "/tmp/path info.XXXXXX"); s=$($p "$d"); rmdir "$d"; test "$s" = directory && test "$($p /etc)" = directory && test "$($p /etc/passwd)" = file && test "$($p /no/such/thing)" = missing
                 """,
             PathUsage => """
-                out=$(/usr/local/bin/pathinfo 2>/dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/pathinfo 2>&1 | grep -qi "usage: pathinfo PATH"
+                out=$(/usr/local/bin/pathinfo 2>/dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/pathinfo 2>&1 | grep -qix "usage: pathinfo PATH"
                 """,
             UsersChecked => """
                 printf "%s\n" student absent1 root studen absent2 > /var/tmp/check-names; test -x /usr/local/bin/check-users && test "$(/usr/local/bin/check-users /var/tmp/check-names)" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "studen: missing" "absent2: missing")"
