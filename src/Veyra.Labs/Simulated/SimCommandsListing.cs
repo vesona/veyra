@@ -160,10 +160,11 @@ public sealed partial class SimCommands
         var owners = rows.Select(r => Who(r.File.Owner).Length).DefaultIfEmpty(1).Max();
         var groups = rows.Select(r => Who(r.File.Group).Length).DefaultIfEmpty(1).Max();
         var labelWidth = labels ? rows.Select(r => machine.ContextOf(r.Path).Length).DefaultIfEmpty(0).Max() : 0;
+        var links = rows.Select(r => $"{LinkCount(r.Path, r.File)}".Length).DefaultIfEmpty(1).Max();
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
             var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file).ToString(CultureInfo.InvariantCulture).PadLeft(links)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {Stamp(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }

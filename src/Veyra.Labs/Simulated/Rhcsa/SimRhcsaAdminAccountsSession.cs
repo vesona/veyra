@@ -395,6 +395,7 @@ public sealed partial class SimCommands
     // getent for the account files; the other databases are left to the shell's own.
     private Result? RhGetent(List<string> args, string user)
     {
+        args = [.. args.Where(a => a != "--")];
         if (args is not [var database and ("passwd" or "group" or "shadow" or "gshadow"), .. var keys]) return null;
         var path = "/etc/" + database;
         if (database is "shadow" or "gshadow" && user != "root") return new Result("", keys.Count > 0 ? 2 : 0);

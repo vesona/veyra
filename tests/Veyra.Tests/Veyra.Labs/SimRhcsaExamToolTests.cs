@@ -105,6 +105,40 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void Df_counts_in_the_block_size_it_is_asked_for()
+    {
+        SimCommands shell = Server();
+        shell.Run("df -m /").Output.Should().Contain("1M-blocks").And.Contain(" 18165 ");
+        shell.Run("df -BM /").Output.Should().Contain("1M-blocks").And.Contain(" 18165M ");
+        shell.Run("df --block-size=1G /").Output.Should().Contain("1G-blocks").And.Contain(" 18 ");
+        shell.Run("df --output=size -k / | tail -1").Output.Trim().Should().Be("18600960");
+        shell.Run("df -i /").Output.Should().Contain("Inodes").And.Contain("9332736");
+        shell.Run("df -h /").Output.Should().Contain("18G").And.Contain("10%");
+    }
+
+    [Fact]
+    public void Chown_tells_what_it_did_when_asked()
+    {
+        SimCommands shell = Server();
+        shell.Run("touch /tmp/mine", "root");
+        shell.Run("chown -v student /tmp/mine", "root").Output.Should().Be("changed ownership of '/tmp/mine' from root to student\n");
+        shell.Run("chown -v student:student /tmp/mine", "root").Output.Should().Be("changed ownership of '/tmp/mine' from student:root to student:student\n");
+        shell.Run("chown -c student /tmp/mine", "root").Output.Should().BeEmpty();
+        shell.Run("chgrp -v student /tmp/mine", "root").Output.Should().Be("group of '/tmp/mine' retained as student\n");
+    }
+
+    [Fact]
+    public void Small_answers_are_as_on_a_real_server()
+    {
+        SimCommands shell = Server();
+        shell.Run("getent group -- wheel").Code.Should().Be(0);
+        shell.Run("ping -c 1 serverb").Output.Should().Contain("time 0ms");
+        shell.Run("parted /dev/vdb mklabel gpt", "root").Output.Should().Contain("/etc/fstab");
+        shell.Run("parted /dev/vdb unit MiB print free", "root").Output.Should().NotContain("/etc/fstab");
+        shell.Run("ls -l / | grep -E ' (etc|boot)$' | cut -c 1-14").Output.Should().Contain("drwxr-xr-x.  5");
+    }
+
+    [Fact]
     public void The_package_server_of_the_lab_answers_curl()
     {
         SimCommands shell = Server(("rhcsa_software_flatpak_lab", []));

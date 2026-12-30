@@ -298,7 +298,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "chmod": return Chmod(rest, user);
             case "chown" or "chgrp":
                 var deep = flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R')));
-                return Chown(command, operands, user, deep);
+                return Chown(command, operands, user, deep, Has("v", "--verbose"), Has("c", "--changes"));
             case "stat": return StatAll(rest, user);
             case "file": return FileKind(operands, user);
             case "basename": return BaseName(rest);

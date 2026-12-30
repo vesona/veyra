@@ -25,7 +25,7 @@ public sealed partial class SimCommands
         {
             case "lsblk": return ExamLsblk(args);
             case "findmnt": return ExamFindmnt(args);
-            case "df": return ExamDf(args);
+            case "df": return Df(args);
             case "free": return ExamFree(args);
             case "blkid": return user == "root" ? ExamBlkid(args) : new Result("", 2);
             case "mount" when args is [] or ["-l"]: return ExamMountList(null);
@@ -94,67 +94,28 @@ public sealed partial class SimCommands
 
     // ---- filesystems: space, mounting ----------------------------------------------------------
 
-    private static string Percent(long used, long available) => $"{(used + available == 0 ? 0 : (used * 100 + used + available - 1) / (used + available))}%";
-
-    // df -h rounds up.
-    private static string Rounded(long kib)
-    {
-        double value = kib;
-        var at = 0;
-        while (value >= 1024 && at < 3) { value /= 1024; at++; }
-        var text = value < 10 ? (Math.Ceiling(value * 10) / 10).ToString("0.0", CultureInfo.InvariantCulture) : Math.Ceiling(value).ToString("0", CultureInfo.InvariantCulture);
-        return kib == 0 ? "0" : text + "KMGT"[at];
-    }
-
-    private Result ExamDf(List<string> args)
+    // What df lists: the server's own disk, then what is mounted.
+    private List<Filesystem> ExamFilesystems()
     {
         var disks = machine.ReadDisks();
-        var human = args.Any(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Contains('h'));
-        var types = args.Any(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Contains('T'));
-        var type = TypeAsked(args);
-        var named = args.Where(a => !a.StartsWith('-')).Select(Full).ToList();
-        List<(string Source, string Type, long Size, long Used, long Available, string Folder)> all =
+        List<Filesystem> all =
         [
-            ("devtmpfs", "devtmpfs", 4096, 0, 4096, "/dev"),
-            ("tmpfs", "tmpfs", 989184, 0, 989184, "/dev/shm"),
-            ("/dev/vda4", "xfs", 18600960, 1843200, 16757760, "/"),
-            ("/dev/vda2", "vfat", 204572, 9168, 195404, "/boot/efi"),
+            new("devtmpfs", "devtmpfs", "/dev", 4096, 0, 245_290, 420, 4096),
+            new("tmpfs", "tmpfs", "/dev/shm", 989_184, 0, 247_296, 1, 989_184),
+            new("/dev/vda4", "xfs", "/", 18_600_960, 1_843_200, 9_332_736, 41_830, 16_757_760),
+            new("/dev/vda2", "vfat", "/boot/efi", 204_572, 9_168, 0, 0, 195_404),
         ];
         foreach (var m in machine.Mounted().Where(m => disks.Signatures.ContainsKey(m.Device)))
         {
             var (size, used, available) = SpaceOn(disks, m.Device);
-            all.Add((DiskSet.PathOf(m.Device), m.Type, size, used, available, m.Folder));
+            // XFS makes room for a file per 2 KiB when it needs it, ext4 sets one per 16 KiB aside. Both use a few themselves.
+            var inodes = m.Type == "vfat" ? 0 : m.Type == "xfs" ? size / 2 : size / 16;
+            var held = machine.Files.Keys.Count(p => p.StartsWith(m.Folder + "/", StringComparison.Ordinal));
+            all.Add(new(DiskSet.PathOf(m.Device), m.Type, m.Folder, size, used, inodes, inodes == 0 ? 0 : held + (m.Type == "xfs" ? 3 : 11), available));
         }
-        foreach (var path in named) machine.Automount(path + "/.");
         // Every share is shown as a disk of 10 GB with 1.2 GB on it, in KB.
-        all.AddRange(machine.NetworkMounts().Select(m => (m.Source, m.Type, 10485760L, 1258240L, 9227520L, m.Target)));
-        if (named.Count > 0)
-        {
-            List<(string, string, long, long, long, string)> picked = [];
-            foreach (var path in named)
-            {
-                if (!machine.Files.ContainsKey(path)) return Fail($"df: {path}: No such file or directory");
-                picked.Add(all.Where(e => path == e.Folder || path.StartsWith(e.Folder.TrimEnd('/') + "/", StringComparison.Ordinal)).OrderByDescending(e => e.Folder.Length).First());
-            }
-            all = picked;
-        }
-        all.RemoveAll(e => !OfType(e.Type, type));
-        if (all.Count == 0) return Fail("df: no file systems processed");
-        List<string[]> rows = [["Filesystem", "Type", human ? "Size" : "1K-blocks", "Used", human ? "Avail" : "Available", "Use%", "Mounted on"]];
-        foreach (var e in all)
-            rows.Add([e.Source, e.Type, human ? Rounded(e.Size) : e.Size.ToString(CultureInfo.InvariantCulture), human ? Rounded(e.Used) : e.Used.ToString(CultureInfo.InvariantCulture),
-                human ? Rounded(e.Available) : e.Available.ToString(CultureInfo.InvariantCulture), Percent(e.Used, e.Available), e.Folder]);
-        if (!types) rows = [.. rows.Select(r => r.Where((_, i) => i != 1).ToArray())];
-        return new Result(DfTable(rows, types));
-    }
-
-    // As coreutils lines df up: names to the left, numbers to the right.
-    private static string DfTable(IReadOnlyList<string[]> rows, bool types)
-    {
-        var count = rows[0].Length;
-        bool Left(int i) => i == 0 || i == count - 1 || types && i == 1;
-        var widths = Enumerable.Range(0, count).Select(i => Math.Max(i == 0 ? 14 : i == count - 1 ? 0 : types && i == 1 ? 4 : i == count - 2 ? 4 : 5, rows.Max(r => r[i].Length))).ToArray();
-        return string.Concat(rows.Select(r => string.Join(' ', r.Select((cell, i) => Left(i) ? cell.PadRight(widths[i]) : cell.PadLeft(widths[i]))).TrimEnd() + "\n"));
+        all.AddRange(machine.NetworkMounts().Select(m => new Filesystem(m.Source, m.Type, m.Target, 10_485_760, 1_258_240, 5_242_880, 36_120, 9_227_520)));
+        return all;
     }
 
     private Result ExamFree(List<string> args)

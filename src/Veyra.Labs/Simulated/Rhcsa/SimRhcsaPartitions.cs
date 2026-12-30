@@ -27,7 +27,7 @@ public sealed partial class SimCommands
             var output = PartedRun(name, words, out var failed);
             // A disk without a table is an error for scripts only.
             if (!script && words[0] is "print" or "p" && disk.Table == "none") failed = false;
-            if (!script && !failed && words[0] is not "print") output += "Information: You may need to update /etc/fstab.\n\n";
+            if (!script && !failed && words.Exists(w => w is "mklabel" or "mktable" or "mkpart" or "rm" or "resizepart" or "name" or "set")) output += "Information: You may need to update /etc/fstab.\n\n";
             return new Result(output, failed ? 1 : 0);
         }
         var unit = "";
