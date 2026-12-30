@@ -37,7 +37,8 @@ public sealed partial class SimMachine
                     + $"[lab-appstream]\nname=Lab AppStream\nbaseURL={disc}/AppStream\nenabled=0\ngpgcheck=1\ngpgkey=file://{RockyKey}-lab\n");
                 return true;
             case "rhcsa_software_rpms":
-                foreach (var package in Closure(Listed("packages")))
+                // What the server has already is not downloaded again.
+                foreach (var package in Closure(Listed("packages")).Where(p => !IsInstalled(p.Name)))
                     Put($"{a["at"]}/{RpmFileName(package.Name, package.Latest, package.Arch)}", RpmFile(package.Name, package.Latest, package.Arch));
                 return true;
             case "rhcsa_software_flatpak_lab":
