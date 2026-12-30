@@ -177,7 +177,11 @@ public sealed partial class SimCommands
 public sealed partial class SimMachine
 {
     /// <summary>The files a fresh Rocky install has that the everyday tasks and lessons read.</summary>
-    private void SetUpEveryday() => Files.TryAdd("/etc/services", new SimFile { Content = Services });
+    private void SetUpEveryday()
+    {
+        Files.TryAdd("/etc/services", new SimFile { Content = Services });
+        MakeFolder("/etc/sysconfig");
+    }
 
     private const string Services = """
         # /etc/services:

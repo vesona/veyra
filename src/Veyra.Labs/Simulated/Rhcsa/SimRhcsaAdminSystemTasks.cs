@@ -124,7 +124,9 @@ public sealed partial class SimMachine
         }
     }
 
-    private bool TakesTimeFromDhcp => ChronyLines().Any(l => l[2] == "sourcedir" && l[3].TrimEnd('/') == "/run/chrony-dhcp");
+    // PEERNTP=no stops NetworkManager from writing down the servers that DHCP offers.
+    private bool TakesTimeFromDhcp => ChronyLines().Any(l => l[2] == "sourcedir" && l[3].TrimEnd('/') == "/run/chrony-dhcp")
+        && !Text("/etc/sysconfig/network").Split('\n').Any(l => l.Trim().Replace("\"", "").Replace("'", "") == "PEERNTP=no");
 
     // Every line for this program together must give exactly these times of day, on exactly these days.
     private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on) =>

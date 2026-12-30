@@ -158,7 +158,8 @@ public static partial class RhcsaCatalog
         + "for d in $(echo \"$c\" | awk \"\\$1 == \\\"sourcedir\\\" && \\$2 != \\\"/run/chrony-dhcp\\\" {print \\$2}\"); do cat $d/*.sources 2>/dev/null; done ) "
         + "| grep -iE \"^[[:space:]]*(server|pool|peer|refclock)[[:space:]]\"";
 
-    private const string NoTimeFromDhcp = "! chronyd -p | grep -q \"^sourcedir.*/run/chrony-dhcp\"";
+    // chronyd does not read the servers DHCP offers, or PEERNTP=no stops NetworkManager from writing them down.
+    private const string NoTimeFromDhcp = "( ! chronyd -p | grep -q \"^sourcedir.*/run/chrony-dhcp\" || grep -qsE \"^[[:space:]]*PEERNTP=.?no.?$\" /etc/sysconfig/network )";
 
     // The runs of a week and more are compared, so that a timer that leaves out hours or days is not taken for one that never does.
     private static string TimerCheck(string path, string minutes, string user = "") =>
