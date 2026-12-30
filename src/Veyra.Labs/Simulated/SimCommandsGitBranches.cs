@@ -29,6 +29,8 @@ public sealed partial class SimCommands
             return back.Code == 0 ? back with { Error = "" } : back;
         }
         if (checkout && args is ["--ours" or "--theirs", .. var sided]) return TakeSide(git, args[0], sided);
+        // "-qc" is "-q -c".
+        if (args.FindIndex(a => a is "-qc" or "-qb" or "-qC" or "-qB") is >= 0 and var joined) { args[joined] = "-" + args[joined][2]; args.Add("-q"); }
         var quiet = args.Remove("-q") | args.Remove("--quiet");
         var replace = args.Count > 0 && args[0] == (checkout ? "-B" : "-C");
         var create = replace || args.Count > 0 && (args[0] == (checkout ? "-b" : "-c") || args[0] == "--create");
@@ -156,7 +158,7 @@ public sealed partial class SimCommands
     }
 
     /// <summary>Puts "theirs" together with the current commit, taking "base" as where both started.</summary>
-    private static (SortedDictionary<string, GitEntry> Files, Dictionary<string, string> Marked, List<string> Unmerged, string Said) ThreeWay(
+    internal static (SortedDictionary<string, GitEntry> Files, Dictionary<string, string> Marked, List<string> Unmerged, string Said) ThreeWay(
         SimGitRepo repo, SortedDictionary<string, GitEntry> start, SortedDictionary<string, GitEntry> ours, SortedDictionary<string, GitEntry> theirs, string theirName, string ourName = "HEAD")
     {
         var files = new SortedDictionary<string, GitEntry>(ours, StringComparer.Ordinal);

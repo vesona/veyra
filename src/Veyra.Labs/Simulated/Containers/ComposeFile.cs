@@ -50,7 +50,7 @@ internal sealed partial class ComposeProject
     public static ComposeProject Read(string text, string file, string folder, string? name, Func<string, string?> value, Func<string, (string? Text, string? Error)> read)
     {
         var project = new ComposeProject(value) { File = file, Folder = folder };
-        var (root, problem) = Yaml.Parse(project.Prepared(text));
+        var (root, problem) = Yaml.Parse(YamlBlocks.SetAside(text, project._blocks));
         if (problem is not null)
             throw new Wrong($"yaml: line {problem.Line}: " + (problem.Message switch
             {
@@ -61,44 +61,6 @@ internal sealed partial class ComposeProject
         project.Take(map, name, read);
         return project;
     }
-
-    // Lists over several lines are put on one, and "|" and ">" texts are set aside, since the reader takes one line at a time.
-    private string Prepared(string text)
-    {
-        var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        for (var i = 0; i < lines.Count; i++)
-        {
-            if (BlockStart().Match(lines[i]) is { Success: true } block)
-            {
-                var (own, body, last) = (lines[i].Length - lines[i].TrimStart().Length, new List<string>(), i);
-                for (var j = i + 1; j < lines.Count && (lines[j].Trim().Length == 0 || lines[j].Length - lines[j].TrimStart().Length > own); j++) { body.Add(lines[j]); lines[j] = ""; last = j; }
-                var margin = body.Where(b => b.Trim().Length > 0).Select(b => b.Length - b.TrimStart().Length).DefaultIfEmpty(0).Min();
-                var plain = body.Select(b => b.Length > margin ? b[margin..] : "").ToList();
-                _blocks.Add((block.Groups[2].Value[0] == '|' ? string.Join('\n', plain) : string.Join(' ', plain)).TrimEnd() + (block.Groups[2].Value.EndsWith('-') ? "" : "\n"));
-                lines[i] = $"{block.Groups[1].Value} \u0001{_blocks.Count - 1}";
-                i = last;
-                continue;
-            }
-            for (var j = i + 1; j < lines.Count && Open(lines[i]) > 0 && lines[i].TrimStart() is not ['#', ..]; j++) { lines[i] += " " + lines[j].Trim(); lines[j] = ""; }
-        }
-        return string.Join('\n', lines);
-
-        static int Open(string line)
-        {
-            var bare = QuotedText().Replace(line, "");
-            if (!FlowStart().IsMatch(bare)) return 0;
-            return bare.Count(c => c is '[' or '{') - bare.Count(c => c is ']' or '}');
-        }
-    }
-
-    [GeneratedRegex(@"\A(.*:)\s+([|>][-+]?)\s*\z")]
-    private static partial Regex BlockStart();
-
-    [GeneratedRegex("""'[^']*'|"[^"]*"|\$\{[^}]*\}|\s#.*$""")]
-    private static partial Regex QuotedText();
-
-    [GeneratedRegex(@"(:\s|-\s|\A\s*)[\[{]")]
-    private static partial Regex FlowStart();
 
     // ---- values ------------------------------------------------------------------------------
 

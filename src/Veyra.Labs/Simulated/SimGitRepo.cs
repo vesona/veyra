@@ -146,7 +146,9 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
         var split = text.IndexOf("\n\n", StringComparison.Ordinal);
         var head = text[..split].Split('\n');
         var author = head.First(l => l.StartsWith("author ", StringComparison.Ordinal))[7..].Split(' ');
-        return new GitCommit(id, head[0][5..], [.. head.Where(l => l.StartsWith("parent ", StringComparison.Ordinal)).Select(l => l[7..])],
+        // A shallow copy knows its first commit, and nothing of what came before.
+        var cut = Get("shallow")?.Contains(id, StringComparison.Ordinal) == true;
+        return new GitCommit(id, head[0][5..], cut ? [] : [.. head.Where(l => l.StartsWith("parent ", StringComparison.Ordinal)).Select(l => l[7..])],
             string.Join(' ', author[..^2]), long.Parse(author[^2], CultureInfo.InvariantCulture), author[^1], text[(split + 2)..].TrimEnd('\n'),
             long.Parse(head.First(l => l.StartsWith("committer ", StringComparison.Ordinal)).Split(' ')[^2], CultureInfo.InvariantCulture));
     }
@@ -253,6 +255,9 @@ internal sealed partial class SimGitRepo(SimMachine machine, string root, string
         var run = SimMachine.Octal("111");
         var bits = old is null || old.Link is not null ? SimMachine.Octal("664") : old.Mode;
         bits = mode == "100755" ? bits | run : bits & ~run;
+        // Folders made on the way belong to whoever works here.
+        for (var slash = path.IndexOf('/', Root.Length + 1); slash > 0; slash = path.IndexOf('/', slash + 1))
+            machine.Files.TryAdd(path[..slash], new SimFile { IsDirectory = true, Owner = user, Group = user, Mode = SimMachine.Octal("775"), Modified = machine.Now });
         machine.Put(path, content, owner, group);
         var file = machine.Files[path];
         file.Mode = bits;

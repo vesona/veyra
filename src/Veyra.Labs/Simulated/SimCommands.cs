@@ -342,6 +342,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "traceroute": return Traceroute(rest);
             case "crontab": return Crontab(rest, stdin, user);
             case "git": return Git(rest, user);
+            // Only where a team's Git server has been set up.
+            case "gh" when machine.Files.ContainsKey(SimHub.Program): return Gh(rest, stdin, user);
             case "docker": return Docker(rest, stdin, user);
             case "vim" or "vi": return Fail($"{command}: {command} is not simulated here. To edit a file, use nano: nano FILE", 127);
             case "curl": return Curl(rest, user);

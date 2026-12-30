@@ -258,11 +258,13 @@ public sealed partial class SimCommands
             // A merge took a file from one side as it was: then its history is on that side.
             ? c.Parents.Select(p => repo.Tree(repo.Commit(p)!.Tree)).All(t => Compare(t, repo.Tree(c.Tree)).Any(change => specs.Any(s => Under(change.Name, s))))
             : Compare(TreeBefore(repo, c), repo.Tree(c.Tree)).Any(change => specs.Any(s => Under(change.Name, s)));
+        // Both are patterns, tried on every line.
+        static bool Fits(string pattern, string text) => PosixPattern.Compile(pattern, extended: false, PatternReader.Grep, out _) is { } match ? text.Split('\n').Any(match.IsMatch) : text.Contains(pattern, StringComparison.Ordinal);
         int Times(string text) => search!.Length == 0 ? 0 : text.Split(search).Length;
         bool Changes(GitCommit c) => c.Parents.Count < 2 && Compare(TreeBefore(repo, c), repo.Tree(c.Tree)).Any(change => (specs.Count == 0 || specs.Any(s => Under(change.Name, s)))
             && Times(TreeBefore(repo, c).GetValueOrDefault(change.Name) is { } a ? repo.Blob(a.Blob) : "") != Times(repo.Tree(c.Tree).GetValueOrDefault(change.Name) is { } b ? repo.Blob(b.Blob) : ""));
         var commits = told.Where(c => c.Saved >= since && c.Saved <= until && (specs.Count == 0 || Touches(c)) && (!merges || c.Parents.Count > 1) && (!single || c.Parents.Count < 2)
-            && (author is null || c.Author.Contains(author, StringComparison.Ordinal)) && (word is null || c.Message.Contains(word, StringComparison.Ordinal)) && (search is null || Changes(c))).ToList();
+            && (author is null || Fits(author, c.Author)) && (word is null || Fits(word, c.Message)) && (search is null || Changes(c))).ToList();
         if (graph) commits = InTopology(commits);
         // A line leads on to commits that are not shown when only the first few were asked for.
         var known = commits.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
