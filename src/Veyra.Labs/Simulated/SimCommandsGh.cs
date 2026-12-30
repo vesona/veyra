@@ -93,7 +93,12 @@ public sealed partial class SimCommands
     {
         if (!_toTerminal) return string.Concat(rows.Select(r => string.Join('\t', r) + "\n"));
         var wide = heads.Select((h, i) => rows.Select(r => r[i].Length).Append(h.Length).Max()).ToList();
-        return string.Concat(rows.Prepend(heads).Select(row => string.Join("  ", row.Select((cell, i) => cell.PadRight(wide[i]))).TrimEnd() + "\n"));
+        // As gh does, long names are cut so that a row fits on one line. Numbers and addresses are not.
+        const int Line = 95, Least = 12;
+        var cut = heads.Index().Where(h => h.Item is "TITLE" or "BRANCH" or "WORKFLOW").Select(h => h.Index).ToList();
+        while (wide.Sum() + (2 * (wide.Count - 1)) > Line && cut.Count > 0 && cut.MaxBy(i => wide[i]) is var widest && wide[widest] > Least) wide[widest]--;
+        string Fitted(string cell, int i) => cell.Length > wide[i] ? cell[..(wide[i] - 3)] + "..." : cell.PadRight(wide[i]);
+        return string.Concat(rows.Prepend(heads).Select(row => string.Join("  ", row.Select(Fitted)).TrimEnd() + "\n"));
     }
 
     private string GhAgo(DateTime then)
