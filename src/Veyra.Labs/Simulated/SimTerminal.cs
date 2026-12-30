@@ -15,7 +15,8 @@ public sealed class SimulatedLab : ILab
 
     /// <summary>
     /// Told each command line and each file saved in the editor, with the work still to do, which it must run once. It lets
-    /// the app compare the machine before and after. Set it before a terminal opens.
+    /// the app compare the machine before and after. The line is empty for the answer to a question, which may be a password.
+    /// Set it before a terminal opens.
     /// </summary>
     public Action<string, Action>? Observe { get; set; }
 
@@ -333,7 +334,13 @@ public sealed partial class SimTerminal : ITerminalSession
         _cut = false;
         SimCommands.Result result = new("");
         _output("\r\n");
-        lock (_machine.Gate) Watch("", () => result = _commands.Answer(answer));
+        // The answer may be a password, so what is observed gets no words for it.
+        void Work() => result = _commands.Answer(answer);
+        lock (_machine.Gate)
+        {
+            if (_observe is null) Work();
+            else _observe("", Work);
+        }
         _changed?.Invoke();
         Show(result);
     }
