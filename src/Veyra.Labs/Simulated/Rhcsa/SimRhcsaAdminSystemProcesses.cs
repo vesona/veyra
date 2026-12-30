@@ -182,7 +182,7 @@ public sealed partial class SimMachine
         {
             var started = Spawn(words, user, nice, unit);
             if (StartNote().Match(Text(started.Script)) is { Success: true } note)
-                Put(note.Groups[1].Value, Text(note.Groups[1].Value) + $"{Text(BootTimeFile)} {started.Pid}\n");
+                Put(note.Groups[1].Value, Text(note.Groups[1].Value) + $"start-{Boots} {started.Pid}\n");
             return null;
         }
         // A program that does its work and ends.

@@ -109,4 +109,20 @@ public sealed class SimRhcsaServiceRunTests
         Said(shell, "sudo grep 'NOT in sudoers' /var/log/secure").Should().Contain("ana : user NOT in sudoers ; ").And.Contain("COMMAND=/bin/id");
         Said(shell, "journalctl -t sudo -p warning").Should().NotContain("needle");
     }
+
+    [Fact]
+    public void Restarting_the_server_twice_is_not_restarting_the_service()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        lab.Machine.Apply(new StepSpec { Op = "rhcsa_system_program", Args = new() { ["name"] = "ledgerd", ["kind"] = "signal", ["notes"] = "yes" } });
+        lab.Machine.Reboot();
+        lab.Machine.Reboot();
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo -i");
+        Said(shell, "cut -d' ' -f1 /var/lib/ledgerd.starts | sort | uniq -d").Should().BeEmpty();
+
+        shell.Run("systemctl restart ledgerd");
+        Said(shell, "cut -d' ' -f1 /var/lib/ledgerd.starts | sort | uniq -d").Should().NotBeEmpty();
+    }
 }
