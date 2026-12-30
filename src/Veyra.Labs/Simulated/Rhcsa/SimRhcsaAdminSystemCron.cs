@@ -241,11 +241,13 @@ public sealed partial class SimCommands
                 return held is null ? Fail($"no crontab for {owner}") : new Result(held);
             case ["-r"]:
                 if (held is null) return Fail($"no crontab for {owner}");
-                var home = HomeOf(owner);
-                machine.MakeFolder(home + "/.cache/crontab", owner, owner, "700");
-                machine.Put(home + "/.cache/crontab/crontab.bak", held, owner, owner, "600");
+                // The copy goes to whoever types the command: root keeps one for each person.
+                var folder = HomeOf(user) + "/.cache/crontab";
+                var copy = owner == user ? "crontab.bak" : $"crontab.{owner}.bak";
+                machine.MakeFolder(folder, user, user, "700");
+                machine.Put($"{folder}/{copy}", held, user, user, "600");
                 machine.Files.Remove(path);
-                return new Result($"Backup of {owner}'s previous crontab saved to {home}/.cache/crontab/crontab.bak\n");
+                return new Result($"Backup of {owner}'s previous crontab saved to {folder}/{copy}\n");
             case ["-e"]:
                 return Fail("crontab: -e needs a terminal. Write the lines in a file and run: crontab FILE");
             case ["-"]:
