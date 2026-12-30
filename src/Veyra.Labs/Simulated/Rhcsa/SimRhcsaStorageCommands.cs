@@ -267,6 +267,7 @@ public sealed partial class SimCommands
             var full = one.Contains('=') ? one : Full(one);
             var entry = SimMachine.ReadFstab(listed).LastOrDefault(e => e.Folder == full || e.Spec == one || (disks.Resolve(e.Spec) is { Length: > 0 } d && d == disks.Resolve(full)));
             if (entry is null) return Fail($"mount: {one}: can't find in /etc/fstab.");
+            if (entry.Folder is "/" or "/boot/efi") return Fail($"mount: {entry.Folder}: {(entry.Folder == "/" ? "/dev/vda4" : "/dev/vda2")} already mounted on {entry.Folder}.{more}", 32);
             var there = machine.Mounted().Count;
             return machine.MountEntry(entry) is { } why ? Fail(Said(why), 32)
                 : new Result(Done(disks.Resolve(entry.Spec) is { Length: > 0 } from ? DiskSet.PathOf(from) : entry.Spec, entry.Folder), 0, machine.Mounted().Count > there ? FstabHint() : "");

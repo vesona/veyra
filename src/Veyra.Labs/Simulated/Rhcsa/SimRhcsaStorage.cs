@@ -11,7 +11,7 @@ public sealed partial class SimMachine
     internal const string Swaps = "/run/veyra/swaps";
     private const string SystemSwap = "/dev/vda3";
     private const string RootUuid = "726bc781-b6f1-49ed-b938-17929071430d";
-    private const string BootUuid = "082dff6e-a303-460a-908d-5164f02c17ab";
+    private const string FirmwareUuid = "07AF-A9AC";
     private const string SwapUuid = "5b9e1c3a-6f0e-4d0a-9a51-2f4f7a1d8c22";
 
     internal DiskSet ReadDisks() => DiskSet.Load(Files.GetValueOrDefault(DiskSet.Store)?.Content ?? "");
@@ -67,7 +67,7 @@ public sealed partial class SimMachine
     {
         Put("/etc/fstab", "\n#\n# /etc/fstab\n#\n# Accessible filesystems, by reference, are maintained under '/dev/disk/'.\n# See man pages fstab(5), findfs(8), mount(8) and/or blkid(8) for more info.\n#\n"
             + $"UUID={RootUuid} /                       xfs     defaults        0 0\n"
-            + $"UUID={BootUuid} /boot                   xfs     defaults        0 0\n"
+            + $"UUID={FirmwareUuid}          /boot/efi               vfat    defaults,umask=0077,shortname=winnt 0 2\n"
             + $"UUID={SwapUuid} none                    swap    defaults        0 0\n");
         WriteDisks(new DiskSet());
     }
@@ -186,7 +186,7 @@ public sealed partial class SimMachine
             .Select(f => new FstabEntry(f[0], f[1], f[2], f.Length > 3 ? f[3] : "defaults"))];
 
     /// <summary>Whether an entry is for the system disk, which the simulation never takes apart.</summary>
-    internal static bool SystemEntry(FstabEntry e) => e.Folder is "/" or "/boot" || e.Spec is $"UUID={SwapUuid}" or SystemSwap;
+    internal static bool SystemEntry(FstabEntry e) => e.Folder is "/" or "/boot" or "/boot/efi" || e.Spec is $"UUID={SwapUuid}" or SystemSwap;
 
     // What mount takes in the options column. A real server stops at boot on a misspelt one, so this one does too.
     private static readonly HashSet<string> MountOptions = new(StringComparer.Ordinal)

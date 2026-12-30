@@ -141,7 +141,7 @@ public sealed class SimRhcsaBlindTests
         SimulatedLab lab = Server();
         SimCommands shell = new(lab.Machine);
         shell.Run("sudo mkfs.xfs -f /dev/vdb; sudo mkdir /data /more; echo '/dev/vdb /data xfs defaults 0 0' | sudo tee -a /etc/fstab");
-        shell.Run("sudo mount -av").Output.Should().StartWith("/                        : ignored\n").And.Contain("none                     : ignored\n")
+        shell.Run("sudo mount -av").Output.Should().StartWith("/                        : ignored\n").And.Contain("/boot/efi                : already mounted\n").And.Contain("none                     : ignored\n")
             .And.Contain("mount: (hint) your fstab has been modified").And.EndWith("/data                    : successfully mounted\n");
         shell.Run("sudo mount -va").Output.Should().EndWith("/data                    : already mounted\n").And.NotContain("hint");
         shell.Run("sudo umount /data; sudo mount -vo ro /dev/vdb /data").Output.Should().Be("mount: /dev/vdb mounted on /data.\n");
