@@ -71,8 +71,25 @@ public sealed partial class SimMachine
                 Note(A("name"), "starting a run");
                 Note(A("name"), $"the run failed with error {A("last")}", 3);
                 return true;
+            case "rhcsa_cover_power_off_plan":
+                PlanShutdown(Now.AddMinutes(300), "poweroff", "");
+                return true;
+            case "rhcsa_cover_info": return true;
+            case "rhcsa_cover_peer_account":
+                Peers[PeerName].AddNetworkUser(A("user"));
+                return true;
             default: return false;
         }
+    }
+
+    internal const string PlannedShutdownFile = "/run/systemd/shutdown/scheduled";
+
+    /// <summary>Plans a restart or power-off, which systemd keeps in a file under /run. The time is the server's own.</summary>
+    internal void PlanShutdown(DateTime at, string mode, string message)
+    {
+        var utc = at - AheadOfUtc;
+        var microseconds = (utc - DateTime.UnixEpoch).Ticks / TimeSpan.TicksPerMicrosecond;
+        Put(PlannedShutdownFile, $"USEC={microseconds}\nWARN_WALL=1\nMODE={mode}\n" + (message.Length > 0 ? $"WALL_MESSAGE={message.Replace(" ", "\\x20", StringComparison.Ordinal)}\n" : ""));
     }
 
     private bool? CoverHolds(string type, IReadOnlyDictionary<string, string> args)
@@ -92,6 +109,14 @@ public sealed partial class SimMachine
                 return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
             case "rhcsa_cover_answer":
                 return Files.TryGetValue(A("path"), out var answer) && answer.Content.Trim() == A("text");
+            case "rhcsa_cover_restart_plan":
+                return Text(A("path")).Split('\n').Any(l => l.StartsWith("Reboot scheduled for ", StringComparison.Ordinal) && l.Contains($" {A("time")}:00 ", StringComparison.Ordinal));
+            case "rhcsa_cover_info_page":
+                return Text(A("path")).Split('\n').Take(3).Any(l => l.Contains($"Node: {A("name")} invocation", StringComparison.Ordinal));
+            case "rhcsa_cover_one_of":
+                return A("texts").Split(',').Contains(Text(A("path")).Trim());
+            case "rhcsa_cover_peer_no_password":
+                return Peers[PeerName].RunAs($"passwd -S {A("user")}", "root").Output.Split(' ') is [_, "L" or "LK", ..];
             case "rhcsa_cover_mode":
                 return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
             default: return null;

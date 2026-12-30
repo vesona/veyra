@@ -33,6 +33,9 @@ public sealed partial class SimMachine
 
     private static string MountRecord(string target) => NfsMounts + target.Replace('/', '%');
 
+    private IEnumerable<string> ExportRoots() => (Files.GetValueOrDefault(Exports)?.Content ?? "").Split('\n')
+        .Select(line => line.Split('#')[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Where(words => words.Length > 0).Select(words => words[0].TrimEnd('/'));
+
     // The export line that holds a path, when the server shares it.
     private (string Root, bool ReadOnly)? ExportOf(string path)
     {
@@ -60,7 +63,11 @@ public sealed partial class SimMachine
         if (Lookup(host) is not { } found) return $"mount.nfs: Failed to resolve server {host}: Name or service not known";
         if (PeerAt(found.Address) is not { } server) return $"mount.nfs: No route to host for {source} on {target}";
         if (!server.IsUnitActive("nfs-server.service")) return $"mount.nfs: Connection refused for {source} on {target}";
-        if (server.ExportOf(path) is not { } export || !server.Files.TryGetValue(path, out var remote) || !remote.IsDirectory)
+        // A folder above the shares can be mounted too, as NFS 4 allows. It shows the way to the shares and nothing else.
+        var above = server.ExportRoots().Where(root => root.StartsWith(path + "/", StringComparison.Ordinal)).ToList();
+        var shared = server.ExportOf(path);
+        var remote = server.Files.GetValueOrDefault(path) ?? (above.Count > 0 ? new SimFile { IsDirectory = true, Mode = Octal("755") } : null);
+        if (shared is null && above.Count == 0 || remote is not { IsDirectory: true })
             return $"mount.nfs: mounting {source} failed, reason given by server: No such file or directory";
         // The server's files are shown under the mount point. What was in the folder is hidden until the share goes.
         var hidden = Files.Keys.Where(p => p.StartsWith(target + "/", StringComparison.Ordinal)).ToList();
@@ -69,14 +76,17 @@ public sealed partial class SimMachine
             Files[$"/var/lib/veyralab/hidden{file}"] = Files[file];
             Files.Remove(file);
         }
-        foreach (var file in server.Files.Keys.Where(p => p.StartsWith(path + "/", StringComparison.Ordinal)).ToList())
+        foreach (var file in server.Files.Keys.Where(p => p.StartsWith(path + "/", StringComparison.Ordinal)
+                && (shared is not null || above.Any(root => $"{p}/".StartsWith(root + "/", StringComparison.Ordinal) || root.StartsWith(p + "/", StringComparison.Ordinal)))).ToList())
             Files[target + file[path.Length..]] = Clone(server.Files[file]);
         Put($"/var/lib/veyralab/was{target.Replace('/', '%')}", $"{Convert.ToString(folder.Mode, 8)} {folder.Owner} {folder.Group} {folder.Label}\n");
         (folder.Mode, folder.Owner, folder.Group) = (remote.Mode, remote.Owner, remote.Group);
+        var asked = options.Split(',');
         // A share brings no labels along. Everything in it has one type: nfs_t, or the one the context option names.
-        folder.Label = options.Split(',').FirstOrDefault(o => o.StartsWith("context=", StringComparison.Ordinal))?.Trim('"').Split(':').ElementAtOrDefault(2) ?? "nfs_t";
-        var readOnly = export.ReadOnly || options.Split(',').Contains("ro");
-        Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(readOnly ? "ro" : "rw")},relatime,vers=4.2,hard,proto=tcp,sec=sys\n");
+        folder.Label = asked.FirstOrDefault(o => o.StartsWith("context=", StringComparison.Ordinal))?.Trim('"').Split(':').ElementAtOrDefault(2) ?? "nfs_t";
+        var readOnly = shared is not { ReadOnly: false } || asked.Contains("ro");
+        var limits = string.Concat(new[] { "nosuid", "nodev", "noexec" }.Where(asked.Contains).Select(o => "," + o));
+        Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(readOnly ? "ro" : "rw")}{limits},relatime,vers=4.2,hard,proto=tcp,sec=sys\n");
         return null;
     }
 

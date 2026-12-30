@@ -184,6 +184,9 @@ public sealed partial class SimCommands
             var path = listed.Replace("%h", home, StringComparison.Ordinal).Replace("%u", name, StringComparison.Ordinal);
             if (!path.StartsWith('/')) path = home + "/" + path;
             if (!target.Files.TryGetValue(path, out var file) || !file.Content.Split('\n').Any(l => !l.TrimStart().StartsWith('#') && l.Split(' ').Contains(blob))) continue;
+            // sshd reads the file as the person who signs in, so one that only root may open is no use.
+            var closed = target.Files.TryGetValue(path[..path.LastIndexOf('/')], out var folder) && !target.Allows(folder, name, 1);
+            if (closed || !target.Allows(file, name, 4)) continue;
             if (target.Sshd("strictmodes", name, "yes") == "yes")
             {
                 var loose = new[] { home, path[..path.LastIndexOf('/')], path }.FirstOrDefault(p =>
