@@ -102,7 +102,7 @@ public sealed partial class SimMachine
                     && RunAs($"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("target")} \"id -un; uname -n\"", A("user")).Output
                         .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('.')[0]).SequenceEqual([A("as"), A("host")]);
             case "rhcsa_mock_ssh_keys_only":
-                return Peers.TryGetValue(A("host"), out var shut) && Restarted(shut) && shut.SshListens(22) && shut.Sshd("passwordauthentication", A("user"), "yes") == "no";
+                return Peers.TryGetValue(A("host"), out var shut) && Restarted(shut) && shut.SshListens(22) && !shut.SshTakes("password", A("user")) && !shut.SshTakes("publickey,password", A("user"));
             case "rhcsa_mock_no_lvm_left":
                 var disks = ReadDisks();
                 return disks.FindDisk(A("disk")) is { } used && !used.Parts.Any(p => p.Type == "lvm" && p.Sectors == Number(A("mib")) * DiskSet.SectorsPerMiB)
