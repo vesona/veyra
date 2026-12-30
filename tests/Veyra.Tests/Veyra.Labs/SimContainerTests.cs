@@ -173,6 +173,27 @@ public sealed class SimContainerTests
         Output("curl -s -d text=New -o /dev/null -w '%{http_code}' localhost:8088/notices").Should().Be("303");
     }
 
+    // Recorded with PostgreSQL 18: psql runs what is left of a plain dump, while pg_restore and gunzip see that something is missing.
+    [Fact]
+    public void A_dump_that_was_cut_short_is_noticed_only_by_the_tools_that_can_tell()
+    {
+        Board("running");
+        Output("docker compose exec -T db pg_dump -U board --clean --if-exists board > whole.sql; docker compose exec -T db pg_dump -U board -Fc board > whole.dump; gzip -k whole.sql");
+        Output("n=$(grep -n '^COPY' whole.sql | cut -d: -f1); head -n $n whole.sql > cut.sql; for f in whole.dump whole.sql.gz; do head -c $(($(stat -c %s $f) * 8 / 10)) $f > cut-$f; done");
+
+        _shell.Run("docker compose exec -T db pg_restore -U board -d board --clean --if-exists --single-transaction --exit-on-error < cut-whole.dump").Error
+            .Should().Contain("could not read from input file: end of file");
+        Error("gunzip -t cut-whole.sql.gz").Should().Contain("unexpected end of file");
+        Output("curl -s localhost:8088").Should().Contain(BoardLab.Notices[0]);
+
+        Output("docker compose exec -T db psql -U board -d board -q -v ON_ERROR_STOP=1 --single-transaction < cut.sql");
+        Output("docker compose exec -T db psql -U board -tAc 'SELECT count(*) FROM notices'").Should().Be("0\n");
+    }
+
+    [Fact]
+    public void A_sum_takes_the_number_a_command_prints() =>
+        Output("echo hello > a; echo $(( $(stat -c %s a) * 8 / 10 )) $(( 2 * $((1+2)) ))").Should().Be("4 6\n");
+
     [Fact]
     public void Psql_answers_like_the_real_one()
     {

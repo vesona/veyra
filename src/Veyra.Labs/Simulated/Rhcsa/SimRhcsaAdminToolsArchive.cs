@@ -10,7 +10,30 @@ namespace Veyra.Labs.Simulated;
 /// </summary>
 public sealed partial class SimCommands
 {
-    private sealed record Squeeze(string Name, string Magic, string Suffix);
+    private sealed record Squeeze(string Name, string Magic, string Suffix)
+    {
+        // The mark of the line that says how long the content is. Files saved before it existed have none.
+        private const char LengthMark = '\u001e';
+
+        public string Close(string content) => string.Create(CultureInfo.InvariantCulture, $"{Magic}{LengthMark}{content.Length}\n{content}");
+
+        /// <summary>What is inside, and whether the file ends before all of it is there, as after a broken download.</summary>
+        public (string Content, bool Cut) Open(string packed)
+        {
+            var inside = packed[Magic.Length..];
+            if (!inside.StartsWith(LengthMark)) return (inside, false);
+            var end = inside.IndexOf('\n');
+            if (end < 0 || !int.TryParse(inside.AsSpan(1, end - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length)) return ("", true);
+            var content = inside[(end + 1)..];
+            if (content.Length <= length) return (content, content.Length < length);
+            // Two files put one after the other open as one.
+            var next = content[length..];
+            var (rest, cut) = next.StartsWith(Magic, StringComparison.Ordinal) ? Open(next) : ("", false);
+            return (content[..length] + rest, cut);
+        }
+
+        public string CutShort(string name) => this == Gzip ? $"\ngzip: {name}: unexpected end of file\n" : this == Xz ? $"xz: {(name == "stdin" ? "(stdin)" : name)}: Unexpected end of input\n" : $"bzip2: {name}: file ends unexpectedly\n";
+    }
 
     private static readonly Squeeze Gzip = new("gzip", "\u001f\u008bGZ\n", ".gz"), Bzip2 = new("bzip2", "BZh9\u001f\n", ".bz2"), Xz = new("xz", "\u00fd7zXZ\n", ".xz");
 
@@ -136,7 +159,7 @@ public sealed partial class SimCommands
                 packed = Packed(Members(packed)!.Where(m => Left(m.Name)));
                 shown = shown.Where(Left).ToList();
             }
-            if (with is not null) packed = with.Magic + packed;
+            if (with is not null) packed = with.Close(packed);
             if (archive == "-") return new Result(packed, made.Code, errors + Join(shown));
             return Write(Full(archive), packed, user) is { } no
                 ? Fail($"tar: {archive}: Cannot open: {no}{Stop}", 2)
@@ -148,7 +171,8 @@ public sealed partial class SimCommands
         var found = SqueezedBy(read!);
         if (with is not null && found != with)
             return Fail($"{(with == Gzip ? "\ngzip: stdin: not in gzip format" : with == Bzip2 ? "bzip2: (stdin) is not a bzip2 file." : "xz: (stdin): File format not recognized")}\ntar: Child returned status {(with == Bzip2 ? 2 : 1)}{Stop}", 2);
-        var opened = found is null ? read! : read![found.Magic.Length..];
+        var (opened, cut) = found is null ? (read!, false) : found.Open(read!);
+        if (cut) return Fail($"{found!.CutShort("stdin")}tar: Child returned status {(found == Bzip2 ? 2 : 1)}{Stop}", 2);
         if (wildcards && Members(opened) is { } all)
         {
             var globs = names.Select(n => Glob(n, false)).ToList();
@@ -203,8 +227,10 @@ public sealed partial class SimCommands
         {
             // A script's pipe that brought nothing still makes an archive, with nothing in it.
             if (stdin.Length == 0 && (machine.IsRhcsa || TypedHere && _toTerminal)) return Fail($"{program}: compressed data not written to a terminal. For help, type: {program} -h");
-            if (!open) return new Result(kind.Magic + stdin);
-            return stdin.StartsWith(kind.Magic, StringComparison.Ordinal) ? new Result(stdin[kind.Magic.Length..]) : Fail($"{program}: stdin: not in {program} format");
+            if (!open) return new Result(kind.Close(stdin));
+            if (!stdin.StartsWith(kind.Magic, StringComparison.Ordinal)) return Fail($"{program}: stdin: not in {program} format");
+            var (piped, broken) = kind.Open(stdin);
+            return new Result(test ? "" : piped, broken ? 1 : 0, broken ? kind.CutShort("stdin") : "");
         }
         var output = new StringBuilder();
         var errors = new StringBuilder();
@@ -232,6 +258,14 @@ public sealed partial class SimCommands
                 continue;
             }
             var squeezed = content!.StartsWith(kind.Magic, StringComparison.Ordinal);
+            var (inside, cutShort) = squeezed ? kind.Open(content) : ("", false);
+            if (cutShort && (test || open))
+            {
+                if (print && !test) output.Append(inside);
+                errors.Append(kind.CutShort(name));
+                code = kind == Bzip2 ? 2 : 1;
+                continue;
+            }
             if (test)
             {
                 if (squeezed) { if (verbose) errors.Append($"{name}:\t OK\n"); continue; }
@@ -241,7 +275,7 @@ public sealed partial class SimCommands
             }
             if (list)
             {
-                var size = squeezed ? Encoding.UTF8.GetByteCount(content[kind.Magic.Length..]) : 0;
+                var size = squeezed ? Encoding.UTF8.GetByteCount(inside) : 0;
                 if (!squeezed) { errors.Append($"{program}: {name}: not in {program} format\n"); code = 1; }
                 else if (kind == Gzip) output.Append(CultureInfo.InvariantCulture, $"         compressed        uncompressed  ratio uncompressed_name\n{SizeOf(file),19} {size,19}   0.0% {name.Replace(".gz", "", StringComparison.Ordinal)}\n");
                 else output.Append(CultureInfo.InvariantCulture, $"Strms  Blocks   Compressed Uncompressed  Ratio  Check   Filename\n    1       1 {SizeOf(file),10} B {size,10} B  1.000  CRC64   {name}\n");
@@ -253,7 +287,7 @@ public sealed partial class SimCommands
                 if (print)
                 {
                     if (!squeezed) { errors.Append($"{(command == "zcat" ? "\ngzip" : program)}: {name}: not in {program} format\n"); code = 1; }
-                    else output.Append(content[kind.Magic.Length..]);
+                    else output.Append(inside);
                     continue;
                 }
                 var tail = kind == Gzip && path.EndsWith(".tgz", StringComparison.Ordinal) ? ".tgz" : kind.Suffix;
@@ -265,18 +299,18 @@ public sealed partial class SimCommands
                 }
                 if (!squeezed) { errors.Append($"{program}: {name}: {(kind == Xz ? "File format not recognized" : $"not in {program} format")}\n"); code = 1; continue; }
                 target = path[..^tail.Length] + (tail == ".tgz" ? ".tar" : "");
-                result = content[kind.Magic.Length..];
+                result = inside;
             }
             else
             {
-                if (print) { output.Append(kind.Magic).Append(content); continue; }
+                if (print) { output.Append(kind.Close(content)); continue; }
                 if (path.EndsWith(kind.Suffix, StringComparison.Ordinal))
                 {
                     errors.Append(kind == Xz ? $"xz: {name}: File already has '.xz' suffix, skipping\n" : $"{program}: {name} already has {kind.Suffix} suffix -- unchanged\n");
                     continue;
                 }
                 target = path + kind.Suffix;
-                result = kind.Magic + content;
+                result = kind.Close(content);
             }
             var shown = name.StartsWith('/') ? target : target[(target.LastIndexOf('/') + 1)..];
             if (machine.Files.ContainsKey(target) && !force)
@@ -308,7 +342,7 @@ public sealed partial class SimCommands
         {
             if (!machine.Files.TryGetValue(Full(name), out var file) || file.IsDirectory || file.Link is not null || !machine.Allows(file, user, 4)) return null;
             var squeeze = SqueezedBy(file.Content);
-            if (squeeze == Gzip) return "gzip compressed data, from Unix, original size modulo 2^32 " + (file.Content.Length - Gzip.Magic.Length);
+            if (squeeze == Gzip) return "gzip compressed data, from Unix, original size modulo 2^32 " + Gzip.Open(file.Content).Content.Length;
             if (squeeze == Bzip2) return "bzip2 compressed data, block size = 900k";
             if (squeeze == Xz) return "XZ compressed data, checksum CRC64";
             return file.Content.StartsWith(TarHead, StringComparison.Ordinal) ? "POSIX tar archive (GNU)" : null;

@@ -240,6 +240,8 @@ public sealed partial class SimCommands
             var (text, unread) = operand is null ? (stdin, null) : Read(Full(operand), user);
             if (text is null) return Fail($"pg_restore: error: could not open input file \"{operand}\": {unread}");
             if (text.Length < 5) return Fail($"pg_restore: error: input file is too short (read {text.Length}, expected 5)");
+            if (text.StartsWith("PGDMP", StringComparison.Ordinal) && !text.EndsWith(PgArchiveEnd, StringComparison.Ordinal))
+                return Fail("pg_restore: error: could not read from input file: end of file");
             if (!text.StartsWith(PgArchive, StringComparison.Ordinal))
                 return Fail(text.Contains("PostgreSQL database dump", StringComparison.Ordinal) ? "pg_restore: error: input file appears to be a text format dump. Please use psql." : "pg_restore: error: input file does not appear to be a valid archive");
             archive = text;
@@ -268,11 +270,11 @@ public sealed partial class SimCommands
                 var key = SimMachine.Sha256($"{machine.Now.Ticks}")[..32];
                 var version = PgVersion(machine.Inside.Image);
                 var dump = PgCluster.Dump(cluster.Database(target.Name)!, version, key, clean && format == "p", ifExists, create, !noOwner, !dataOnly, !schemaOnly);
-                if (format == "c") dump = PgArchive + dump;
+                if (format == "c") dump = PgArchive + dump + PgArchiveEnd;
                 if (output is null) return new Result(dump);
                 return Write(Full(output), dump, user) is { } why ? Fail($"pg_dump: error: could not open output file \"{output}\": {why}") : new Result("");
             case "pg_restore":
-                return Restore(link, target, archive![PgArchive.Length..], clean, ifExists, create, noOwner, once, stop, output, user);
+                return Restore(link, target, archive![PgArchive.Length..^PgArchiveEnd.Length], clean, ifExists, create, noOwner, once, stop, output, user);
         }
         var session = new PgSession(cluster, target.Name, role) { StopOnError = stop, Quiet = quiet, Bare = bare, Unaligned = unaligned, Version = PgVersion(machine.Inside.Image) };
         Result said;
@@ -303,6 +305,8 @@ public sealed partial class SimCommands
     }
 
     private const string PgArchive = "PGDMP (simulated custom format)\n";
+    // The real format knows how long it is, so a file that was cut short is noticed.
+    private const string PgArchiveEnd = "(end of archive)\n";
 
     private Result Restore(DatabaseLink link, DatabaseAddress target, string plain, bool clean, bool ifExists, bool create, bool noOwner, bool once, bool stop, string? output, string user)
     {

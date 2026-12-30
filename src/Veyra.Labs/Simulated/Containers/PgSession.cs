@@ -76,7 +76,8 @@ internal sealed class PgSession(PgCluster cluster, string database, string user)
                 if (each.TrimStart().StartsWith("COPY ", StringComparison.OrdinalIgnoreCase) && each.Contains("FROM stdin", StringComparison.OrdinalIgnoreCase))
                 {
                     var rows = new List<string>();
-                    while (++i < lines.Length && lines[i].TrimEnd('\r') != "\\.") rows.Add(lines[i].TrimEnd('\r'));
+                    // A file that was cut short ends here without "\.", and psql takes the rows it has.
+                    while (++i < lines.Length && lines[i].TrimEnd('\r') != "\\." && !(i == lines.Length - 1 && lines[i].Length == 0)) rows.Add(lines[i].TrimEnd('\r'));
                     fine = Told(cluster.Copy(Database, each, rows), each, named.Length > 0 ? $"{named}:{i + 1}: " : "");
                 }
                 else fine = One(each, place);

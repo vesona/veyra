@@ -130,8 +130,11 @@ public static partial class CheckCatalog
                 + $"{Here("docker compose up -d")}; {Pin("After+the+trouble")}; {Here($"bash ./restore.sh {Newest}")}; {page}", o =>
                 o.Split('\n', StringSplitOptions.RemoveEmptyEntries) is ["works", var before, var said, var after, ..]
                 && (said == "failed" ? before == after : Said(o, "claimed", "<li>Before the trouble</li>") && !o.Contains("After the trouble", StringComparison.Ordinal))),
-            "board_restore_refuses" => new($"{Pin("Still+here")}; echo 'not a backup' > /tmp/veyra-not-a-backup; chmod 644 /tmp/veyra-not-a-backup; test -f {BoardLab.Folder}/restore.sh && echo script; {Here("bash ./restore.sh /tmp/veyra-not-a-backup")} || echo refused; {Here("bash ./restore.sh /tmp/veyra-no-such-file")} || echo refused; {page}", o =>
-                Said(o, "script", "<li>Still here</li>", "refused\nrefused")),
+            // Text that is no backup, the learner's own backup cut short, and a file that is not there.
+            "board_restore_refuses" => new($"{Pin("Still+here")}; {Here("bash ./backup.sh")}; f={Newest}; head -c $(($(stat -c %s $f) * 8 / 10)) $f > /tmp/veyra-cut-short; echo 'not a backup' > /tmp/veyra-not-a-backup; "
+                + $"chmod 644 /tmp/veyra-*; test -s /tmp/veyra-cut-short && test -f {BoardLab.Folder}/restore.sh && echo script; {Here("bash ./restore.sh /tmp/veyra-not-a-backup")} || echo refused; "
+                + $"{Here("bash ./restore.sh /tmp/veyra-cut-short")} || echo refused; {Here("bash ./restore.sh /tmp/veyra-no-such-file")} || echo refused; {page}", o =>
+                Said(o, "script", "<li>Still here</li>", "refused\nrefused\nrefused")),
             "board_backup_private" => new($"{Here("bash ./backup.sh")} && echo ran; f={Newest}; sudo -u nobody head -c 1 $f >/dev/null 2>&1 && echo open; test -s $f && echo full", o => Said(o, "ran", "full") && !o.Contains("open", StringComparison.Ordinal)),
             "board_scripts_no_password" => new($"cd {BoardLab.Folder} && test -f backup.sh && test -f restore.sh && echo both; grep -l '{BoardLab.Password}' *.sh", o => o.Trim() == "both"),
             _ => null,
