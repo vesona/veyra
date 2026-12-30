@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaStorageNames =
     [
         "lsblk", "blkid", "findmnt", "df", "mount", "umount", "free", "swapon", "swapoff", "mkswap", "mkfs", "mkfs.xfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2",
-        "mkfs.vfat", "wipefs", "xfs_growfs", "resize2fs", "fsck", "fsck.ext4", "e2fsck", "xfs_repair", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
+        "mkfs.vfat", "mkfs.fat", "wipefs", "xfs_growfs", "resize2fs", "fsck", "fsck.ext4", "e2fsck", "xfs_repair", "xfs_admin", "e2label", "fatlabel", "tune2fs", "parted", "fdisk", "partprobe", "udevadm",
         "pvcreate", "pvs", "pvscan", "pvdisplay", "pvresize", "pvmove", "pvremove", "vgchange", "vgcreate", "vgs", "vgscan", "vgdisplay", "vgextend", "vgreduce", "vgrename", "vgremove",
         "lvcreate", "lvs", "lvscan", "lvdisplay", "lvextend", "lvreduce", "lvresize", "lvrename", "lvremove",
     ];
@@ -49,7 +49,7 @@ public sealed partial class SimCommands
             "swapon" => ExamSwapon(args),
             "swapoff" => ExamSwapoff(args),
             "mkswap" => Mkswap(args),
-            "mkfs" or "mkfs.xfs" or "mkfs.ext4" or "mkfs.ext3" or "mkfs.ext2" or "mkfs.vfat" => Mkfs(command, args, stdin),
+            "mkfs" or "mkfs.xfs" or "mkfs.ext4" or "mkfs.ext3" or "mkfs.ext2" or "mkfs.vfat" or "mkfs.fat" => Mkfs(command, args, stdin),
             "wipefs" => Wipefs(args),
             "partprobe" => new Result(""),
             "xfs_growfs" => XfsGrow(args),

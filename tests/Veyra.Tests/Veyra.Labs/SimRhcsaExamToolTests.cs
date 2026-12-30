@@ -36,6 +36,42 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void Curl_shows_headers_talk_and_page_in_that_order()
+    {
+        SimCommands shell = Server(("rhcsa_network_web", []));
+        shell.Run("curl -i http://localhost/").Output.Should().StartWith("HTTP/1.1 200 OK\n").And.Contain("\n\nintranet");
+        SimCommands.Result told = shell.Run("curl -v http://localhost/");
+        told.Output.Should().StartWith("intranet");
+        told.Mixed.Should().Contain("< \nintranet");
+    }
+
+    [Fact]
+    public void The_package_server_of_the_lab_answers_curl()
+    {
+        SimCommands shell = Server(("rhcsa_software_flatpak_lab", []));
+        shell.Run("curl -s http://repo.lab.example.com/flatpak/lab.flatpakrepo").Output.Should().StartWith("[Flatpak Repo]\n");
+        shell.Run("curl http://repo.lab.example.com/flatpak/").Output.Should().Contain("lab.flatpakrepo");
+    }
+
+    [Fact]
+    public void An_app_can_be_reinstalled_from_another_remote()
+    {
+        SimCommands shell = Server(("rhcsa_software_flatpak_lab", []), ("rhcsa_software_package", new() { ["name"] = "flatpak", ["state"] = "present" }),
+            ("rhcsa_software_flatpak_app", new() { ["remote"] = "old", ["app"] = "org.example.Notes" }));
+        Type(shell, "sudo flatpak remote-add new http://repo.lab.example.com/flatpak/lab.flatpakrepo", "sudo flatpak install -y --reinstall new org.example.Notes org.example.Platform", "sudo flatpak remote-delete old");
+        shell.Run("flatpak list --columns=application,origin").Output.Should().Contain("org.example.Notes    new").And.NotContain("old");
+        shell.Run("flatpak remotes").Output.Should().NotContain("old");
+    }
+
+    [Fact]
+    public void Mkfs_fat_is_the_same_program_as_mkfs_vfat()
+    {
+        SimCommands shell = Server();
+        Type(shell, "sudo mkfs.fat -F 32 -n EAST /dev/vdb").Should().Be("mkfs.fat 4.2 (2021-01-31)\n");
+        shell.Run("lsblk -no FSTYPE,LABEL /dev/vdb").Output.Should().Contain("vfat").And.Contain("EAST");
+    }
+
+    [Fact]
     public void Rescue_mode_asks_for_the_root_password_and_goes_on_to_the_normal_target()
     {
         SimCommands shell = Server();
