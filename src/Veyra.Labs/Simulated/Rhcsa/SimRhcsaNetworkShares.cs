@@ -31,6 +31,15 @@ public sealed partial class SimMachine
         .Where(p => p.StartsWith(NfsMounts, StringComparison.Ordinal)).Order(StringComparer.Ordinal)
         .Select(p => Files[p].Content.TrimEnd('\n').Split('\t')).Select(w => (w[0], w[1], w[2], w[3]));
 
+    // The options of the share a path lies on. Null for a path on this machine's own disks.
+    private string? ShareAt(string path)
+    {
+        if (Peers.Count == 0) return null;
+        for (var end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
+            if (Files.TryGetValue(MountRecord(path[..end]), out var record)) return record.Content.TrimEnd('\n').Split('\t')[3];
+        return null;
+    }
+
     private static string MountRecord(string target) => NfsMounts + target.Replace('/', '%');
 
     private IEnumerable<string> ExportRoots() => (Files.GetValueOrDefault(Exports)?.Content ?? "").Split('\n')
@@ -291,7 +300,9 @@ public sealed partial class SimMachine
         {
             case "rhcsa_network_export":
                 var path = args["path"];
-                peer!.DefineUnit("nfs-server.service", "NFS server and services", enabled: true);
+                Give("nfs-utils");
+                peer!.Give("nfs-utils");
+                peer.DefineUnit("nfs-server.service", "NFS server and services", enabled: true);
                 peer.Put($"{path}/{args.GetValueOrDefault("file", "readme")}", args.GetValueOrDefault("text", "shared-files") + "\n");
                 peer.Files[path].Mode = Octal(args.GetValueOrDefault("mode", "777"));
                 if (!peer.Files.ContainsKey(Exports)) peer.Put(Exports, "");
@@ -312,6 +323,8 @@ public sealed partial class SimMachine
                 foreach (var file in Files.Keys.Where(p => p == $"/rhome/{user}" || p.StartsWith($"/rhome/{user}/", StringComparison.Ordinal)).ToList()) Files.Remove(file);
                 return true;
             case "rhcsa_network_autofs_installed":
+                Give("autofs");
+                Give("nfs-utils");
                 InstallAutofs();
                 return true;
             default:

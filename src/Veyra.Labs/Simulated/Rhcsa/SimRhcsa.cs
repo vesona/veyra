@@ -27,6 +27,15 @@ public sealed partial class SimMachine
     /// <summary>Other machines this one can reach over the network, by name. Saved and restored with it.</summary>
     internal Dictionary<string, SimMachine> Peers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>On the second server: the one the learner works on. It is not saved with the state, only set again.</summary>
+    internal SimMachine? FirstServer { get; private set; }
+
+    private void AddPeer(string name, SimMachine peer)
+    {
+        peer.FirstServer = this;
+        Peers[name] = peer;
+    }
+
     /// <summary>Whether the server is at its boot menu or in a recovery shell, where typed lines are not ordinary commands.</summary>
     public bool Recovering => BootStage.Length > 0;
 
@@ -162,11 +171,16 @@ public sealed partial class SimMachine
         Put(VendorUnits + name, text);
         if (!text.Contains("[Install]", StringComparison.Ordinal))
         {
-            // A part of the system itself: it starts at every boot and cannot be switched off with "disable".
-            Put($"{VendorUnits}sysinit.target.wants/{name}", "");
-            Files[$"{VendorUnits}sysinit.target.wants/{name}"].Link = "../" + name;
+            StartWithSystem(name);
         }
         else if (enabled) EnableUnit(name, true);
+    }
+
+    // A part of the system itself: it starts at every boot and cannot be switched off with "disable".
+    private void StartWithSystem(string name)
+    {
+        Put($"{VendorUnits}sysinit.target.wants/{name}", "");
+        Files[$"{VendorUnits}sysinit.target.wants/{name}"].Link = "../" + name;
     }
 
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys

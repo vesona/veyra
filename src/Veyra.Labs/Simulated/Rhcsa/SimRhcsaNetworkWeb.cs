@@ -86,7 +86,7 @@ public sealed partial class SimMachine
     private bool ApplyWebTask(StepSpec step)
     {
         if (step.Op != "rhcsa_network_web") return false;
-        InstallHttpd();
+        Give("httpd");
         var port = step.Args.GetValueOrDefault("port", "80");
         Files[WebConf].Content = Files[WebConf].Content.Replace("\nListen 80\n", $"\nListen {port}\n", StringComparison.Ordinal);
         Put($"{HttpdRoot}/index.html", step.Args.GetValueOrDefault("page", "intranet") + "\n");
@@ -108,8 +108,7 @@ public sealed partial class SimCommands
 {
     private Result CurlCommand(List<string> args)
     {
-        var head = false;
-        var verbose = false;
+        var (head, verbose, include) = (false, false, false);
         string? output = null, url = null, after = null;
         for (var i = 0; i < args.Count; i++)
             if (args[i] is "-o" or "--output" && i + 1 < args.Count) output = args[++i];
@@ -120,6 +119,7 @@ public sealed partial class SimCommands
                 var letters = args[i].Length > 1 && args[i][1] != '-' ? args[i] : "";
                 head |= args[i] == "--head" || letters.Contains('I');
                 verbose |= args[i] == "--verbose" || letters.Contains('v');
+                include |= args[i] is "--include" or "--show-headers" || letters.Contains('i');
             }
             else url = args[i];
         if (url is null) return Fail("curl: try 'curl --help' for more information", 2);
@@ -137,11 +137,13 @@ public sealed partial class SimCommands
         if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
         var (status, body) = server.HttpPage(uri.AbsolutePath);
         server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
+        string[] headers = [$"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}", "Server: Apache/2.4.63 (Rocky Linux)",
+            $"Content-Length: {body.Length}", "Content-Type: text/html; charset=UTF-8", ""];
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
-            + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
-            + $"< HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\n< Server: Apache/2.4.63 (Rocky Linux)\n"
-            + $"< Content-Length: {body.Length}\n< Content-Type: text/html; charset=UTF-8\n< \n";
-        if (head) return new Result($"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}\nServer: Apache/2.4.63 (Rocky Linux)\nContent-Length: {body.Length}\nContent-Type: text/html; charset=UTF-8\n\n", 0, talk);
+            + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n" + string.Concat(headers.Select(h => $"< {h}\n"));
+        var shown = string.Concat(headers.Select(h => h + "\n"));
+        if (head) return new Result(shown, 0, talk);
+        if (include) body = shown + body;
         // -w adds its own line after the page, with the status in it.
         var said = after?.Replace("%{http_code}", status.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("\\n", "\n", StringComparison.Ordinal) ?? "";

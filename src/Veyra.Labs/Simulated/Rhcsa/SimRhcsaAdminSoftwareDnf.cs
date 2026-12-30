@@ -16,7 +16,7 @@ public sealed partial class SimCommands
     private static readonly Dictionary<string, string> PackageOf = new(StringComparer.Ordinal)
     {
         ["createrepo"] = "createrepo_c", ["createrepo_c"] = "createrepo_c", ["flatpak"] = "flatpak", ["info"] = "info",
-        ["sealert"] = "setroubleshoot-server", ["tree"] = "tree",
+        ["sealert"] = "setroubleshoot-server", ["tree"] = "tree", ["nc"] = "nmap-ncat", ["ncat"] = "nmap-ncat",
     };
 
     private bool LacksPackage(string command) => PackageOf.TryGetValue(command, out var package) && !machine.IsInstalled(package);
@@ -69,7 +69,7 @@ public sealed partial class SimCommands
     private static readonly string[] VerbFlags =
     [
         "--installed", "--available", "--upgrades", "--updates", "--all", "--enabled", "--disabled", "--hidden", "--set-enabled", "--set-disabled",
-        "--enable", "--disable", "--add-repo", "--save", "--dump", "--skip-broken", "--whatrequires", "--requires", "-l", "--list", "--resolve",
+        "--enable", "--disable", "--add-repo", "--save", "--dump", "--skip-broken", "--whatrequires", "--requires", "-l", "--list", "--resolve", "--showduplicates",
     ];
 
     private static string? DnfRead(List<string> args, DnfOptions o)

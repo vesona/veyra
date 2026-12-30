@@ -25,7 +25,7 @@ public sealed partial class SimMachine
             other.SetUpRhcsa();
             other.Rename("serverb");
             other.Put("/etc/hostname", "serverb\n");
-            Peers["serverb"] = other;
+            AddPeer("serverb", other);
         }
         other.SetUpSshServer();
         other.AddHostName("172.25.250.10", "servera");

@@ -79,11 +79,12 @@ public sealed partial class SimMachine
     }
 
     /// <summary>
-    /// Whether a path lies on a spare disk's filesystem that is mounted with this option, such as "ro" or "noexec". It is asked
-    /// for every file that is written, so it looks at nothing else.
+    /// Whether a path lies on a spare disk's filesystem or on a share that is mounted with this option, such as "ro" or "noexec".
+    /// It is asked for every file that is written, so it looks at nothing else.
     /// </summary>
     internal bool MountedWith(string path, string option)
     {
+        if (ShareAt(path) is { } share) return share.Split(',').Contains(option);
         if (Files.GetValueOrDefault(Mounts) is not { Content.Length: > 0 }) return false;
         var holds = Mounted().Where(m => path == m.Folder || path.StartsWith(m.Folder + "/", StringComparison.Ordinal)).OrderByDescending(m => m.Folder.Length).FirstOrDefault();
         return holds.Folder is not null && KernelOptions(holds.Type, holds.Options).Split(',').Contains(option);
