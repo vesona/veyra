@@ -262,7 +262,7 @@ public sealed partial class SimCommands
     private void LeaveFiles(string owner, int uid, string home)
     {
         foreach (var (path, file) in machine.Files)
-            if (file.Owner == owner && path != home && !path.StartsWith(home + "/", StringComparison.Ordinal)) file.Owner = uid.ToString(CultureInfo.InvariantCulture);
+            if (file.Owner == owner && path != home && path != $"/var/spool/mail/{owner}" && !path.StartsWith(home + "/", StringComparison.Ordinal)) file.Owner = uid.ToString(CultureInfo.InvariantCulture);
     }
 
     private void Regroup(string from, string to)
@@ -367,7 +367,7 @@ public sealed partial class SimCommands
         }
         if (next.Uid != account.Uid)
         {
-            // Only the home folder follows to the new number. Files elsewhere keep the old one, until chown.
+            // Only the home folder and the mailbox follow to the new number. Files elsewhere keep the old one, until chown.
             LeaveFiles(next.Name, account.Uid, account.Home);
             Reown(next.Uid.ToString(CultureInfo.InvariantCulture), next.Name);
         }

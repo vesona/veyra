@@ -104,6 +104,19 @@ public sealed partial class SimMachine
     }
 }
 
+public sealed partial class SimMachine
+{
+    /// <summary>What the lab's package server shows at a path: a file, or a list for a folder. Null when it has nothing there.</summary>
+    internal string? LabPage(string path)
+    {
+        var at = LabWeb + path.TrimEnd('/');
+        if (SourceTo("172.25.250.254") is null) return null;
+        if (Files.TryGetValue(at, out var file) && !file.IsDirectory) return file.Content;
+        var inside = Files.Keys.Where(p => p.StartsWith(at + "/", StringComparison.Ordinal)).Select(p => p[(at.Length + 1)..].Split('/')[0]).Distinct().Order(StringComparer.Ordinal).ToList();
+        return inside.Count == 0 ? null : $"<h1>Index of {path}</h1>\n" + string.Concat(inside.Select(n => $"<a href=\"{n}\">{n}</a>\n"));
+    }
+}
+
 public sealed partial class SimCommands
 {
     private Result CurlCommand(List<string> args)
@@ -126,6 +139,7 @@ public sealed partial class SimCommands
         var address = url.Contains("://", StringComparison.Ordinal) ? url : "http://" + url;
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "http") return Fail($"curl: (3) URL rejected or protocol not on this practice server: {url}", 3);
         var host = uri.Host.Trim('[', ']');
+        if (host == SimMachine.LabHost && machine.LabPage(uri.AbsolutePath) is { } published) return output is null ? new Result(published) : Write(Full(output), published, User) is { } full ? Fail($"curl: (23) {full}", 23) : new Result("");
         if (machine.Lookup(host) is not { } found) return Fail($"curl: (6) Could not resolve host: {host}", 6);
         var self = found.Address.StartsWith("127.", StringComparison.Ordinal) || found.Address == "::1" || machine.OwnAddresses().Contains(found.Address);
         var server = self ? machine : machine.PeerAt(found.Address);
@@ -140,15 +154,18 @@ public sealed partial class SimCommands
         string[] headers = [$"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}", "Server: Apache/2.4.63 (Rocky Linux)",
             $"Content-Length: {body.Length}", "Content-Type: text/html; charset=UTF-8", ""];
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
-            + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n" + string.Concat(headers.Select(h => $"< {h}\n"));
-        var shown = string.Concat(headers.Select(h => h + "\n"));
-        if (head) return new Result(shown, 0, talk);
-        if (include) body = shown + body;
+            + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
+            + string.Concat(headers.Select(h => $"< {h}\n"));
+        var shown = head || include ? string.Concat(headers.Select(h => h + "\n")) : "";
+        if (head) return Told(shown);
         // -w adds its own line after the page, with the status in it.
         var said = after?.Replace("%{http_code}", status.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("\\n", "\n", StringComparison.Ordinal) ?? "";
-        if (output is null) return new Result(body + said, 0, talk);
-        return Write(Full(output), body, User) is { } why ? Fail($"curl: (23) {why}", 23) : new Result(said, 0, talk);
+        if (output is null) return Told(shown + body + said);
+        return Write(Full(output), shown + body, User) is { } why ? Fail($"curl: (23) {why}", 23) : Told(said);
+
+        // The talk of -v comes before the page.
+        Result Told(string text) => new(text, 0, talk) { Mixed = talk.Length > 0 ? talk + text : null };
     }
 
     private Result Sockets(List<string> args, string user)

@@ -20,10 +20,7 @@ public sealed partial class SimMachine
     internal void InstallAutofs()
     {
         if (Files.ContainsKey(AutofsBinary)) return;
-        Put(AutofsBinary, "", mode: "755");
-        foreach (var map in (string[])["/etc/auto.master", "/etc/auto.misc"]) Put(map, PackageTexts[map]);
-        Put("/etc/auto.master.d/.keep", "");
-        Files.Remove("/etc/auto.master.d/.keep");
+        Give("autofs");
         DefineUnit("autofs.service", "Automounts filesystems on demand");
     }
 
@@ -96,6 +93,7 @@ public sealed partial class SimMachine
         var readOnly = shared is not { ReadOnly: false } || asked.Contains("ro");
         var limits = string.Concat(new[] { "nosuid", "nodev", "noexec" }.Where(asked.Contains).Select(o => "," + o));
         Put(MountRecord(target), $"{target}\t{source}\tnfs4\t{(readOnly ? "ro" : "rw")}{limits},relatime,vers=4.2,hard,proto=tcp,sec=sys\n");
+        NoteMountUnit(target, true);
         return null;
     }
 
@@ -132,6 +130,7 @@ public sealed partial class SimMachine
         }
         Files.Remove(was);
         Files.Remove(MountRecord(target));
+        NoteMountUnit(target, false);
         return true;
     }
 
@@ -160,9 +159,20 @@ public sealed partial class SimMachine
             var lines = (Files.GetValueOrDefault(UnitFileOf(unit) ?? "")?.Content ?? "").Split('\n').Select(l => l.Trim().Split('=', 2))
                 .Where(w => w.Length == 2).GroupBy(w => w[0].Trim()).ToDictionary(g => g.Key, g => g.Last()[1].Trim());
             var target = lines.GetValueOrDefault("Where", "").TrimEnd('/');
-            if (lines.GetValueOrDefault("Type") is "nfs" or "nfs4" && unit == target.TrimStart('/').Replace('/', '-') + ".mount")
+            var share = lines.GetValueOrDefault("Type") is "nfs" or "nfs4" || lines.GetValueOrDefault("Type") is null && lines.GetValueOrDefault("What", "").Contains(":/", StringComparison.Ordinal);
+            if (share && unit == MountUnitName(target))
                 yield return (unit, lines.GetValueOrDefault("What", ""), target, lines.GetValueOrDefault("Options", "defaults"));
         }
+    }
+
+    // Mounts the share of a mount unit. Null, also for any other unit, or what systemctl says when it fails.
+    private string? StartShare(string unit)
+    {
+        if (NfsUnits().FirstOrDefault(u => u.Unit == unit) is not { Unit: not null } share || NetworkMounts().Any(m => m.Target == share.Target)) return null;
+        Folder(share.Target);
+        if (MountNfs(share.Source, share.Target, share.Options) is not { } why) return null;
+        Log("mount", why);
+        return "Job failed. See \"journalctl -xe\" for details.";
     }
 
     private const string FstabAutomounts = "/run/veyra/automounts";
@@ -187,14 +197,13 @@ public sealed partial class SimMachine
     private void BootRemoteMounts()
     {
         WatchFstabFolders();
-        var named = NfsFstab().Where(f => !f.Options.Split(',').Contains("noauto") && !WaitsToBeUsed(f.Options))
-            .Concat(NfsUnits().Where(u => IsUnitEnabled(u.Unit)).Select(u => (u.Source, u.Target, u.Options)));
-        foreach (var (source, target, options) in named.ToList())
+        foreach (var (source, target, options) in NfsFstab().Where(f => !f.Options.Split(',').Contains("noauto") && !WaitsToBeUsed(f.Options)).ToList())
         {
             // systemd makes the folder a line or a mount unit names, as it does for a disk.
             Folder(target);
             if (NetworkMounts().All(m => m.Target != target) && MountNfs(source, target, options) is { } why) Log("mount", why);
         }
+        foreach (var unit in NfsUnits().Select(u => u.Unit).Where(IsUnitEnabled).ToList()) StartUnit(unit);
         // autofs started before the network; its mount points are made now.
         if (IsUnitActive("autofs.service")) StartAutofs();
     }
@@ -323,7 +332,6 @@ public sealed partial class SimMachine
                 foreach (var file in Files.Keys.Where(p => p == $"/rhome/{user}" || p.StartsWith($"/rhome/{user}/", StringComparison.Ordinal)).ToList()) Files.Remove(file);
                 return true;
             case "rhcsa_network_autofs_installed":
-                Give("autofs");
                 Give("nfs-utils");
                 InstallAutofs();
                 return true;

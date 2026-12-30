@@ -156,7 +156,9 @@ public sealed partial class SimMachine
     private void StartServices()
     {
         BootTmpfiles();
-        foreach (var unit in UnitNamesOnDisk().Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
+        // Shares wait for the network.
+        var shares = NfsUnits().Select(u => u.Unit).ToHashSet();
+        foreach (var unit in UnitNamesOnDisk().Where(u => !shares.Contains(u)).Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
         ReadUnitsAgain();
         BootNetwork();
         BootAdmin();

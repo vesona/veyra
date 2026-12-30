@@ -29,7 +29,24 @@ public sealed partial class SimMachine
         Put(KernelCmdline, $"{RootDevice} {Args}\n");
         Put($"{BootEntries}veyra-{Kernel}.conf", $"title Rocky Linux ({Kernel}) 10.3 (Red Quartz)\nversion {Kernel}\nlinux /vmlinuz-{Kernel}\ninitrd /initramfs-{Kernel}.img\noptions {RootDevice} {Args}\n", mode: "600");
         Put($"{BootEntries}veyra-0-rescue.conf", $"title Rocky Linux (0-rescue) 10.3 (Red Quartz)\nversion 0-rescue\nlinux /vmlinuz-0-rescue\ninitrd /initramfs-0-rescue.img\noptions {RootDevice} {Args}\n", mode: "600");
+        foreach (var name in (string[])[Kernel, "0-rescue"])
+        {
+            BootFile($"vmlinuz-{name}", 16_579_400, "755");
+            BootFile($"initramfs-{name}.img", 73_444_006, "600");
+        }
+        BootFile($"System.map-{Kernel}", 9_386_231, "644");
+        BootFile($"config-{Kernel}", 263_719, "644");
+        BootFile($"symvers-{Kernel}.xz", 294_092, "644");
+        Files["/boot/efi"] = new SimFile { IsDirectory = true, Mode = Octal("700"), Modified = Now };
         WriteGrubConfig(updateEntries: false);
+        Files["/boot/grub2"].Mode = Octal("700");
+    }
+
+    // The files the boot loader reads. Only their length is known here.
+    private void BootFile(string name, long size, string mode)
+    {
+        Put("/boot/" + name, "", mode: mode);
+        Files["/boot/" + name].Size = size;
     }
 
     private void BootRecovery()
@@ -197,8 +214,10 @@ public sealed partial class SimCommands
         if (values.ContainsKey("--default-index")) return new Result($"{machine.DefaultEntry}\n");
         var named = values.GetValueOrDefault("--info") ?? values.GetValueOrDefault("--update-kernel");
         if (named is null) return Fail("grubby: use --info, --update-kernel or --default-kernel");
-        var entries = machine.EntryPaths().Where(p => named == "ALL"
-            || (named is "DEFAULT" || named.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) && !p.Contains("rescue", StringComparison.Ordinal)).ToList();
+        // The first entry is the kernel, the second the rescue one.
+        var entries = machine.EntryPaths().OrderBy(p => p.Contains("rescue", StringComparison.Ordinal) ? 1 : 0).Where(p => named == "ALL"
+            || named == "1" && p.Contains("rescue", StringComparison.Ordinal)
+            || (named is "DEFAULT" or "0" || named.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) && !p.Contains("rescue", StringComparison.Ordinal)).ToList();
         if (entries.Count == 0) return Fail($"grubby: no kernel found for {named}");
         if (values.ContainsKey("--info"))
         {
@@ -209,7 +228,7 @@ public sealed partial class SimCommands
                 string Field(string key) => lines.FirstOrDefault(l => l.StartsWith(key + " ", StringComparison.Ordinal))?[(key.Length + 1)..] ?? "";
                 var options = Field("options").Split(' ').Where(o => !o.StartsWith("root=", StringComparison.Ordinal) && o != "ro");
                 said.Append($"index={(path.Contains("rescue", StringComparison.Ordinal) ? 1 : 0)}\nkernel=\"/boot{Field("linux")}\"\nargs=\"ro {string.Join(' ', options)}\"\n"
-                    + $"root=\"UUID={SimMachine.RootUuid}\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\n");
+                    + $"root=\"UUID={SimMachine.RootUuid}\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\nid=\"{path[(path.LastIndexOf('/') + 1)..^5]}\"\n");
             }
             return new Result(said.ToString());
         }

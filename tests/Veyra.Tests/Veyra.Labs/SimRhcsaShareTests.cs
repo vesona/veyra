@@ -48,6 +48,25 @@ public sealed class SimRhcsaShareTests
         shell.Run("cat /srv/docs/readme").Output.Should().EndWith("shared-files\n");
     }
 
+    [Theory]
+    [InlineData("/srv/docs", "srv-docs.mount", "Type=nfs\\n")]
+    [InlineData("/srv/my-docs", "srv-my\\x2ddocs.mount", "")]
+    public void A_mount_unit_for_a_share_mounts_it_at_once_and_after_a_restart(string folder, string unit, string type)
+    {
+        SimCommands shell = Root();
+        string file = $"'/etc/systemd/system/{unit}'";
+        Works(shell, $"printf '[Mount]\\nWhat={Share}\\nWhere={folder}\\n{type}Options=ro\\n[Install]\\nWantedBy=multi-user.target\\n' > {file}", "systemctl daemon-reload");
+        shell.Run($"systemctl enable --now '{unit}'").Code.Should().Be(0);
+        Works(shell, $"cat {folder}/readme").Should().Be("shared-files\n");
+        Works(shell, $"systemctl status '{unit}'").Should().Contain("active (mounted)");
+        shell.Run("reboot");
+        shell.Run($"findmnt -n -o OPTIONS {folder}").Output.Should().Contain("ro,");
+        shell.Run("sudo -i");
+        Works(shell, $"systemctl stop '{unit}'", $"ls {folder}").Should().BeEmpty();
+        Works(shell, $"systemctl start '{unit}'", $"umount {folder}");
+        shell.Run($"systemctl is-active '{unit}'").Output.Should().EndWith("inactive\n");
+    }
+
     [Fact]
     public void A_share_mounted_by_hand_shows_everywhere_until_it_is_unmounted()
     {

@@ -144,7 +144,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder($"PING {host} ({address}) 56(84) bytes of data.\n");
         for (var seq = 1; seq <= count && answers; seq++) said.Append($"64 bytes from {found.Name} ({address}): icmp_seq={seq} ttl=64 time=0.{3 + seq % 3}41 ms\n");
         if (!answers) said.Append($"From {machine.SourceTo(address)} icmp_seq=1 Destination Host Unreachable\n");
-        said.Append($"\n--- {host} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {count - 1}004ms\n");
+        said.Append($"\n--- {host} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count > 1 ? $"{count - 1}004" : "0")}ms\n");
         if (!counted) said.Append("^C (stopped after three; give -c to choose the number)\n");
         return new Result(said.ToString(), answers ? 0 : 1);
     }

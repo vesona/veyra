@@ -107,7 +107,7 @@ public sealed partial class SimMachine
     internal (string Active, string Sub) UnitStateOf(string unit)
     {
         if (IsUnitActive(unit))
-            return ("active", unit.EndsWith(".timer", StringComparison.Ordinal) ? (NextElapse(unit, Now) is null ? "elapsed" : "waiting")
+            return ("active", unit.EndsWith(".timer", StringComparison.Ordinal) ? (NextElapse(unit, Now) is null ? "elapsed" : "waiting") : unit.EndsWith(".mount", StringComparison.Ordinal) ? "mounted"
                 : UnitFileOf(unit)?.StartsWith(UnitFolder, StringComparison.Ordinal) == true && UnitSettingsOf(unit).GetValueOrDefault("Type") == "oneshot" ? "exited" : "running");
         if (LastEnd(unit)?.Result.StartsWith(AutoRestart, StringComparison.Ordinal) == true) return ("activating", "auto-restart");
         return IsUnitFailed(unit) ? ("failed", "failed") : ("inactive", "dead");

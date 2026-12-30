@@ -105,6 +105,8 @@ public sealed partial class SimCommands
             else if (args[i] is "-q") quiet = true;
             else if (args[i] is "-I" && type == "vfat") force = true;
             else if (!args[i].StartsWith('-')) named = args[i];
+        // Two names for one program.
+        if (type == "fat") type = "vfat";
         if (type is not ("xfs" or "ext4" or "ext3" or "ext2" or "vfat")) return Fail($"mkfs: failed to execute mkfs.{type}: No such file or directory");
         if (named is null) return Fail(type == "xfs" ? "no device name given in argument list" : $"mkfs.{type}: no device specified");
 

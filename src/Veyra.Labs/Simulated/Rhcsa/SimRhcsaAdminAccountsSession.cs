@@ -395,6 +395,7 @@ public sealed partial class SimCommands
     // getent for the account files; the other databases are left to the shell's own.
     private Result? RhGetent(List<string> args, string user)
     {
+        args = [.. args.Where(a => a != "--")];
         if (args is not [var database and ("passwd" or "group" or "shadow" or "gshadow"), .. var keys]) return null;
         var path = "/etc/" + database;
         if (database is "shadow" or "gshadow" && user != "root") return new Result("", keys.Count > 0 ? 2 : 0);
@@ -432,15 +433,24 @@ public sealed partial class SimCommands
         }
     }
 
+    /// <summary>Reads a startup file as this user's shell does, and returns the umask it leaves behind.</summary>
+    internal static int UmaskAfter(SimMachine machine, string text, int mask, string user)
+    {
+        // The mask is given first: making the shell would ask for it, which reads the files again.
+        var shell = new SimCommands(machine) { Interactive = false, Nesting = 1, _loginUser = user };
+        shell.KeepMask(user, mask);
+        // A startup file is read, not run, so it may "return". A function may do so too.
+        new SimScriptHost(machine, shell, user, "", [0]).Run($"{shell.ShellNumbers(user)}{shell.ShellEnvironment(user)}\n__file() {{\n{text}\n}}\n__file\n");
+        return shell._masks.TryGetValue(0, out var kept) ? kept.Mask : mask;
+    }
+
     // "source FILE" for a file that sets the umask; anything else is not this area's.
     private Result? RhSource(List<string> args, string user)
     {
         if (args is not [var file]) return null;
         var (content, _) = Read(Full(file), user);
-        if (content is null || !content.Split('\n').Any(l => l.TrimStart().StartsWith("umask ", StringComparison.Ordinal))) return null;
-        foreach (var line in content.Split('\n'))
-            if (line.Split('#')[0].Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries) is ["umask", var value, ..])
-                KeepMask(user, SimMachine.ParseUmask(value, Umask(user)) ?? Umask(user));
+        if (content is null || !content.Replace(SimMachine.ShippedUmaskLine, "", StringComparison.Ordinal).Contains("umask", StringComparison.Ordinal)) return null;
+        KeepMask(user, machine.Sourced(Full(file), Umask(user), user));
         return new Result("");
     }
 

@@ -8,7 +8,7 @@ public sealed partial class SimCommands
 {
     private sealed class FlatOptions
     {
-        public bool User, System, Yes, NoVerify, IfNotExists, Force, Disabled, Details, App, Runtime, Unused, All, ShowLocation, From, Disable, Enable, Updates, ShowCommit;
+        public bool User, System, Yes, NoVerify, IfNotExists, Force, Disabled, Details, App, Runtime, Unused, All, ShowLocation, From, Disable, Enable, Updates, ShowCommit, Reinstall;
         public string? Title, Url, Columns;
         public readonly List<string> Words = [];
     }
@@ -28,6 +28,7 @@ public sealed partial class SimCommands
                 case "--no-gpg-verify": o.NoVerify = true; break;
                 case "--if-not-exists": o.IfNotExists = true; break;
                 case "--force": o.Force = true; break;
+                case "--reinstall": o.Reinstall = true; break;
                 case "--show-disabled": o.Disabled = true; break;
                 case "-d" or "--show-details": o.Details = true; break;
                 case "--app": o.App = true; break;
@@ -256,7 +257,7 @@ public sealed partial class SimCommands
                 return Fail(word.Contains('.') ? $"error: Nothing matches {word} in remote {named ?? remotes[0].Name}"
                     : char.IsUpper(word[0]) ? $"error: Invalid id {word}: Names must contain at least 2 periods" : $"error: No remote refs found similar to ‘{word}’");
             var item = found[0];
-            if (installed.Any(r => r.Full == item.Full)) { head.Append($"Skipping: {item.Id}/x86_64/{item.Branch} is already installed\n"); continue; }
+            if (!o.Reinstall && installed.Any(r => r.Full == item.Full)) { head.Append($"Skipping: {item.Id}/x86_64/{item.Branch} is already installed\n"); continue; }
             if (partial) head.Append($"Found ref ‘{item.Full}’ in remote ‘{item.Origin}’ ({Where(scope)}).\n");
             if (item.Runtime.Length > 0 && !installed.Any(r => r.Full == "runtime/" + item.Runtime) && !plan.Any(p => p.Ref.Full == "runtime/" + item.Runtime))
             {

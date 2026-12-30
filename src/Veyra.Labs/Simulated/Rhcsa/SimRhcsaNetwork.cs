@@ -80,13 +80,14 @@ public sealed partial class SimMachine
         "firewalld.service" => LoadFirewall(),
         "autofs.service" => StartAutofs(),
         "httpd.service" => StartingHttpd(),
-        _ => null,
+        _ => StartShare(unit),
     };
 
     private void StoppedNetwork(string unit)
     {
         if (unit == "firewalld.service") DropFirewall();
         else if (unit == "autofs.service") StopAutofs();
+        else if (NfsUnits().FirstOrDefault(u => u.Unit == unit) is { Unit: not null } share) UnmountNfs(share.Target);
     }
 
     // ---- connection profiles -------------------------------------------------------------------

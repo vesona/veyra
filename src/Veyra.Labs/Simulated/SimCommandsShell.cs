@@ -206,7 +206,7 @@ public sealed partial class SimCommands
         "0" => "-bash",
         "#" => "0",
         "HOSTNAME" => machine.IsRhcsa ? RunningName() : machine.Name,
-        "UID" => Id(user).ToString(CultureInfo.InvariantCulture),
+        "UID" or "EUID" => Id(user).ToString(CultureInfo.InvariantCulture),
         // As in bash, a variable nobody set is empty.
         _ => _variables.GetValueOrDefault(name) ?? Environment(user).FirstOrDefault(v => v.Name == name).Value ?? "",
     };
