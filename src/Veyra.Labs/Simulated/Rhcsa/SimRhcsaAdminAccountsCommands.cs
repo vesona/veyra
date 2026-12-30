@@ -31,7 +31,7 @@ public sealed partial class SimCommands
         "getent" => RhGetent(args, user),
         "umask" => RhUmask(args, user),
         "source" or "." => RhSource(args, user),
-        "visudo" => RhVisudo(args, user),
+        "visudo" => RhVisudo(args, stdin, user),
         "vipw" or "vigr" => RhVipw(command, args, user),
         "newgrp" or "pwck" or "grpck" or "chfn" or "lastlog" => Fail($"{command}: the simulated server does not have this command"),
         _ => null,

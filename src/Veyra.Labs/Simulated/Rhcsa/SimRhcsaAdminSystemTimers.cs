@@ -251,6 +251,7 @@ public sealed partial class SimCommands
         if (machine.UnitFileOf(name) is not { } unit && !(full && args.Contains("--force")))
             return Fail($"No files found for {name}.\nRun 'systemctl edit --force --full {name}' to create a new unit.");
         if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
+        var nano = ProgramOf(EditorIn("SYSTEMD_EDITOR", "EDITOR", "VISUAL")) is not ("vi" or "vim");
         if (full)
         {
             // The whole unit is edited, and the changed copy goes where the administrator's own units are.
@@ -262,7 +263,7 @@ public sealed partial class SimCommands
                 machine.ReloadUnits();
                 machine.ReadUnitsAgain();
                 return null;
-            }) { Nano = true };
+            }) { Nano = nano };
             return new Result("");
         }
         unit = machine.UnitFileOf(name)!;
@@ -282,7 +283,7 @@ public sealed partial class SimCommands
             machine.ReloadUnits();
             machine.ReadUnitsAgain();
             return null;
-        }) { Nano = true };
+        }) { Nano = nano };
         return new Result("");
     }
 

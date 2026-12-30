@@ -169,9 +169,6 @@ public sealed partial class SimCommands
 
     private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
-    /// <summary>Whether EDITOR or VISUAL was set to nano, which visudo and crontab then open in place of vi.</summary>
-    internal bool PrefersNano => (_variables.GetValueOrDefault("VISUAL") ?? _variables.GetValueOrDefault("EDITOR"))?.EndsWith("nano", StringComparison.Ordinal) == true;
-
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) => machine.IsRhcsa ? PracticeEnvironment(user) :
     [
@@ -194,7 +191,7 @@ public sealed partial class SimCommands
             ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
         ];
         if (_underSudo)
-            return [.. login, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];
+            return [.. login.Where(v => _sudoGiven.All(g => g.Name != v.Name)), .. _sudoGiven, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];
         return
         [
             .. login.Select(v => (v.Name, _variables.GetValueOrDefault(v.Name) ?? v.Value)),

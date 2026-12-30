@@ -9,6 +9,9 @@ internal sealed record SudoGrant(string RunAs, string Command, bool NoPassword, 
 {
     /// <summary>The rule it comes from: "sudo -l" gives each rule a line of its own.</summary>
     public int Rule { get; init; }
+
+    /// <summary>Whether the caller may hand variables to the command, as "sudo NAME=value command" does.</summary>
+    public bool SetsVariables { get; init; }
 }
 
 /// <summary>What is wrong with a line of a sudo file, as visudo says it.</summary>
@@ -174,7 +177,7 @@ public sealed partial class SimMachine
                 var rule = SudoUserRule().Match(line);
                 if (!rule.Success || !SplitCommands(rule.Groups["who"].Value).Any(Names)) continue;
                 var runAs = rule.Groups["runas"].Success ? rule.Groups["runas"].Value.Trim() : "root";
-                var free = false;
+                var (free, sets) = (false, false);
                 rules++;
                 foreach (var item in SplitCommands(rule.Groups["commands"].Value))
                 {
@@ -182,11 +185,13 @@ public sealed partial class SimMachine
                     foreach (Match tag in SudoTags().Matches(item))
                         if (tag.Value.StartsWith("NOPASSWD", StringComparison.Ordinal)) free = true;
                         else if (tag.Value.StartsWith("PASSWD", StringComparison.Ordinal)) free = false;
+                        else if (tag.Value.StartsWith("SETENV", StringComparison.Ordinal)) sets = true;
+                        else if (tag.Value.StartsWith("NOSETENV", StringComparison.Ordinal)) sets = false;
                     var command = SudoTags().Replace(item, "").Trim();
                     var denied = command.StartsWith('!');
                     command = command.TrimStart('!').Trim();
                     foreach (var each in commands.TryGetValue(command, out var listed) ? listed : [command])
-                        grants.Add(new(runAs, each.TrimStart('!'), free, denied || each.StartsWith('!')) { Rule = rules });
+                        grants.Add(new(runAs, each.TrimStart('!'), free, denied || each.StartsWith('!')) { Rule = rules, SetsVariables = sets || each == "ALL" });
                 }
             }
         }

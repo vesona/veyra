@@ -137,7 +137,8 @@ public sealed partial class SimCommands
     {
         var target = "root";
         string? other = null;
-        bool list = false, never = false, piped = false, loginShell = false, shellOnly = false;
+        bool list = false, never = false, piped = false, loginShell = false, shellOnly = false, keepAll = false;
+        var kept = new List<string>();
         var rest = args.ToList();
         while (rest.Count > 0 && rest[0].Length > 1 && rest[0][0] == '-')
         {
@@ -155,6 +156,7 @@ public sealed partial class SimCommands
                 else if (name == "--shell") shellOnly = true;
                 else if (name == "--non-interactive") never = true;
                 else if (name == "--stdin") piped = true;
+                else if (name == "--preserve-env") { if (value is null) keepAll = true; else kept.AddRange(value.Split(',')); }
                 else return Fail($"sudo: unrecognized option '{option}'");
                 continue;
             }
@@ -174,10 +176,20 @@ public sealed partial class SimCommands
                 else if (letter == 'S') piped = true;
                 else if (letter == 'i') loginShell = true;
                 else if (letter == 's') shellOnly = true;
+                else if (letter == 'E') keepAll = true;
                 else if (letter is 'k' or 'K') { _sudoers.Remove(SudoKey(user)); if (rest.Count == 0 && option.Length == 2) return new Result(""); }
-                else if (letter is not ('v' or 'E' or 'H' or 'b' or 'P')) return Fail($"sudo: invalid option -- '{letter}'");
+                else if (letter is not ('v' or 'H' or 'b' or 'P')) return Fail($"sudo: invalid option -- '{letter}'");
             }
         }
+        // "sudo EDITOR=nano visudo": the settings in front of the command are for it alone.
+        var given = _exported.Where(n => (keepAll || kept.Contains(n)) && _variables.ContainsKey(n)).Select(n => (Name: n, Value: _variables[n])).ToList();
+        while (rest.Count > 0 && Assigned(rest[0]) is { } name)
+        {
+            given.Add((name, rest[0][(name.Length + 1)..]));
+            rest.RemoveAt(0);
+        }
+        // sudo always looks for programs in its own path.
+        given.RemoveAll(g => g.Name == "PATH");
         Pending = null;
         if (target.StartsWith('#')) target = machine.RhcsaUsers().FirstOrDefault(u => "#" + u.Uid.ToString(CultureInfo.InvariantCulture) == target)?.Name ?? target;
         if (machine.FindUser(target) is null) return Fail($"sudo: unknown user {target}");
@@ -196,7 +208,7 @@ public sealed partial class SimCommands
         var grants = machine.SudoGrants(user);
         var decision = user == "root" ? null : machine.SudoDecision(user, line, target);
 
-        Result Go(string given)
+        Result Go(string input)
         {
             if (list)
             {
@@ -211,6 +223,9 @@ public sealed partial class SimCommands
                 if (locked) return Fail($"{user} is not in the sudoers file.");
                 if (decision is not { Denied: false }) return Fail($"Sorry, user {user} is not allowed to execute '{line}' as {target} on {machine.Name}.");
             }
+            // Only a rule for every command, or one with SETENV, lets the caller set variables that sudo does not keep itself.
+            if (user != "root" && decision is { SetsVariables: false } && given.Select(g => g.Name).Where(n => !KeptBySudo(n)).ToList() is { Count: > 0 } unwanted)
+                return Fail($"sudo: sorry, you are not allowed to set the following environment variables: {string.Join(", ", unwanted)}");
             if (args.Contains("-v") && rest.Count == 0) return new Result("");
             if (loginShell)
             {
@@ -229,17 +244,17 @@ public sealed partial class SimCommands
                 }
                 return new Result("");
             }
-            var before = _underSudo;
-            _underSudo = true;
+            var before = (_underSudo, _sudoGiven);
+            (_underSudo, _sudoGiven) = (true, given);
             try
             {
-                var ran = Execute(rest, given, target);
+                var ran = Execute(rest, input, target);
                 // sudo itself says that it cannot find a program, also one that may not be run, and ends with 1.
                 var missing = ran.Code is 126 or 127 && ran.Error.TrimEnd('\n') is var why
                     && (why.EndsWith($"{command}: command not found", StringComparison.Ordinal) || why == $"bash: {command}: Permission denied");
                 return missing ? Fail($"sudo: {command}: command not found") : ran;
             }
-            finally { _underSudo = before; }
+            finally { (_underSudo, _sudoGiven) = before; }
         }
 
         var free = user == "root" || target == user || decision is { NoPassword: true, Denied: false }
@@ -263,6 +278,17 @@ public sealed partial class SimCommands
         var result = Answer();
         return bad.Length == 0 ? result : result with { Error = bad + result.Error };
     }
+
+    // env_keep in Rocky's /etc/sudoers.
+    private static bool KeptBySudo(string name) => name.StartsWith("LC_", StringComparison.Ordinal) || name is "LANG" or "LANGUAGE" or "LINGUAS"
+        or "COLORS" or "DISPLAY" or "HOSTNAME" or "HISTSIZE" or "KDEDIR" or "LS_COLORS" or "MAIL" or "PS1" or "PS2" or "QTDIR" or "USERNAME" or "XAUTHORITY";
+
+    /// <summary>The editor the first of these variables names, for a command that opens one. sudo passes none of them on unless told to.</summary>
+    internal string? EditorIn(params string[] names) => names.Select(n => _underSudo ? _sudoGiven.LastOrDefault(g => g.Name == n).Value : _exported.Contains(n) ? _variables.GetValueOrDefault(n) : null)
+        .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    // "/usr/bin/nano -w" is nano.
+    internal static string? ProgramOf(string? command) => command?.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Split('/')[^1];
 
     // The password for the sudo in a longer line has been typed already.
     private bool _sudoAnswered;
@@ -288,6 +314,7 @@ public sealed partial class SimCommands
             if (words[0] is "-u" or "-g" && words.Count > 1) { if (words[0] == "-u") target = words[1]; words.RemoveAt(0); }
             words.RemoveAt(0);
         }
+        words = words.SkipWhile(w => Assigned(w) is not null).ToList();
         if (words.Count == 0 || machine.FindUser(target) is null || target == user) return null;
         var command = words[0].Contains('/') ? Full(words[0]) : (IsProgramIn("/usr/bin", words[0]) ? "/bin/" : "/sbin/") + words[0];
         if (machine.SudoDecision(user, string.Join(' ', words.Skip(1).Prepend(command)), target) is { NoPassword: true, Denied: false }) return null;
@@ -418,7 +445,7 @@ public sealed partial class SimCommands
 
     // ---- editing the files that need care ---------------------------------------------------
 
-    private Result RhVisudo(List<string> args, string user)
+    private Result RhVisudo(List<string> args, string stdin, string user)
     {
         var (options, operands, error) = GetOpts(args, "csq", "f", ("check", 'c'), ("file", 'f'), ("strict", 's'), ("quiet", 'q'));
         if (error is not null || operands.Count > 1) return BadUsage("visudo", error ?? "too many arguments", "visudo [-chqsV] [[-f] sudoers ]");
@@ -431,30 +458,55 @@ public sealed partial class SimCommands
         {
             // The main file brings the ones it includes with it.
             var files = path == SimMachine.SudoersPath ? machine.SudoFiles() : [path];
+            if (files.FirstOrDefault(f => !machine.Files.ContainsKey(f)) is { } missing) return Fail($"visudo: unable to open {missing}: No such file or directory");
+            // With a mistake in a rule, nothing is said about the files without one.
+            var mistakes = string.Concat(files.SelectMany(f => machine.SudoMistakes(f, machine.Files[f].Content)).Select(m => m + "\n"));
+            if (mistakes.Length > 0) return new Result("", 1, mistakes);
             var output = new StringBuilder();
             var errors = new StringBuilder();
             foreach (var each in files)
             {
-                if (!machine.Files.TryGetValue(each, out var file)) return Fail($"visudo: unable to open {each}: No such file or directory");
-                var mistakes = machine.SudoMistakes(each, file.Content);
-                if (mistakes.Count > 0) errors.Append(string.Concat(mistakes.Select(m => m + "\n")));
+                var (file, bad) = (machine.Files[each], errors.Length);
                 // Only the files sudo itself reads are held to their owner and mode.
-                else if (given is null && (file.Owner != "root" || file.Group != "root")) errors.Append($"{each}: wrong owner (uid, gid) should be (0, 0)\n");
-                else if (given is null && file.Mode != SimMachine.Octal("440")) errors.Append($"{each}: bad permissions, should be mode 0440\n");
-                else output.Append(each).Append(": parsed OK\n");
+                if (given is null && (file.Owner != "root" || file.Group != "root")) errors.Append($"{each}: wrong owner (uid, gid) should be (0, 0)\n");
+                if (given is null && file.Mode != SimMachine.Octal("440")) errors.Append($"{each}: bad permissions, should be mode 0440\n");
+                if (errors.Length == bad) output.Append(each).Append(": parsed OK\n");
             }
-            // With a mistake anywhere, only the mistakes are reported.
-            return errors.Length > 0 ? new Result("", 1, errors.ToString()) : new Result(output.ToString());
+            return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
         }
-        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text =>
+        string? Save(string text)
         {
-            if (machine.SudoMistakes(path, text) is [var first, ..]) return $"syntax error at line {first.Line} ({first.Reason}), not saved";
             if (machine.Files.TryGetValue(path, out var file)) (file.Content, file.Modified) = (text, machine.Now);
-            else if (machine.Files.ContainsKey(Parent(path))) machine.Put(path, text, "root", "root", "440");
+            // A new file under /etc/sudoers.d gets 0640 on Rocky 10, which "visudo -c" then complains about.
+            else if (machine.Files.ContainsKey(Parent(path))) machine.Put(path, text, "root", "root", path == SimMachine.SudoersPath ? "440" : "640");
             else return "No such file or directory";
             return null;
-        });
+        }
+
+        var editor = EditorIn("SUDO_EDITOR", "VISUAL", "EDITOR");
+        var program = ProgramOf(editor);
+        if (program is not (null or "vi" or "vim" or "nano")) return EditedBy(editor!, path, stdin, Save);
+        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text =>
+            machine.SudoMistakes(path, text) is [var first, ..] ? $"syntax error at line {first.Line} ({first.Reason}), not saved" : Save(text)) { Nano = program == "nano" };
         return Interactive ? new Result("") : Fail("visudo: there is no terminal to edit in");
+    }
+
+    // "echo RULE | sudo EDITOR=tee visudo -f FILE": visudo gives any program its working copy, and checks what comes back.
+    private Result EditedBy(string editor, string path, string stdin, Func<string, string?> save)
+    {
+        var copy = path + ".tmp";
+        var before = machine.Files.GetValueOrDefault(path)?.Content ?? "";
+        if (!machine.Files.ContainsKey(Parent(path))) return Fail($"visudo: {path}: No such file or directory");
+        machine.Put(copy, before, "root", "root", "600");
+        var ran = Execute([.. Tokenize(editor).Select(t => t.Text), copy], stdin, "root");
+        var text = machine.Files.GetValueOrDefault(copy)?.Content ?? before;
+        machine.Files.Remove(copy);
+        Result Say(string more, int code) => ran with { Error = ran.Error + more, Code = code };
+        if (ran.Code == 127) return Say($"visudo: no editor found (editor path = {editor})\n", 1);
+        if (text.Length == 0 && before.Length > 0) return Say($"visudo: zero length temporary file ({copy}), {path} unchanged\n", 1);
+        if (machine.SudoMistakes(path, text) is { Count: > 0 } mistakes) return Say(string.Concat(mistakes.Select(m => m + "\n")) + "What now? \n", 1);
+        if (text == before && machine.Files.ContainsKey(path)) return Say($"visudo: {copy} unchanged\n", 0);
+        return save(text) is { } why ? Say($"visudo: {path}: {why}\n", 1) : ran;
     }
 
     private Result RhVipw(string command, List<string> args, string user)
@@ -463,7 +515,7 @@ public sealed partial class SimCommands
         var path = command == "vigr" || args.Contains("-g") ? shadow ? SimMachine.GshadowPath : SimMachine.GroupPath : shadow ? SimMachine.ShadowPath : SimMachine.PasswdPath;
         PendingEdit = null;
         if (user != "root") return Fail($"{command}: Permission denied.");
-        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text => Write(path, text, "root"));
+        PendingEdit = new(path, machine.Files.GetValueOrDefault(path)?.Content ?? "", text => Write(path, text, "root")) { Nano = ProgramOf(EditorIn("VISUAL", "EDITOR")) == "nano" };
         return new Result("");
     }
 }

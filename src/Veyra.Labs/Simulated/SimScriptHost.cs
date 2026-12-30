@@ -295,7 +295,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private bool TakesInput(List<string> words, string directory)
     {
         var at = 0;
-        while (at < words.Count && words[at] is "sudo" or "command" || at < words.Count && at > 0 && words[at].StartsWith('-')) at++;
+        while (at < words.Count && (words[at] is "sudo" or "command" || at > 0 && (words[at].StartsWith('-') || SimCommands.Assigned(words[at]) is not null))) at++;
         // tar reads the input only when the archive comes through a pipe.
         if (at < words.Count && words[at] == "tar")
             return !words.Skip(at + 1).Where((a, i) => i == 0 || a.StartsWith('-')).Any(a => a.Contains('f', StringComparison.Ordinal))

@@ -78,7 +78,7 @@ public sealed partial class SimCommands
         || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
 
     // Programs that ask questions or fill the screen only work from the prompt itself.
-    private static bool TakesTheTerminal(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w is "sudo" || w.StartsWith('-')).FirstOrDefault()
+    private static bool TakesTheTerminal(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w is "sudo" || w.StartsWith('-') || Assigned(w) is not null).FirstOrDefault()
         is null or "vi" or "vim" or "nano" or "visudo" or "crontab" or "passwd" or "su" or "ssh" or "sftp" or "less" or "more" or "man" or "top" or "fdisk" or "parted" or "exit" or "logout" or "reboot";
 
     /// <summary>What bash keeps in variables of its own, which the interpreter leaves empty. RANDOM is one number for the whole script.</summary>

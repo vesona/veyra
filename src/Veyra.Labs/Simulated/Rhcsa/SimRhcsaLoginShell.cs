@@ -25,6 +25,8 @@ public sealed partial class SimCommands
 
     // While a command given to sudo runs, which gets sudo's own path and none of the caller's variables.
     private bool _underSudo;
+    // What was set in front of that command, as in "sudo NAME=value command".
+    private List<(string Name, string Value)> _sudoGiven = [];
 
     // Not a login: a job of cron or systemd looks for programs here.
     private string? JobPath { get; init; }
