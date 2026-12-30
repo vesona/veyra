@@ -92,6 +92,8 @@ public static partial class RhcsaCatalog
                 return Or("owner") is { } owner ? $"test -f {A("path")} && test \"$(stat -c %U {A("path")})\" = {owner}" : $"test -f {A("path")}";
             case "rhcsa_accounts_sudo":
             {
+                // Without a command: no rights at all.
+                if (Or("command") is null) return $"id {A("user")} >/dev/null && sudo -l -U {A("user")} | grep -q \"is not allowed to run sudo\"";
                 var list = $"sudo -l -U {A("user")}";
                 var allowed = $"{list} {Spaced(A("command"))} >/dev/null 2>&1";
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"

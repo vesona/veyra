@@ -101,13 +101,19 @@ public static partial class RhcsaCatalog
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.
             "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -F {path} | "
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
-            "rhcsa_system_cron_line" => $"{(Arg("runs") == "yes" ? "systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && " : "")}{tables} | grep -qF {path}",
+            "rhcsa_system_cron_line" => $"{(Arg("runs") == "yes" ? "systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && " : "")}{tables} | " + (Arg("minute").Length > 0 ? $"grep -F {path} | {CronTimes(Arg("minute"), Arg("hour"), Arg("days"))}" : $"grep -qF {path}"),
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
-                + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
+                + ":/ {print \\$1}\"); do "
+                // "within=day": the next time the clock shows this, not some later day.
+                + (Arg("within") == "day" ? "t=\"$(atq | awk \"\\$1 == $job {print \\$2, \\$3, \\$4, \\$5, \\$6}\")\"; test $(date -d \"$t\" +%s) -le $(( $(date +%s) + 86400 )) || continue; " : "")
+                // A job starts in the folder it was queued from. One its owner may not enter ends there.
+                + "d=\"$(at -c $job | sed -n \"s/^cd \\(.*\\) || {$/\\1/p\")\"; runuser -u " + user + " -- sh -c \"cd $d\" 2>/dev/null || continue; at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes"), Arg("user")),
             "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",
             // The rule of allow and deny files, as crontab(1) and at(1) give it.
+            // Nobody but this user and root: only an allow file does that, whoever else there is.
+            "rhcsa_system_only_may" => $"test -e /etc/{Arg("tool")}.allow && ! grep -qvxE \"root|{user}|\" /etc/{Arg("tool")}.allow",
             "rhcsa_system_may" => MayCheck(user, Arg("tool") == "at" ? "at" : "cron", Arg("allowed") == "yes"),
             _ => null,
         };
@@ -140,13 +146,19 @@ public static partial class RhcsaCatalog
     // As systemctl show writes a time span: 60 minutes is "1h" and 1440 is "1d".
     private static string Span(int minutes) => string.Join(' ', new[] { (minutes / 1440, "d"), (minutes / 60 % 24, "h"), (minutes % 60, "min") }.Where(p => p.Item1 > 0).Select(p => $"{p.Item1}{p.Item2}"));
 
+    // Goes on only with a timer that starts with every start of the server ("static" and "enabled-runtime" do not), and names its service.
+    // A service that stays active after its work is started once and never again.
+    internal const string EnabledTimer = "test \"$(systemctl is-enabled $t)\" = enabled || continue; s=$(systemctl show $t -p Unit --value); "
+        + "test \"$(systemctl show $s -p RemainAfterExit --value)\" = yes && continue; ";
+
+    // The runs of a week and more are compared, so that a timer that leaves out hours or days is not taken for one that never does.
     private static string TimerCheck(string path, string minutes, string user = "") =>
         "( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk \"{print \\$1}\"); do "
-        + "systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); "
+        + EnabledTimer
         + $"systemctl show $s -p ExecStart --value | grep -qF {path} || continue; "
         + (user == "root" ? "case \"$(systemctl show $s -p User --value)\" in \"\"|root) ;; *) continue;; esac; " : "")
         + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={Span(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))} ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
         + "for c in $(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | tr \" \" \"~\"); do "
-        + "test \"$(systemd-analyze calendar --iterations=4 \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "
-        + "while read -r w; do date -d \"$w\" +%s; done | awk \"NR>1 {print \\$1-p} {p=\\$1}\" | sort -u)\" = $((" + minutes + "*60)) && exit 0; done; done; exit 1 )";
+        + "test \"$(TZ=UTC systemd-analyze calendar --iterations=" + Math.Max(40, 11520 / int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture)) + " \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "
+        + "date -f - +%s | awk \"NR>1 {print \\$1-p} {p=\\$1}\" | sort -u)\" = $((" + minutes + "*60)) && exit 0; done; done; exit 1 )";
 }

@@ -122,7 +122,7 @@ public sealed partial class SimCommands
         });
     }
 
-    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, int start)
+    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, int start, string stdin = "")
     {
         var using_ = shell ?? account.Shell;
         if (SimMachine.IsNoLoginShell(using_)) return new Result(said + "This account is currently not available.\n", 1);
@@ -144,7 +144,8 @@ public sealed partial class SimCommands
             }
             child.Cwd = login && homeThere ? home : Cwd;
             child.KeepMask(account.Name, mask);
-            var result = child.RunScript(run, account.Name);
+            // What is piped in reaches a single command, as in "echo COMMAND | sudo -iu nora at 02:15".
+            var result = stdin.Length > 0 && !run.Any("|&;<>()$`*?\n".Contains) ? child.Execute([.. Tokenize(run).Select(t => t.Text)], stdin, account.Name) : child.RunScript(run, account.Name);
             // A question asked inside is answered at this terminal.
             Pending = child.Pending;
             return new Result(said + result.Output, result.Code, warning + result.Error);
@@ -267,7 +268,7 @@ public sealed partial class SimCommands
             {
                 var account = machine.FindUser(target)!;
                 machine.NoteSudo(user, target, account.Home, rest.Count == 0 ? [account.Shell] : [account.Shell, "-c", string.Join(' ', rest)]);
-                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"));
+                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"), input);
             }
             machine.NoteSudo(user, target, Cwd, rest.Count == 0 ? ["/bin/bash"] : rest.Skip(1).Prepend(path));
             if (shellOnly && rest.Count == 0)

@@ -104,26 +104,31 @@ public sealed partial class SimMachine
             case "rhcsa_system_journal_persistent": return JournalPersists && IsUnitActive("systemd-journald.service");
             case "rhcsa_system_cron": return CronMatches(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), WeekDays(Arg("days")));
             case "rhcsa_system_cron_line":
-                return (Arg("runs") != "yes" || IsUnitActive("crond.service") && IsUnitEnabled("crond.service")) && CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal));
+                return (Arg("runs") != "yes" || IsUnitActive("crond.service") && IsUnitEnabled("crond.service")) && CronLines().Any(l => l.User == Arg("user") && l.Line.Contains(Arg("path"), StringComparison.Ordinal))
+                    && (Arg("minute").Length == 0 || LinesGive(Arg("user"), Arg("path"), Numbers(Arg("minute")), Numbers(Arg("hour")), WeekDays(Arg("days"))));
             case "rhcsa_system_at":
                 bool Runs(string user, string time, string commands) => user == Arg("user") && time == Arg("time") && (commands.Contains(Arg("path"), StringComparison.Ordinal)
                     || string.Join('\n', Text(Arg("path")).Split('\n').Where(l => !l.StartsWith("#!", StringComparison.Ordinal))).Trim() is { Length: > 0 } body && commands.Contains(body, StringComparison.Ordinal));
                 return IsUnitActive("atd.service") && IsUnitEnabled("atd.service")
-                    && (AtJobs().Any(j => Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
+                    && (AtJobs().Any(j => (Arg("within") != "day" || j.At <= Now.AddDays(1)) && CanReach(j.Folder + "/.", j.User) && Runs(j.User, j.At.ToString("HH:mm", CultureInfo.InvariantCulture), j.Commands))
                         || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));
             case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture), Arg("user"));
             case "rhcsa_system_chrony":
                 return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server");
             case "rhcsa_system_timezone": return ZoneName == Arg("zone");
+            case "rhcsa_system_only_may":
+                return Files.ContainsKey($"/etc/{Arg("tool")}.allow") && Text($"/etc/{Arg("tool")}.allow").Split('\n').All(l => l is "" or "root" || l == Arg("user"));
             case "rhcsa_system_may": return MaySchedule(Arg("user"), Arg("tool") == "at" ? "at" : "cron") == (Arg("allowed") == "yes");
             default: return null;
         }
     }
 
     // Every line for this program together must give exactly these times of day, on exactly these days.
-    private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on)
+    private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on) =>
+        IsUnitActive("crond.service") && IsUnitEnabled("crond.service") && LinesGive(user, path, minutes, hours, on);
+
+    private bool LinesGive(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on)
     {
-        if (!IsUnitActive("crond.service") || !IsUnitEnabled("crond.service")) return false;
         var lines = CronLines().Where(l => l.User == user && l.Line.Contains(path, StringComparison.Ordinal)).Select(l => l.Line).ToList();
         if (lines.Count == 0) return false;
         // Four whole weeks from a Sunday, checked at the times that could matter.
@@ -148,7 +153,11 @@ public sealed partial class SimMachine
         return due.SetEquals(wanted);
     }
 
-    private bool TimerEvery(string path, int minutes, string user = "") => ActiveTimers().Where(IsUnitEnabled).Any(timer =>
+    // Whether a timer is there after every start of the server, with a service that ends and can so be started again.
+    private bool StartsAgain(string timer) => UnitFileStateOf(timer) == "enabled"
+        && UnitSettingsOf(TimerTarget(timer)).GetValueOrDefault("RemainAfterExit") is not ("yes" or "true" or "1" or "on");
+
+    private bool TimerEvery(string path, int minutes, string user = "") => ActiveTimers().Where(StartsAgain).Any(timer =>
     {
         var target = TimerTarget(timer);
         var service = UnitSettingsOf(target);

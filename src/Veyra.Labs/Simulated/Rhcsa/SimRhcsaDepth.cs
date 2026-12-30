@@ -183,6 +183,8 @@ public sealed partial class SimMachine
         var words = line.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
         string[] wanted = [args["minute"], args["hour"], args["dom"], args["month"], args["dow"]];
         (int Low, int High)[] ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 6)];
+        // Once one of the two day fields is limited, the other must be a star: cron runs a job when either of them fits.
+        if (args["dow"] != "x" && args["dom"] == "x" && !words[2].StartsWith('*') || args["dom"] != "x" && args["dow"] == "x" && !words[4].StartsWith('*')) return false;
         for (var field = 0; field < 5; field++)
         {
             var want = wanted[field] == "x" ? "*" : wanted[field];
@@ -195,10 +197,11 @@ public sealed partial class SimMachine
     private bool TimerOnDays(IReadOnlyDictionary<string, string> args)
     {
         var due = RhcsaCatalog.DaysOf(args["days"]).Select(d => $"{d}-{args["time"]}:00").ToHashSet();
-        return ActiveTimers().Where(IsUnitEnabled).Any(timer =>
+        return ActiveTimers().Where(StartsAgain).Any(timer =>
         {
             if (!UnitSettingsOf(TimerTarget(timer)).GetValueOrDefault("ExecStart", "").Contains(args["path"], StringComparison.Ordinal)) return false;
             if (UnitSettingsOf(timer).GetValueOrDefault("Persistent") is not ("true" or "yes" or "1" or "on")) return false;
+            if (Triggers(timer).Item2.Count > 0) return false;
             var runs = new HashSet<string>();
             foreach (var rule in Triggers(timer).Item1)
             {

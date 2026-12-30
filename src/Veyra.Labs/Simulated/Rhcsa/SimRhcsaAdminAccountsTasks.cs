@@ -92,6 +92,7 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_sudo":
             {
                 if (FindUser(A("user")) is null) return false;
+                if (Or("command") is null) return SudoGrants(A("user")).Count == 0;
                 var command = A("command").Replace('+', ' ');
                 var rule = SudoDecision(A("user"), command);
                 var allowed = rule is { Denied: false };
