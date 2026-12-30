@@ -65,7 +65,9 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",
             "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]}",
             "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
-            "rhcsa_storage_boots" => "findmnt --verify >/dev/null 2>&1 && ! systemctl is-active --quiet emergency.target",
+            // A line with nofail or x-systemd.automount cannot stop a start, so its disk may be missing. findmnt reads only real files, not a pipe.
+            "rhcsa_storage_boots" => "f=$(mktemp); awk \"\\$4 !~ /(^|,)(nofail|x-systemd.automount)(,|\\$)/\" /etc/fstab > $f; "
+                + "findmnt --verify --tab-file $f >/dev/null 2>&1; r=$?; rm -f $f; [ $r = 0 ] && ! systemctl is-active --quiet emergency.target",
             _ => null,
         };
     }
