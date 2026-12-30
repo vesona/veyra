@@ -34,7 +34,7 @@ public static partial class OperationCatalog
 
     /// <summary>Whether a step has no script for a real VM, because it could leave one out of reach.</summary>
     // The practice tasks are graded after a restart, which only the simulated server can do for them.
-    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget or RouteNetwork or InstallBoard or InstallTeamGit || op.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal);
+    public static bool SimulatedOnly(string op) => op is BootDataDisk or BootTarget or RouteNetwork or InstallBoard or InstallTeamGit or InstallHomeDatabase || op.StartsWith(RhcsaCatalog.Prefix, StringComparison.Ordinal);
 
     private static bool ValidateBoot(StepSpec step)
     {

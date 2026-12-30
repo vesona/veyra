@@ -9,6 +9,9 @@ public static class SimSqlite
 {
     public const string Header = "SQLite format 3 (simulated)\n";
 
+    /// <summary>What ".stats vmstep" prints before the work a statement took.</summary>
+    public const string Steps = "VM-steps: ";
+
     /// <summary>Set once at startup. Without it the server has no sqlite3.</summary>
     public static ISimSqlite? Engine { get; set; }
 }
@@ -39,11 +42,38 @@ public sealed partial class SimCommands
         var (stored, error) = Read(path, user);
         if (error == "No such file or directory") stored = "";
         else if (error is not null) return Fail($"Error: unable to open database \"{rest[0]}\": {error}");
-        var run = engine.Run(stored!, options, rest[1..], stdin);
+        var commands = rest[1..];
+        for (var i = 0; i < commands.Count; i++)
+        {
+            if (Included(commands[i], user) is not { } read) continue;
+            if (read.Error is not null) return new Result("", 1, read.Error);
+            commands[i] = read.Text;
+        }
+        if (commands.Count == 0 && stdin.Contains(".read "))
+        {
+            var lines = stdin.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (Included(lines[i], user) is not { } read) continue;
+                if (read.Error is not null) return new Result("", 1, read.Error);
+                lines[i] = read.Text;
+            }
+            stdin = string.Join('\n', lines);
+        }
+        var run = engine.Run(stored!, options, commands, stdin);
         if (run.Saved is not null && Write(path, run.Saved, user) is { } why)
             return new Result(run.Output, 8, why == "Permission denied"
                 ? "Error: stepping, attempt to write a readonly database (8)\n"
                 : $"Error: stepping, {why}\n");
         return new Result(run.Output, run.Code, run.Error);
+    }
+
+    /// <summary>What ".read FILE" stands for, or null for any other line.</summary>
+    private (string Text, string? Error)? Included(string line, string user)
+    {
+        if (!line.StartsWith(".read ", StringComparison.Ordinal)) return null;
+        var file = line[".read ".Length..].Trim().Trim('\'', '"');
+        var (text, error) = Read(Full(file), user);
+        return (text ?? "", error is null ? null : $"Error: cannot open \"{file}\"\n");
     }
 }
