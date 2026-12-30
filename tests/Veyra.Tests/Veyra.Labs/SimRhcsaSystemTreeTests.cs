@@ -156,4 +156,10 @@ public sealed class SimRhcsaSystemTreeTests
     [InlineData("systemctl status graphical.target; echo $?", "     Active: inactive (dead)\n")]
     [InlineData("systemctl is-active sockets.target dbus.socket graphical.target", "active\nactive\ninactive\n")]
     public void Systemctl_lists_the_units_that_are_no_services(string line, string answer) => Root(line).Should().Contain(answer);
+
+    [Theory]
+    [InlineData("sudo bash -c 'umask 077; runuser -u student -- bash -c umask; runuser -l student -c umask; sudo -iu student bash -c umask'", "0077\n0077\n0077\n")]
+    [InlineData("sudo bash -c 'umask 077; su student -c umask; su - student -c umask'", "0022\n0022\n")]
+    [InlineData("umask 0; sudo -i bash -c umask; echo 'umask 027' >> /home/student/.bashrc; su student -c umask; su - student -c umask", "0022\n0022\n0027\n")]
+    public void Sudo_and_runuser_keep_the_callers_umask_and_su_starts_afresh(string line, string answer) => Root(line).Should().Be(answer);
 }

@@ -50,13 +50,13 @@ public sealed partial class SimCommands
     {
         if (user != "root") return Fail("runuser: may not be used by non-root users");
         var at = args.FindIndex(a => a is "-u" or "--user");
-        if (at < 0) return RhSu(args, stdin, user);
+        if (at < 0) return RhSu(args, stdin, user, keepsMask: true);
         if (args.ElementAtOrDefault(at + 1) is not { } name || machine.FindUser(name) is null) return Fail($"runuser: user {args.ElementAtOrDefault(at + 1)}{NoSuchUser}");
         var command = args.Skip(at + 2).SkipWhile(a => a == "--").Select(a => "'" + a.Replace("'", "'\\''", StringComparison.Ordinal) + "'").ToList();
-        return command.Count == 0 ? Fail("runuser: no command was specified") : RhSu(["-s", "/bin/bash", "-c", string.Join(' ', command), name], stdin, user);
+        return command.Count == 0 ? Fail("runuser: no command was specified") : RhSu(["-s", "/bin/bash", "-c", string.Join(' ', command), name], stdin, user, keepsMask: true);
     }
 
-    private Result RhSu(List<string> args, string stdin, string user)
+    private Result RhSu(List<string> args, string stdin, string user, bool keepsMask = false)
     {
         var login = false;
         string? run = null, shell = null, name = null;
@@ -75,7 +75,7 @@ public sealed partial class SimCommands
         name ??= "root";
         if (machine.FindUser(name) is not { } account) return Fail($"su: user {name}{NoSuchUser}");
         var target = name;
-        Result Go(string said) => Become(account, login, run, shell, said, user);
+        Result Go(string said) => Become(account, login, run, shell, said, user, keepsMask ? Umask(user) : machine.LoginDefsUmask());
         if (user == "root") return Go("");
         return Ask("", "Password: ", true, stdin, password =>
         {
@@ -94,7 +94,7 @@ public sealed partial class SimCommands
         });
     }
 
-    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, string from)
+    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, string from, int mask)
     {
         var using_ = shell ?? account.Shell;
         if (SimMachine.IsNoLoginShell(using_)) return new Result(said + "This account is currently not available.\n", 1);
@@ -102,8 +102,9 @@ public sealed partial class SimCommands
         var home = account.Home;
         var homeThere = machine.Files.TryGetValue(home, out var folder) && folder.IsDirectory;
         if (login && !homeThere) warning = $"su: warning: cannot change directory to {home}: No such file or directory\n";
-        // Both kinds start from login.defs, which PAM reads for su. A login reads all the files, without "-" only .bashrc adds to it.
-        var mask = login ? machine.LoginUmask(account.Name) : machine.HomeUmask(account.Name, machine.LoginDefsUmask(), login: false);
+        // PAM gives su the mask of login.defs; sudo and runuser keep the caller's. A login reads all the files, a shell to type in only .bashrc.
+        if (login) mask = machine.LoginUmask(account.Name, mask);
+        else if (run is null) mask = machine.HomeUmask(account.Name, mask, login: false);
         if (run is not null)
         {
             var child = Child();
@@ -231,7 +232,7 @@ public sealed partial class SimCommands
             if (loginShell)
             {
                 var account = machine.FindUser(target)!;
-                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", "root");
+                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", "root", Umask(user) | SimMachine.Octal("022"));
             }
             if (shellOnly && rest.Count == 0)
             {

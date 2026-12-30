@@ -276,10 +276,10 @@ public sealed partial class SimMachine
         return true;
     }
 
-    /// <summary>The umask a login shell of this user starts with: login.defs, then the files the shell reads.</summary>
-    internal int LoginUmask(string user, string? from = null)
+    /// <summary>The umask a login shell of this user starts with: login.defs, or the mask it was given, then the files the shell reads.</summary>
+    internal int LoginUmask(string user, int? given = null, string? from = null)
     {
-        var mask = Sourced("/etc/profile", LoginDefsUmask(), user);
+        var mask = Sourced("/etc/profile", given ?? LoginDefsUmask(), user);
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal).ToList())
             mask = Sourced(path, mask, user);

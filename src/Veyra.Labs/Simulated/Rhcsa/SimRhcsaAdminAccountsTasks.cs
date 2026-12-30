@@ -112,7 +112,7 @@ public sealed partial class SimMachine
                 // The files may ask who logs in, so the new account has to exist for a moment.
                 const string Newcomer = "veyraprobe";
                 SaveUser(new(Newcomer, 59999, 59999, "", "/home/" + Newcomer, "/bin/bash"));
-                var newcomers = LoginUmask(Newcomer, "/etc/skel");
+                var newcomers = LoginUmask(Newcomer, from: "/etc/skel");
                 RemoveUserLines(Newcomer);
                 return Convert.ToString(newcomers, 8).PadLeft(4, '0') == A("value");
             }
