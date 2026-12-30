@@ -70,8 +70,8 @@ public sealed class SimRhcsaSelinuxTests
         (SimulatedLab _, SimCommands shell) = Root();
         shell.Run("mkdir /srv/site; echo a > /srv/site/page; chcon -R -t tmp_t /srv/site");
         shell.Run("restorecon -Rnv /srv/site").Output.Should().Be(
-            "Would relabel /srv/site from system_u:object_r:tmp_t:s0 to system_u:object_r:var_t:s0\n"
-            + "Would relabel /srv/site/page from system_u:object_r:tmp_t:s0 to system_u:object_r:var_t:s0\n");
+            "Would relabel /srv/site from unconfined_u:object_r:tmp_t:s0 to unconfined_u:object_r:var_t:s0\n"
+            + "Would relabel /srv/site/page from unconfined_u:object_r:tmp_t:s0 to unconfined_u:object_r:var_t:s0\n");
         Type(shell, "/srv/site/page").Should().Be("tmp_t");
     }
 

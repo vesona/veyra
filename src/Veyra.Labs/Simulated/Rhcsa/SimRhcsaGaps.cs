@@ -320,8 +320,8 @@ public sealed partial class SimCommands
         static string Plugin(string name, string confidence) => $"\n*****  Plugin {name} ({confidence} confidence) suggests   ".PadRight(81, '*') + "\n\n";
         var said = new StringBuilder("--------------------------------------------------------------------------------\n\n");
         said.Append($"SELinux is preventing {program} from {d.Permission} access on {what}.\n");
-        if (named.Length > 0 && machine.Files.ContainsKey(named) && machine.TypeOf(named) != machine.ExpectedType(named))
-            said.Append(Plugin("restorecon", "99.5")).Append($"If you want to fix the label. \n{named} default label should be {machine.ExpectedType(named)}.\nThen you can run restorecon. "
+        if (named.Length > 0 && machine.Files.ContainsKey(named) && machine.ExpectedType(named) is { } expected && machine.TypeOf(named) != expected)
+            said.Append(Plugin("restorecon", "99.5")).Append($"If you want to fix the label. \n{named} default label should be {expected}.\nThen you can run restorecon. "
                 + "The access attempt may have been stopped due to insufficient permissions to access a parent directory in which case try to change the following command accordingly.\n"
                 + $"Do\n# /sbin/restorecon -v {named}\n");
         else if (port.Length > 0 && d.Permission == "name_bind")

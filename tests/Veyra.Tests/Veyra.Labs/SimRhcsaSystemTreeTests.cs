@@ -89,4 +89,20 @@ public sealed class SimRhcsaSystemTreeTests
         Root("systemctl --failed").Should().Contain("● srv-wrong.mount loaded failed failed /srv/wrong").And.NotContain("srv-lost");
         Root("systemctl status srv-lost.mount").Should().Contain("Active: inactive (dead)").And.Contain("Dependency failed for srv-lost.mount - /srv/lost.");
     }
+
+    [Fact]
+    public void What_a_person_makes_and_what_came_with_the_system_have_other_owners_in_their_labels() =>
+        Root("touch /srv/mine /etc/mine.conf; stat -c '%C %n' /srv /srv/mine /etc/mine.conf /etc/fstab /home/student").Should().Be(
+            "system_u:object_r:var_t:s0 /srv\nunconfined_u:object_r:var_t:s0 /srv/mine\nunconfined_u:object_r:etc_t:s0 /etc/mine.conf\n"
+            + "system_u:object_r:etc_t:s0 /etc/fstab\nunconfined_u:object_r:user_home_dir_t:s0 /home/student\n");
+
+    [Fact]
+    public void Files_of_a_filesystem_on_mnt_have_no_default_label()
+    {
+        Root("mkfs.xfs -q /dev/vdb; mkdir /mnt/disk; mount /dev/vdb /mnt/disk; touch /mnt/disk/file; restorecon -Rv /mnt/disk").Should().Be(
+            "Relabeled /mnt/disk from system_u:object_r:unlabeled_t:s0 to system_u:object_r:mnt_t:s0\n");
+        Root("restorecon -v /mnt/disk/file; echo $?").Should().Be("0\nWarning no default label for /mnt/disk/file\n");
+        Root("matchpathcon /mnt/disk /mnt/disk/file /tmp/a").Should().Be("/mnt/disk\tsystem_u:object_r:mnt_t:s0\n/mnt/disk/file\t<<none>>\n/tmp/a\t<<none>>\n");
+        Root("semanage fcontext -a -t httpd_sys_content_t '/mnt/disk(/.*)?'; restorecon -R /mnt/disk; ls -Z /mnt/disk").Should().Be("unconfined_u:object_r:httpd_sys_content_t:s0 file\n");
+    }
 }

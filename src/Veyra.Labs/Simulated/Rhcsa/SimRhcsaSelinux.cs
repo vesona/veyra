@@ -4,8 +4,8 @@ namespace Veyra.Labs.Simulated;
 
 /// <summary>
 /// SELinux on the practice server, as far as the exam goes: the mode, the type on every file, local file context rules,
-/// port types, Booleans, and the refusals in the audit log. Only the type of a context is modelled; user and role
-/// follow from where the file is.
+/// port types, Booleans, and the refusals in the audit log. Only the type of a context is modelled; the user
+/// part follows from who made the file.
 ///
 /// A file without a label of its own has the one its place gives it, so nothing is stored until something differs.
 /// Lasting settings are files under /etc/selinux and /var/lib/selinux; what only holds until a restart is under /run.
@@ -132,9 +132,22 @@ public sealed partial class SimMachine
 
     internal string ContextOf(string path) => Context(path, TypeOf(path));
 
-    /// <summary>The whole context of a file with this type.</summary>
-    internal static string Context(string path, string type) =>
-        $"{(path.StartsWith("/home/", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal) ? "unconfined_u" : "system_u")}:object_r:{type}:s0";
+    /// <summary>The whole context of a file with this type. What a person made is unconfined_u; what came with the system or a package, or a service writes, is system_u.</summary>
+    internal string Context(string path, string type) =>
+        $"{(ShippedFiles.Value.Contains(path) || MadeBySystem.IsMatch(path) || Mounted().Any(m => m.Folder == path) || IsPackaged(path) ? "system_u" : "unconfined_u")}:object_r:{type}:s0";
+
+    private bool IsPackaged(string path) => InstalledPackages().Any(p => Catalog.TryGetValue(p.Name, out var package) && package.Files.Contains(path));
+
+    [GeneratedRegex(@"\A/(proc|sys|dev|run|boot|var/log|etc/NetworkManager|etc/firewalld|var/spool/(at|anacron))(/|\z)|\A/var/www(/html|/cgi-bin)?\z")]
+    private static partial Regex MadeBySystem { get; }
+
+    // What a server has before anyone works on it. Homes belong to people.
+    private static readonly Lazy<HashSet<string>> ShippedFiles = new(() =>
+    {
+        SimMachine fresh = new();
+        fresh.Apply(new Environments.StepSpec { Op = Environments.RhcsaCatalog.Server });
+        return [.. fresh.Files.Keys.Where(k => !k.StartsWith("/home/", StringComparison.Ordinal))];
+    });
 
     /// <summary>
     /// Gives one file or folder a type. What a folder holds already keeps the type it had: only files made in it later
@@ -180,8 +193,12 @@ public sealed partial class SimMachine
     internal void SaveContextRules(IEnumerable<(string Spec, string Type)> rules) =>
         Put(LocalContexts, string.Concat(rules.Select(r => $"{r.Spec}    system_u:object_r:{r.Type}:s0\n")));
 
-    /// <summary>The type restorecon gives a path: the administrator's rule if one matches, else the policy's.</summary>
-    internal string ExpectedType(string path)
+    // The policy says nothing about what people keep here, so restorecon leaves it as it is.
+    [GeneratedRegex(@"\A/(tmp|var/tmp|(mnt|media)/[^/]+)/.")]
+    private static partial Regex WithoutDefault { get; }
+
+    /// <summary>The type restorecon gives a path, the administrator's rule if one matches, else the policy's. Null where neither names one.</summary>
+    internal string? ExpectedType(string path)
     {
         foreach (var (spec, type) in Enumerable.Reverse(ContextRules()))
             if (SpecMatches(spec, path)) return type;
@@ -189,7 +206,7 @@ public sealed partial class SimMachine
             if (path == same || path.StartsWith(same + "/", StringComparison.Ordinal)) return ExpectedType(like + path[same.Length..]);
         foreach (var (later, type) in LaterPolicy)
             if (later.IsMatch(path)) return type;
-        return PolicyType(path);
+        return WithoutDefault.IsMatch(path) ? null : PolicyType(path);
     }
 
     private static bool SpecMatches(string spec, string path)
@@ -202,7 +219,7 @@ public sealed partial class SimMachine
     /// <summary>Puts the expected type on one file or folder, not on what the folder holds.</summary>
     internal void Restore(string path)
     {
-        if (Files.ContainsKey(path)) SetType(path, ExpectedType(path));
+        if (Files.ContainsKey(path) && ExpectedType(path) is { } type) SetType(path, type);
     }
 
     internal void RelabelAll()
@@ -210,7 +227,7 @@ public sealed partial class SimMachine
         // Folders first, because a file with no label of its own shows its folder's.
         foreach (var (path, file) in Files.Where(f => f.Key.StartsWith('/') && !f.Key.StartsWith("/run/", StringComparison.Ordinal)).OrderBy(f => f.Key.Length))
         {
-            var wanted = ExpectedType(path);
+            if (ExpectedType(path) is not { } wanted) continue;
             file.Label = null;
             if (TypeOf(path) != wanted) file.Label = wanted;
         }

@@ -92,15 +92,19 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 var had = machine.TypeOf(path);
-                var wanted = machine.ExpectedType(path);
+                if (machine.ExpectedType(path) is not { } wanted)
+                {
+                    if (path == root) errors.Append($"Warning no default label for {path}\n");
+                    continue;
+                }
                 // Files on a share have no labels to restore.
                 if (had == wanted || had == "nfs_t") continue;
                 if (user != "root" && machine.Files[path].Owner != user) { errors.Append($"restorecon: set context {path} failed: 'Operation not permitted'\n"); continue; }
                 if (!dry) machine.SetType(path, wanted);
-                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {SimMachine.Context(path, had)} to {SimMachine.Context(path, wanted)}\n");
+                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {machine.Context(path, had)} to {machine.Context(path, wanted)}\n");
             }
         }
-        return new Result(said.ToString(), errors.Length > 0 ? 255 : 0, errors.ToString());
+        return new Result(said.ToString(), errors.ToString().Contains("failed", StringComparison.Ordinal) ? 255 : 0, errors.ToString());
     }
 
     // Labels for the whole system: now, or at the next start.
@@ -188,7 +192,7 @@ public sealed partial class SimCommands
         foreach (var name in names)
         {
             var path = Full(name);
-            var want = $"system_u:object_r:{machine.ExpectedType(path)}:s0";
+            var want = machine.ExpectedType(path) is { } type ? $"{(path.StartsWith("/home/", StringComparison.Ordinal) ? "unconfined_u" : "system_u")}:object_r:{type}:s0" : "<<none>>";
             wrong |= args.Contains("-V") && machine.Files.ContainsKey(path) && machine.TypeOf(path) != machine.ExpectedType(path);
             said.Append(args.Contains("-V") && machine.Files.ContainsKey(path)
                 ? machine.TypeOf(path) == machine.ExpectedType(path) ? $"{path} verified.\n" : $"{path} has context {machine.ContextOf(path)}, should be {want}\n"
