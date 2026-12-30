@@ -222,7 +222,7 @@ public sealed partial class SimCommands
         if (named is null) return Fail("grubby: use --info, --update-kernel or --default-kernel");
         // The first entry is the kernel, the second the rescue one.
         var entries = machine.EntryPaths().OrderBy(p => p.Contains("rescue", StringComparison.Ordinal) ? 1 : 0).Where(p => named == "ALL"
-            || named == "1" && p.Contains("rescue", StringComparison.Ordinal)
+            || (named == "1" || named.EndsWith("vmlinuz-0-rescue", StringComparison.Ordinal)) && p.Contains("rescue", StringComparison.Ordinal)
             || (named is "DEFAULT" or "0" || named.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) && !p.Contains("rescue", StringComparison.Ordinal)).ToList();
         if (entries.Count == 0) return Fail($"grubby: no kernel found for {named}");
         if (values.ContainsKey("--info"))

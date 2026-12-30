@@ -101,6 +101,8 @@ public sealed class SimRhcsaExamToolTests
         shell.Run("grubby --update-kernel=0 --args=quiet", "root").Code.Should().Be(0);
         shell.Run("grubby --info=0", "root").Output.Should().Contain("quiet");
         shell.Run("grubby --info=1", "root").Output.Should().NotContain("quiet");
+        shell.Run("grubby --update-kernel=/boot/vmlinuz-0-rescue --args=quiet", "root").Code.Should().Be(0);
+        shell.Run("grubby --info=1", "root").Output.Should().Contain("quiet");
         shell.Run("ls /boot").Output.Should().Contain("vmlinuz-").And.Contain("initramfs-").And.Contain("efi");
     }
 
