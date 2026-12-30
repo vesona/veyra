@@ -31,7 +31,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
     private static readonly HashSet<string> ReadsInput =
         ["awk", "cat", "cut", "grep", "head", "less", "more", "sed", "sha256sum", "sort", "tail", "tee", "tr", "uniq", "wc", "xargs", "diff", "cmp",
-            "column", "nl", "rev", "tac", "paste", "md5sum", "sha1sum", "sha512sum", "comm"];
+            "column", "nl", "rev", "tac", "paste", "md5sum", "sha1sum", "sha512sum", "comm", "gzip", "gunzip", "zcat"];
 
     private readonly SimMachine _machine;
     private readonly SimCommands _commands;
@@ -218,6 +218,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     // A command the server only lacks says so. Anything else is a mistake, and reads as bash's own with its line.
     private string NotFound(string name)
     {
+        if (_machine.Inside is { } box) return box.NotFound(name);
         if (name.Contains('/')) return $"{(Script is { } own ? $"{own.Name}: line {LineOf(own.Body, name)}" : "bash")}: {name}: No such file or directory\n";
         // The practice server's prompt runs its harder lines here too, where a mistake is told as at any prompt.
         if (Script is null && _machine.IsRhcsa) return $"bash: {name}: command not found\n";
@@ -332,6 +333,10 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         _ when args.Any(a => a is "-" or "--stdin") => true,
         "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
         "crontab" => args.Count == 0,
+        // As in "docker exec -i db psql < backup.sql". Compose passes the input on without being asked.
+        "docker" => args.FirstOrDefault() is "exec" or "run" or "container" && args.Any(a => a == "--interactive" || a is ['-', not '-', ..] && a.Length <= 4 && a.Contains('i')) || args.FirstOrDefault() == "compose" && args.Any(a => a is "exec" or "run") || args.FirstOrDefault() == "load",
+        "psql" => !args.Any(a => a.StartsWith("--command", StringComparison.Ordinal) || a.StartsWith("--file", StringComparison.Ordinal) || a is ['-', not '-', ..] && a.Length <= 5 && (a.EndsWith('c') || a.EndsWith('f'))),
+        "pg_restore" => true,
         "fdisk" => !args.Contains("-l"),
         "chage" or "passwd" => args.All(a => !a.StartsWith('-')),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),

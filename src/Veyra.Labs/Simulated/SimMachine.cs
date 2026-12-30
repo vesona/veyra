@@ -83,6 +83,9 @@ public sealed partial class SimMachine
     /// <summary>What this machine calls itself: in the prompt, to hostname and in its journal.</summary>
     public string Name { get; private set; } = HostName;
 
+    /// <summary>A container is called by the start of its number.</summary>
+    internal void NameContainer(string name) => Name = name;
+
     /// <summary>Gives the machine the name it goes by where it stands, such as web-01.</summary>
     public void Rename(string name)
     {
@@ -117,7 +120,11 @@ public sealed partial class SimMachine
     public TimeProvider Clock { get; }
 
     /// <summary>The time on the machine, as its own zone reads it.</summary>
-    public DateTime Now => IsRhcsa ? RhcsaNow : Clock.GetLocalNow().DateTime;
+    public DateTime Now => IsRhcsa ? RhcsaNow : Clock.GetLocalNow().DateTime + Ahead;
+
+    /// <summary>How far "sleep" has moved the clock on a copy that is being checked. The learner's own server never waits.</summary>
+    internal TimeSpan Ahead { get; set; }
+    internal bool SleepMovesClock { get; init; }
 
     public SimMachine(TimeProvider? clock = null)
     {
@@ -270,6 +277,9 @@ public sealed partial class SimMachine
                 break;
             case OperationCatalog.BootDataDisk or OperationCatalog.BootTarget:
                 ApplyBoot(step);
+                break;
+            case OperationCatalog.InstallBoard:
+                ApplyBoard(step);
                 break;
             case OperationCatalog.InstallHomeFile:
                 PutInHome(a["path"], a["text"]);

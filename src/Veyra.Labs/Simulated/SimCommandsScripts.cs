@@ -22,7 +22,7 @@ public sealed partial class SimCommands
     // A shell started from this one begins in the folder this one stands in,
     private SimCommands Child(string? user = null)
     {
-        var child = new SimCommands(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent, Cwd = Cwd };
+        var child = new SimCommands(machine) { Interactive = false, Nesting = Nesting + 1, Spent = Spent, Cwd = Cwd, _mask = _mask };
         if (!machine.IsRhcsa) return child;
         // and with the umask set here.
         var runs = user ?? User;
@@ -525,7 +525,17 @@ public sealed partial class SimCommands
                 if (Next(")") == "") problem ??= "missing `)'";
                 return inside;
             }
-            Next("$");
+            if (Next("$") != "" && at < expression.Length && expression[at] == '(')
+            {
+                // $(( )) inside a sum is a sum in brackets, and $( ) is a command that prints a number.
+                if (at + 1 < expression.Length && expression[at + 1] == '(') return Operand();
+                var from = at + 1;
+                for (var open = 0; at < expression.Length; at++)
+                    if (expression[at] == '(') open++;
+                    else if (expression[at] == ')' && --open == 0) break;
+                if (at == expression.Length) { problem ??= "missing `)'"; return 0; }
+                return Number(Capture(expression[from..at++], user).Trim());
+            }
             var braced = Next("{") != "";
             var start = at;
             while (at < expression.Length && (char.IsAsciiLetterOrDigit(expression[at]) || expression[at] is '_' or '?')) at++;
@@ -533,7 +543,10 @@ public sealed partial class SimCommands
             if (braced) Next("}");
             if (word.Length == 0) { problem ??= "syntax error: operand expected"; return 0; }
             if (word.Length > 1 && word[0] == '0') { problem ??= $"{word}: octal and hexadecimal numbers are not supported here"; return 0; }
-            var text = char.IsAsciiDigit(word[0]) ? word : Value(word, user);
+            return Number(char.IsAsciiDigit(word[0]) ? word : Value(word, user));
+        }
+        long Number(string text)
+        {
             if (text.Length == 0) return 0;
             if (long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number)) return number;
             problem ??= $"{text}: syntax error in expression";

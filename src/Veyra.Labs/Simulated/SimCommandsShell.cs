@@ -167,7 +167,7 @@ public sealed partial class SimCommands
         }
     }
 
-    private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
+    private string HomeOf(string user) => machine.Inside is { } box ? box.HomeOf(user) : machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) => machine.IsRhcsa ? PracticeEnvironment(user) :

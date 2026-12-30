@@ -93,6 +93,7 @@ public sealed partial class SimCommands
             return Fail($"Failed to reload {operands[1]}: Job type reload is not applicable for this unit. Use restart.");
         if (verb == "reenable") return Reenable(operands, flags, args, user);
         if (operands.Count > 1 && SshUnit(verb, operands[1], user) is { } ssh) return ssh;
+        if (operands.Count > 1 && DockerUnit(verb, operands[1], flags, user) is { } docker) return docker;
 
         if (DataMountUnit(verb, operands) is { } mount) return mount;
 
@@ -196,6 +197,7 @@ public sealed partial class SimCommands
     private List<ListedUnit> AllUnits()
     {
         var list = new List<ListedUnit> { new("ssh.service", "active", "running", "enabled", "OpenBSD Secure Shell server") };
+        if (UsesDocker) list.Add(new("docker.service", DockerIsDown ? "inactive" : "active", DockerIsDown ? "dead" : "running", DockerIsDisabled ? "disabled" : "enabled", "Docker Application Container Engine"));
         if (machine.Files.ContainsKey(LabService.UnitPath))
             list.Add(new(LabService.Unit + ".service", machine.Active ? "active" : machine.Failed ? "failed" : "inactive",
                 machine.Active ? "running" : machine.Failed ? "failed" : "dead", machine.Enabled ? "enabled" : "disabled", "Veyra inventory API"));

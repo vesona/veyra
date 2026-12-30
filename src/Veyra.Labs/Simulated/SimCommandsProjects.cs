@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     private Result MakeDirectory(List<string> args, string user)
     {
         var parents = args.Remove("-p");
-        var mode = SimMachine.Octal("755");
+        var mode = SimMachine.Octal("777") & ~_mask;
         var m = args.IndexOf("-m");
         if (m >= 0 && m + 1 < args.Count)
         {
@@ -44,7 +44,7 @@ public sealed partial class SimCommands
                 {
                     Modified = machine.Now,
                     IsDirectory = true, Owner = user, Group = inherits != 0 ? above.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user,
-                    Mode = (next == path && (m >= 0 || !machine.IsRhcsa) ? mode : machine.IsRhcsa ? NewMode(user, folder: true) : SimMachine.Octal("755")) | inherits,
+                    Mode = (next == path && (m >= 0 || !machine.IsRhcsa) ? mode : machine.IsRhcsa ? NewMode(user, folder: true) : SimMachine.Octal("777") & ~_mask) | inherits,
                 };
             }
         }
@@ -226,7 +226,7 @@ public sealed partial class SimCommands
     }
 
     /// <summary>
-    /// Gives a copy what cp gives it: the source's permissions less the umask of 022, or with -p all of them and the time,
+    /// Gives a copy what cp gives it: the source's permissions less the umask, or with -p all of them and the time,
     /// and for root the owner and group too.
     /// </summary>
     private void Carry(SimFile from, string to, string user, bool preserve)
@@ -234,7 +234,7 @@ public sealed partial class SimCommands
         if (!machine.Files.TryGetValue(to, out var copy)) return;
         if (!preserve)
         {
-            copy.Mode = (from.Mode & SimMachine.Octal("755")) | (copy.Mode & SimMachine.SetGroupId);
+            copy.Mode = (from.Mode & ~_mask & SimMachine.Octal("777")) | (copy.Mode & SimMachine.SetGroupId);
             return;
         }
         if (user != "root" && copy.Owner != user) return;
