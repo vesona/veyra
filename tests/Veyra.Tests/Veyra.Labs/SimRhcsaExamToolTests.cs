@@ -46,6 +46,65 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void The_second_server_sees_the_first_one_as_it_is_now()
+    {
+        SimCommands shell = Server(("rhcsa_network_web", new() { ["port"] = "8008", ["page"] = "seen-from-here" }));
+        Type(shell, "ssh student@serverb", "yes", "student");
+        shell.Run("hostname").Output.Should().Be("serverb\n");
+        shell.Run("curl -s http://servera:8008/").Code.Should().Be(7, "the firewall is still closed");
+        shell.Run("ping -c 1 servera").Code.Should().Be(0);
+        shell.Run("exit");
+        shell.Run("hostname").Output.Should().StartWith("servera");
+        shell.Run("firewall-cmd --add-port=8008/tcp", "root").Code.Should().Be(0);
+        Type(shell, "ssh student@serverb", "student");
+        shell.Run("hostname").Output.Should().Be("serverb\n");
+        shell.Run("curl -s http://servera:8008/").Output.Should().StartWith("seen-from-here");
+    }
+
+    [Fact]
+    public void A_set_up_service_has_its_package_and_its_programs()
+    {
+        SimCommands shell = Server(("rhcsa_network_web", []), ("rhcsa_network_autofs_installed", []));
+        shell.Run("rpm -q autofs httpd").Code.Should().Be(0);
+        shell.Run("httpd -t", "root").Error.Should().Contain("Syntax OK");
+        shell.Run("cat /etc/httpd/conf.d/userdir.conf").Output.Should().StartWith("# ").And.NotContain("veyra");
+    }
+
+    [Fact]
+    public void The_root_folder_shows_nothing_of_disks_that_are_not_mounted()
+    {
+        SimCommands shell = Server();
+        shell.Run("mkfs.xfs /dev/vdb", "root").Code.Should().Be(0);
+        shell.Run("mount /dev/vdb /mnt", "root").Code.Should().Be(0);
+        shell.Run("touch /mnt/kept", "root");
+        shell.Run("umount /mnt", "root").Code.Should().Be(0);
+        shell.Run("ls -a /").Output.Should().NotContain("vol:");
+        shell.Run("mount /dev/vdb /mnt", "root");
+        shell.Run("ls /mnt").Output.Should().Contain("kept");
+        shell.Run("ls -a /").Output.Should().NotContain("under:");
+    }
+
+    [Fact]
+    public void A_mailbox_follows_its_owner_to_a_new_number()
+    {
+        SimCommands shell = Server();
+        shell.Run("useradd -u 2450 oldscan", "root");
+        shell.Run("usermod -u 2460 oldscan", "root");
+        shell.Run("stat -c %u /var/spool/mail/oldscan", "root").Output.Should().Be("2460\n");
+    }
+
+    [Fact]
+    public void Grubby_numbers_the_kernel_first_and_takes_its_number()
+    {
+        SimCommands shell = Server();
+        shell.Run("grubby --info=ALL", "root").Output.Should().StartWith("index=0\n").And.Contain("\nindex=1\n");
+        shell.Run("grubby --update-kernel=0 --args=quiet", "root").Code.Should().Be(0);
+        shell.Run("grubby --info=0", "root").Output.Should().Contain("quiet");
+        shell.Run("grubby --info=1", "root").Output.Should().NotContain("quiet");
+        shell.Run("ls /boot").Output.Should().Contain("vmlinuz-").And.Contain("initramfs-").And.Contain("efi");
+    }
+
+    [Fact]
     public void The_package_server_of_the_lab_answers_curl()
     {
         SimCommands shell = Server(("rhcsa_software_flatpak_lab", []));

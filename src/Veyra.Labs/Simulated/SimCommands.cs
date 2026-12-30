@@ -566,7 +566,8 @@ public sealed partial class SimCommands(SimMachine start)
     }
 
     public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        .Where(k => k != directory && Parent(k) == directory).Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
+        // Keys without a slash hold what stands on disks that are not mounted, which nobody can see.
+        .Where(k => k != directory && (directory != "/" || k.StartsWith('/')) && Parent(k) == directory).Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
 
     // ---- errors and lines --------------------------------------------------------------------
 
