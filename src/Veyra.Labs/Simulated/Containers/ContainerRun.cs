@@ -68,6 +68,7 @@ public sealed partial class SimCommands
         if (c.Command.Count == 0) return "no command specified";
         c.ImageId = image.Id;
         c.Env.AddRange(image.Env.Where(e => !c.Env.Any(mine => mine.Split('=')[0] == e.Split('=')[0])));
+        c.Labels.AddRange(image.Labels.Where(l => !c.Labels.Any(mine => mine.Split('=')[0] == l.Split('=')[0])));
         if (c.User.Length == 0) c.User = image.User;
         if (c.WorkDir.Length == 0) c.WorkDir = image.WorkDir;
         c.Health ??= image.Health;

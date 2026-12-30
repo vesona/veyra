@@ -62,6 +62,6 @@ internal static class ReadyImages
     private static ContainerImage Nginx(string tag, string id, string size) => new()
     {
         Repository = "nginx", Tag = tag, Id = id, Size = size, Kind = "nginx", Alpine = tag == "alpine",
-        Entrypoint = ["/docker-entrypoint.sh"], Command = ["nginx", "-g", "daemon off;"], Env = [SystemPath, "NGINX_VERSION=1.31.11"], Exposed = ["80"],
+        Entrypoint = ["/docker-entrypoint.sh"], Command = ["nginx", "-g", "daemon off;"], Env = [SystemPath, "NGINX_VERSION=1.31.11"], Exposed = ["80"], Labels = ["maintainer=NGINX Docker Maintainers <docker-maint@nginx.com>"],
     };
 }

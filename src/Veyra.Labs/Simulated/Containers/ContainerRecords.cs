@@ -13,6 +13,8 @@ internal sealed class ContainerImage
     public bool Alpine;
     public DateTime Created;
     public List<string> Entrypoint = [], Command = [], Env = [], Exposed = [], Volumes = [], Layers = [];
+    /// <summary>Notes about it, each as "name=value".</summary>
+    public List<string> Labels = [];
     /// <summary>For a built image: each step with the layer it made, if it made one.</summary>
     public List<string> Steps = [];
     /// <summary>The ready image it was built from, by its id.</summary>
@@ -30,13 +32,13 @@ internal sealed class ContainerImage
     public ContainerImage Copy() => new()
     {
         Id = Id, Repository = Repository, Tag = Tag, Size = Size, Kind = Kind, Alpine = Alpine, Created = Created, WorkDir = WorkDir, User = User, Health = Health,
-        Entrypoint = [.. Entrypoint], Command = [.. Command], Env = [.. Env], Exposed = [.. Exposed], Volumes = [.. Volumes], Layers = [.. Layers], Steps = [.. Steps], Base = Base, Slim = Slim,
+        Entrypoint = [.. Entrypoint], Command = [.. Command], Env = [.. Env], Exposed = [.. Exposed], Volumes = [.. Volumes], Layers = [.. Layers], Steps = [.. Steps], Labels = [.. Labels], Base = Base, Slim = Slim,
     };
 
     public string Write() => new RecordText()
         .Add("id", Id).Add("repository", Repository).Add("tag", Tag).Add("size", Size).Add("kind", Kind).Add("alpine", Alpine ? "yes" : "no")
         .Add("created", Created.Ticks).Add("workdir", WorkDir).Add("user", User).Add("health", Health?.Write())
-        .All("entrypoint", Entrypoint).All("command", Command).All("env", Env).All("exposed", Exposed).All("volume", Volumes).All("layer", Layers).All("step", Steps).Add("base", Base).Add("slim", Slim ? "yes" : "").ToString();
+        .All("entrypoint", Entrypoint).All("command", Command).All("env", Env).All("exposed", Exposed).All("volume", Volumes).All("layer", Layers).All("step", Steps).All("label", Labels).Add("base", Base).Add("slim", Slim ? "yes" : "").ToString();
 
     public static ContainerImage Read(string text)
     {
@@ -46,7 +48,7 @@ internal sealed class ContainerImage
             Id = from.One("id"), Repository = from.One("repository"), Tag = from.One("tag"), Size = from.One("size"), Kind = from.One("kind"), Alpine = from.One("alpine") == "yes",
             Created = from.Time("created"), WorkDir = from.One("workdir"), User = from.One("user"), Health = ContainerHealth.Read(from.One("health")),
             Entrypoint = from.Many("entrypoint"), Command = from.Many("command"), Env = from.Many("env"), Exposed = from.Many("exposed"), Volumes = from.Many("volume"), Layers = from.Many("layer"),
-            Steps = from.Many("step"), Base = from.One("base"), Slim = from.One("slim").Length > 0,
+            Steps = from.Many("step"), Labels = from.Many("label"), Base = from.One("base"), Slim = from.One("slim").Length > 0,
         };
     }
 }
@@ -89,7 +91,7 @@ internal sealed class Container
     /// <summary>Which one it was, counted from the first.</summary>
     public int Order;
     public DateTime Created, Started, Finished;
-    public List<string> Command = [], Env = [], Networks = [], Aliases = [];
+    public List<string> Command = [], Env = [], Networks = [], Aliases = [], Labels = [];
     public List<ContainerPort> Ports = [];
     public List<ContainerMount> Mounts = [];
     public ContainerHealth? Health;
@@ -112,7 +114,7 @@ internal sealed class Container
         .Add("id", Id).Add("name", Name).Add("image", Image).Add("image-id", ImageId).Add("user", User).Add("workdir", WorkDir).Add("restart", Restart).Add("status", Status).Add("host", Host).Add("order", Order).Add("was-up", WasUp ? "yes" : "")
         .Add("exit", Exit).Add("restarts", Restarts).Add("created", Created.Ticks).Add("started", Started.Ticks).Add("finished", Finished.Ticks)
         .Add("serves", Serves).Add("stopped-by-hand", StoppedByHand ? "yes" : "").Add("project", Project).Add("project-file", ProjectFile).Add("one-off", OneOff ? "yes" : "").Add("service", Service).Add("settings", Settings).Add("health", Health?.Write())
-        .All("command", Command).All("env", Env).All("network", Networks).All("alias", Aliases)
+        .All("command", Command).All("env", Env).All("network", Networks).All("alias", Aliases).All("label", Labels)
         .All("port", Ports.Select(p => p.ToString())).All("mount", Mounts.Select(m => m.Write())).ToString();
 
     public static Container Read(string text)
@@ -124,7 +126,7 @@ internal sealed class Container
             Restart = from.One("restart") is { Length: > 0 } restart ? restart : "no", Host = from.One("host"), Order = (int)from.Number("order"), WasUp = from.One("was-up").Length > 0, Status = from.One("status"), Exit = (int)from.Number("exit"), Restarts = (int)from.Number("restarts"),
             Created = from.Time("created"), Started = from.Time("started"), Finished = from.Time("finished"), Serves = from.One("serves"), StoppedByHand = from.One("stopped-by-hand").Length > 0,
             Project = from.One("project"), ProjectFile = from.One("project-file"), OneOff = from.One("one-off").Length > 0, Service = from.One("service"), Settings = from.One("settings"), Health = ContainerHealth.Read(from.One("health")),
-            Command = from.Many("command"), Env = from.Many("env"), Networks = from.Many("network") is { Count: > 0 } networks ? networks : ["bridge"], Aliases = from.Many("alias"),
+            Command = from.Many("command"), Env = from.Many("env"), Networks = from.Many("network") is { Count: > 0 } networks ? networks : ["bridge"], Aliases = from.Many("alias"), Labels = from.Many("label"),
             Ports = [.. from.Many("port").Select(ContainerPort.Read)], Mounts = [.. from.Many("mount").Select(ContainerMount.Read), .. from.Many("volume").Select(ContainerMount.ReadOlder)],
         };
     }

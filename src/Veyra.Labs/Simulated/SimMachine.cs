@@ -278,6 +278,9 @@ public sealed partial class SimMachine
             case OperationCatalog.BootDataDisk or OperationCatalog.BootTarget:
                 ApplyBoot(step);
                 break;
+            case OperationCatalog.InstallTeamGit:
+                ApplyTeamGit(step);
+                break;
             case OperationCatalog.InstallBoard:
                 ApplyBoard(step);
                 break;

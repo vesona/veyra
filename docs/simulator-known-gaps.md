@@ -28,3 +28,15 @@ there, so it was compared with the Ubuntu 24.04 man page only. Kept simpler on p
 - `getent` has group, passwd and hosts only, and `hosts` has no IPv6 line for localhost.
 - `lsof` shows a few rows for each process, with no mapped libraries, and prints no usage text after a bad option.
 - `dig` answers A, AAAA and PTR from /etc/hosts and has no other records.
+
+Git with other people (compared with git 2.43 on Ubuntu 24.04, 2026-12-30; the cases are in `RealGitCases.txt`):
+
+- A renamed file shows as one deleted and one added.
+- `git tag -a` makes a lightweight tag. There is no octopus merge, `bisect`, `shortlog`, `cherry`, `show-ref` or `cat-file`.
+- The lines of `git log --graph` can take another way where many branches cross.
+
+The team's Git server (`Simulated/Hub/`, written from GitHub's documentation and gh 2.89, not from a server that ran):
+
+- A run is over as soon as the push is, so nothing is ever queued, cancelled or in progress.
+- There is one self-hosted runner. `uses:` takes `actions/checkout` only. No matrix, services, containers, reusable workflows, artifacts or caches.
+- The address has no web page: pull requests and runs are read with `gh`.

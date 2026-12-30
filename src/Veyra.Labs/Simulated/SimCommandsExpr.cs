@@ -129,7 +129,7 @@ public sealed partial class SimCommands
         static BigInteger? Number(string text) => Regex.IsMatch(text, @"\A-?[0-9]+\z", RegexOptions.CultureInvariant) ? BigInteger.Parse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) : null;
     }
 
-    /// <summary>"timeout 5 COMMAND". Time only passes for sleep here, so that is the command it can stop.</summary>
+    /// <summary>"timeout 5 COMMAND". Time only passes for sleep here, so it stops that, and a script that would never end.</summary>
     private Result Timeout(List<string> args, string stdin, string user)
     {
         const string Try = "\nTry 'timeout --help' for more information.";
@@ -140,9 +140,9 @@ public sealed partial class SimCommands
         var command = options.Operands.Skip(1).ToList();
         if (most > 0 && command[0] == "sleep" && command.Skip(1).Sum(w => Seconds(w) ?? 0) > most) return new Result("", 124);
         var result = Execute(command, stdin, user);
+        if (Math.Max(result.Error.LastIndexOf(SimScriptHost.StoppedLine, StringComparison.Ordinal), result.Error.LastIndexOf(LoopStopped, StringComparison.Ordinal)) is >= 0 and var end) return new Result(result.Output, 124, result.Error[..end]);
         return result.Code == 127 && result.Error.Contains("command not found", StringComparison.Ordinal)
             ? Fail($"timeout: failed to run command ‘{command[0]}’: No such file or directory", 127) : result;
-
     }
 
     private static double? Seconds(string text)

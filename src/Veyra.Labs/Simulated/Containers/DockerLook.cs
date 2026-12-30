@@ -55,19 +55,19 @@ public sealed partial class SimCommands
             var (name, value) = args[i].Split('=', 2) is [var left, var right] && left.StartsWith("--", StringComparison.Ordinal) ? (left, right)
                 : (args[i], i + 1 < args.Count ? args[++i] : null);
             if (name == "--format" && value is not null) format = value;
-            else if (name is "-f" or "--filter" or "-af" or "-qf" or "-aqf" && value?.Split('=', 2) is ["name" or "status" or "health" or "ancestor" or "volume" or "network", var wanted])
+            else if (name is "-f" or "--filter" or "-af" or "-qf" or "-aqf" && value?.Split('=', 2) is ["name" or "status" or "health" or "ancestor" or "volume" or "network" or "label", var wanted])
             {
                 (all, quiet) = (all || name.Contains('a') && name[1] != '-', quiet || name.Contains('q'));
                 filters.Add((value.Split('=')[0], wanted));
             }
-            else return Fail($"docker: the simulated server only has docker ps with -a, -q, --format and -f name=, status=, health=, ancestor=, volume= or network=, not {name}", 125);
+            else return Fail($"docker: the simulated server only has docker ps with -a, -q, --format and -f name=, status=, health=, ancestor=, volume=, network= or label=, not {name}", 125);
         }
         // As docker does, asking for a status looks at stopped containers too, and a name is a pattern found anywhere.
         all |= filters.Exists(f => f.Key == "status");
         var shown = Containers().Where(c => (all || c.Running || c.Status == "restarting") && filters.GroupBy(f => f.Key).All(g => g.Any(f => f.Key switch
         {
             "status" => c.Status == f.Value, "health" => HealthOf(c) == f.Value, "ancestor" => PlainName(c.Image) == PlainName(f.Value) || c.ImageId.StartsWith(f.Value, StringComparison.Ordinal),
-            "volume" => c.Mounts.Exists(m => m.Source == f.Value || m.Target == f.Value), "network" => c.Networks.Contains(f.Value),
+            "volume" => c.Mounts.Exists(m => m.Source == f.Value || m.Target == f.Value), "network" => c.Networks.Contains(f.Value), "label" => c.Labels.Exists(l => l == f.Value || !f.Value.Contains('=') && l.StartsWith(f.Value + "=", StringComparison.Ordinal)),
             _ => Regex.IsMatch(c.Name, f.Value.Replace("^/", "^"), RegexOptions.None, SimMachine.LongestMatch),
         }))).ToList();
         if (format is not null) return Formatted(format, shown);
@@ -157,7 +157,7 @@ public sealed partial class SimCommands
             ["Config"] = new JsonObject
             {
                 ["Hostname"] = c.Host.Length > 0 ? c.Host : c.Short, ["User"] = c.User, ["Env"] = List(c.Env), ["Cmd"] = List(c.Command.Skip(entry.Count)), ["Image"] = c.Image, ["WorkingDir"] = c.WorkDir,
-                ["Entrypoint"] = entry.Count > 0 ? List(entry) : null, ["Healthcheck"] = Healthcheck(c.Health),
+                ["Entrypoint"] = entry.Count > 0 ? List(entry) : null, ["Healthcheck"] = Healthcheck(c.Health), ["Labels"] = Labels(c.Labels),
             },
             ["NetworkSettings"] = new JsonObject
             {
@@ -173,10 +173,13 @@ public sealed partial class SimCommands
         {
             ["User"] = image.User, ["ExposedPorts"] = new JsonObject(image.Exposed.Select(e => KeyValuePair.Create(e + "/tcp", (JsonNode?)new JsonObject()))), ["Env"] = List(image.Env), ["Entrypoint"] = List(image.Entrypoint), ["Cmd"] = List(image.Command),
             ["Volumes"] = new JsonObject(image.Volumes.Select(v => KeyValuePair.Create(v, (JsonNode?)new JsonObject()))), ["WorkingDir"] = image.WorkDir,
-            ["Healthcheck"] = Healthcheck(image.Health),
+            ["Healthcheck"] = Healthcheck(image.Health), ["Labels"] = Labels(image.Labels),
         },
         ["Architecture"] = "amd64", ["Os"] = "linux", ["Size"] = (long)Bytes(image.Size), ["RootFS"] = new JsonObject { ["Type"] = "layers", ["Layers"] = List(image.Layers.Select(l => "sha256:" + l)) },
     };
+
+    private static JsonObject Labels(List<string> labels) =>
+        new(labels.Select(l => l.Split('=', 2)).OrderBy(l => l[0], StringComparer.Ordinal).Select(l => KeyValuePair.Create(l[0], (JsonNode?)l[1])));
 
     private static JsonObject? Healthcheck(ContainerHealth? health) => health is null ? null : new() { ["Test"] = List(health.Test), ["Retries"] = health.Retries };
 
@@ -213,15 +216,24 @@ public sealed partial class SimCommands
         foreach (var item in found)
         {
             string? missing = null;
-            var line = TemplateField().Replace(format.Replace("{{json ", "{{"), match =>
+            var line = InspectField().Replace(format, match =>
             {
                 JsonNode? node = item;
-                foreach (var key in match.Groups[1].Value.Split('.', StringSplitOptions.RemoveEmptyEntries))
+                foreach (var key in match.Groups["path"].Value.Split('.', StringSplitOptions.RemoveEmptyEntries))
                     if (node is JsonObject map && map.TryGetPropertyValue(key, out var next)) node = next;
                     else { missing ??= key; return ""; }
-                // Lists print the way Go prints them, "[a b]", unless json was asked for.
-                return node is JsonValue value ? value.ToString() is "True" or "False" ? value.ToString().ToLowerInvariant() : value.ToString() : node is null ? "<nil>"
-                    : format.Contains("{{json ", StringComparison.Ordinal) ? Json(node, indented: false) : node is JsonArray list && list.All(i => i is JsonValue) ? $"[{string.Join(' ', list.Select(i => i!.ToString()))}]" : Json(node);
+                // "index" takes one entry out of a map. One that is not there is empty.
+                if (match.Groups["entry"] is { Success: true } entry) return node is JsonObject from && from.TryGetPropertyValue(entry.Value, out var held) && held is not null ? held.ToString() : "";
+                if (match.Groups["json"].Success) return node is null ? "null" : Json(node, indented: false);
+                // Lists print the way Go prints them, "[a b]", and maps as "map[a:b]".
+                return node switch
+                {
+                    null => "<nil>",
+                    JsonValue value => value.ToString() is "True" or "False" ? value.ToString().ToLowerInvariant() : value.ToString(),
+                    JsonArray list when list.All(i => i is JsonValue) => $"[{string.Join(' ', list.Select(i => i!.ToString()))}]",
+                    JsonObject map when map.All(i => i.Value is JsonValue) => $"map[{string.Join(' ', map.Select(i => $"{i.Key}:{i.Value}"))}]",
+                    _ => Json(node),
+                };
             });
             if (missing is not null) return Fail($"template parsing error: template: :1: executing \"\" at <.{missing}>: map has no entry for key \"{missing}\"");
             if (line.Contains("{{", StringComparison.Ordinal)) return Fail("docker: the simulated server only fills in fields such as {{.State.Status}}");
@@ -232,4 +244,8 @@ public sealed partial class SimCommands
 
     [GeneratedRegex(@"\{\{\s*((?:\.\w+)+)\s*\}\}")]
     private static partial Regex TemplateField();
+
+    // {{.Name}}, {{json .Config}} and {{index .Config.Labels "name"}}.
+    [GeneratedRegex("""\{\{\s*(?:(?<json>json)\s+(?<path>(?:\.\w+)+|\.)|index\s+(?<path>(?:\.\w+)+)\s+"(?<entry>[^"]*)"|(?<path>(?:\.\w+)+))\s*\}\}""")]
+    private static partial Regex InspectField();
 }
