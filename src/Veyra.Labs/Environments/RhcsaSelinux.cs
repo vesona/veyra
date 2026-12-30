@@ -40,7 +40,9 @@ public static partial class RhcsaCatalog
         if (!type.StartsWith("rhcsa_selinux_", StringComparison.Ordinal)) return null;
         return type switch
         {
-            "rhcsa_selinux_mode" => $"[ \"$(getenforce | tr A-Z a-z)\" = {a["mode"]} ] && grep -q \"^SELINUX={a["mode"]}[[:space:]]*$\" /etc/selinux/config",
+            "rhcsa_selinux_mode" => $"[ \"$(getenforce | tr A-Z a-z)\" = {a["mode"]} ] && grep -q \"^SELINUX={a["mode"]}[[:space:]]*$\" /etc/selinux/config"
+                // A domain made permissive by itself is not enforced either.
+                + (a["mode"] == "enforcing" ? " && ! semanage permissive -l 2>/dev/null | grep -qwE \"httpd_t|sshd_t\"" : ""),
             // Served now, and a relabel (restorecon -n only says what it would do) would change nothing under the root.
             "rhcsa_selinux_page" => $"curl -s -m 10 http://localhost:{a["port"]}/{a.GetValueOrDefault("page", "")} | grep -q veyra-ok && [ -z \"$(restorecon -Rnv {a["root"]})\" ]",
             "rhcsa_selinux_type" => $"[ \"$(stat -c %C {a["path"]} | cut -d: -f3)\" = {a["type"]} ] && [ \"$(matchpathcon -n {a["path"]} | cut -d: -f3)\" = {a["type"]} ]",
