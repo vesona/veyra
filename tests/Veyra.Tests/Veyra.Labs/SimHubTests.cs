@@ -192,6 +192,16 @@ public sealed class SimHubTests
         shell.Run("docker rm -f nobody").Code.Should().Be(0, "docker rm -f says nothing about a container that is not there");
     }
 
+    [Fact]
+    public void Timeout_ends_a_wait_that_never_succeeds()
+    {
+        (_, SimCommands shell) = Story("build");
+
+        shell.Run("timeout 5 bash -c 'until curl -sf http://localhost:9999/; do sleep 1; done'").Code.Should().Be(124);
+        shell.Run("timeout 5 bash -c 'until curl -sf http://localhost:8080/health.txt; do sleep 1; done'").Output.Should().Be("ok\n");
+        shell.Run("timeout 5 sleep 9").Code.Should().Be(124);
+    }
+
     // What is still wrong when the learner arrives. The other checks of a story guard what is right already.
     [Theory]
     [InlineData("review", "review_both")]

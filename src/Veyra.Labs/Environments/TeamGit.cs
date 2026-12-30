@@ -195,8 +195,8 @@ public static partial class CheckCatalog
             "team_git_undo_later" => new($"{Live("canteen.html")}; {Live("hours.html")}", o => Has(o, "lentil soup", "Saturday: 9:00 to 12:00")),
             "team_git_undo_history" => new($"{TeamClone}; git merge-base --is-ancestor $(cat {TeamHub}/story-main) main && echo kept; git log --format='%an: %s'", o => Has(o, "kept", "Tom Hale: Cards instead of a list")),
             // Tom adds his repair to his branch and merges it, as he said he would. All of the layout has to come back.
-            "team_git_undo_again" => new($"{TeamClone}; git switch -q new-layout && echo '.card {{ font-size: 2rem; }}' >> site/style.css && git commit -q -a -m 'Bigger text' && git push -q >/dev/null 2>&1; gh pr create -B main -t 'New layout' -b '' >/dev/null 2>&1; {MergeIt("new-layout")}; "
-                + "git switch -q main && git pull -q; cat site/index.html site/style.css site/canteen.html site/hours.html; ls site", o => Has(o, "merged", "class=\"card\"", "background: #222", "font-size: 2rem", "cards.js\"></script>", "cards.js\n", "lentil soup", "Saturday: 9:00 to 12:00")),
+            "team_git_undo_again" => new($"{TeamClone}; grep -q 'class=\"card\"' site/index.html || echo 'off first'; git switch -q new-layout && echo '.card {{ font-size: 2rem; }}' >> site/style.css && git commit -q -a -m 'Bigger text' && git push -q >/dev/null 2>&1; gh pr create -B main -t 'New layout' -b '' >/dev/null 2>&1; {MergeIt("new-layout")}; "
+                + "git switch -q main && git pull -q; cat site/index.html site/style.css site/canteen.html site/hours.html; ls site", o => Has(o, "off first", "merged", "class=\"card\"", "background: #222", "font-size: 2rem", "cards.js\"></script>", "cards.js\n", "lentil soup", "Saturday: 9:00 to 12:00")),
 
             // ---- commits lost to a forced push ----
             "team_git_lost_back" => new($"{TeamClone}; git log --format='%an: %s' origin/moving-office", o =>
@@ -211,6 +211,8 @@ public static partial class CheckCatalog
             "team_git_good_goes_live" => new($"{TeamClone}; {Propose("soup", Added("canteen.html", soup))}; {Live("canteen.html")} | grep -c '{soup}'; {MergeIt("soup")}; {Live("canteen.html")} | grep -c '{soup}'", o => o.Trim() == "0\nmerged\n1"),
             "team_git_bad_is_stopped" => new($"{TeamClone}; {Propose("no-page", Added("canteen.html", "<a href=\"nowhere.html\">Bad one</a>"))}; {MergeIt("no-page")}; {Propose("no-title", "sed -i 's|<title>.*</title>||' site/canteen.html")}; {MergeIt("no-title")}; {Live("canteen.html")}", o =>
                 Has(o, "refused\nrefused", "<title>") && Lacks(o, "Bad one", "merged")),
+            // The canteen page leads to the menu, however the two are named.
+            "team_git_menu_reachable" => new($"page=$({Live("canteen.html")} | grep -o -i 'href=\"[^\"]*menu[^\"]*\"' | cut -d'\"' -f2 | head -n 1); {Live("$page")}", o => Has(o, "Menu of the week")),
             // What Mira's newer rule in the test is there for.
             "team_git_way_back_kept" => new($"{TeamClone}; {Propose("no-way-back", "sed -i '/index.html/d' site/canteen.html")}; {MergeIt("no-way-back")}", o => Has(o, "refused")),
             // Two changes that are good on their own and bad together: only the run on main can find that.
