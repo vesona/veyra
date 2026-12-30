@@ -60,6 +60,8 @@ public sealed partial class SimCommands
             repo = FindRepo(Cwd, user);
             if (repo is null) return new Result("", 1, "failed to determine base repo: failed to run git: fatal: not a git repository (or any of the parent directories): .git\n\n");
         }
+        if (machine.PipelineAtWork && (args is ["run", "rerun", ..] or ["workflow", "run", ..]))
+            return Fail("HTTP 403: Resource not accessible by integration. On the simulated server a pipeline cannot start another one.");
         var url = named is null ? Remotes(repo!).Select(r => RemoteUrl(repo!, r)!).FirstOrDefault(u => ReachServer(u, repo!.Root, user).Server?.Hub is not null) : $"git@{SimHub.Host}:{named}.git";
         if (url is null || ReachServer(url, Cwd, user).Server?.Hub is not { } hub)
             return Fail(named is null ? $"none of the git remotes configured for this repository point to a known GitHub host. This one is {SimHub.Host}." : $"GraphQL: Could not resolve to a Repository with the name '{named}'. (repository)");

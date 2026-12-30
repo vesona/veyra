@@ -79,6 +79,8 @@ public sealed partial class SimMachine
     /// </summary>
     internal int ServicesInside;
     internal const int MostServicesInside = 8;
+    /// <summary>A job of a pipeline is at work here. What it does starts no other pipeline, or they could go on for ever.</summary>
+    internal bool PipelineAtWork;
 
     /// <summary>What this machine calls itself: in the prompt, to hostname and in its journal.</summary>
     public string Name { get; private set; } = HostName;

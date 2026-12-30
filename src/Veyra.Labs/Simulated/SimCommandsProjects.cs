@@ -644,7 +644,7 @@ public sealed partial class SimCommands
         if (program == "true") return null;
         if (program == "false") return $"{words[0]}: exit status 1";
         if (program is "cp" or "mv" or "rm" or "touch" or "mkdir" or "chmod" or "chown" or "echo" or "sleep" or "rsync" or "install" or "ln"
-            or "test" or "curl" or "cat" or "tee" or "tar" or "gzip" or "find" or "date" or "logger")
+            or "test" or "curl" or "cat" or "tee" or "tar" or "gzip" or "find" or "date" or "logger" or "docker")
             return RunAs($"{program} {WithoutShell(command[words[0].Length..].Trim())}", user, printed);
 
         var path = interpreter ? words[1] : words[0];

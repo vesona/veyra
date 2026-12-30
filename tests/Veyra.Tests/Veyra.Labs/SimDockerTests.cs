@@ -24,6 +24,17 @@ public sealed class SimDockerTests
         "sudo docker run -d --name web -p 8080:80 -e MODE=prod -v /srv/site:/usr/share/nginx/html:ro nginx:alpine");
 
     [Fact]
+    public void A_service_can_start_a_container()
+    {
+        SimCommands shell = Shell("sudo docker create --name web nginx:alpine",
+            "printf '[Service]\\nType=oneshot\\nRemainAfterExit=yes\\nExecStart=/usr/bin/docker start web\\n' | sudo tee /etc/systemd/system/web.service", "sudo systemctl daemon-reload");
+
+        shell.Run("sudo systemctl start web").Error.Should().Be("");
+
+        shell.Run("sudo docker ps").Output.Should().Contain("Up ");
+    }
+
+    [Fact]
     public void A_published_web_server_answers_logs_and_is_listed()
     {
         SimCommands shell = Web();

@@ -55,6 +55,26 @@ public sealed class SimHubTests
         return probe.Passes((await lab.RunChecksAsync([probe.Command], TestContext.Current.CancellationToken))[0]);
     }
 
+    // It would go on for ever, and with it the app.
+    [Fact]
+    public void A_pipeline_that_pushes_starts_no_other_one()
+    {
+        SimCommands shell = Pushed(Steps("""
+                  - uses: actions/checkout@v4
+                  - run: |
+                      git config user.name bot
+                      git config user.email bot@example.com
+                      echo again >> README.md
+                      git commit -a -m "One more line"
+                      git push origin HEAD:refs/heads/try
+                  - run: gh workflow run page.yml --ref try
+            """));
+
+        shell.Run("gh run list").Output.TrimEnd().Split('\n').Should().ContainSingle();
+        shell.Run("gh run view --log-failed").Output.Should().Contain("HTTP 403");
+        shell.Run("git fetch -q; git log -1 --format=%s origin/try").Output.Should().Be("One more line\n");
+    }
+
     [Fact]
     public void Main_takes_changes_through_a_pull_request_only()
     {

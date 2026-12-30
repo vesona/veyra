@@ -37,7 +37,8 @@ public sealed partial class SimCommands(SimMachine start)
     internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
 
     /// <summary>Whether a server has a command. A package the learner installs is not looked at.</summary>
-    internal static bool Has(SimMachine machine, string command) => machine.Inside is { } box ? box.HasProgram(machine, command) || ContainerInside.InSomeVenv(machine, command) : Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0;
+    internal static bool Has(SimMachine machine, string command) => machine.Inside is { } box ? box.HasProgram(machine, command) || ContainerInside.InSomeVenv(machine, command) : Array.BinarySearch(CommandsOn(machine), command, StringComparer.Ordinal) >= 0
+        || command == "gh" && machine.Files.ContainsKey(SimHub.Program);
 
     // What only the RHCSA practice server has, so that the Ubuntu server does not offer it.
     internal static IEnumerable<string> PracticeServerNames => RhcsaStorageNames.Concat(RhcsaNetworkNames).Concat(RhcsaBootNames).Concat(RhcsaAdminNames).Concat(RhcsaEverydayNames).Concat(RhcsaMoreNames).Concat(RhcsaGapNames).Concat(["apropos", "mandb", "whatis"]);

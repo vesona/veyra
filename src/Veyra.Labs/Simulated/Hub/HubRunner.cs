@@ -57,6 +57,8 @@ internal sealed partial class SimHub
 
     private void Start(string name, string branch, List<string> changed, HubRun like)
     {
+        // As on GitHub, where a push made with a job's own token starts nothing.
+        if (Machine.PipelineAtWork) return;
         foreach (var (file, workflow, problem) in Workflows(like.Commit))
         {
             // A file that cannot be read fails on every push, whatever it asks for.
@@ -148,6 +150,7 @@ internal sealed partial class SimHub
                 return;
             }
             foreach (var (name, value) in workflow.Env.Concat(plan.Env)) scope.Env[name] = new WorkflowValues(scope.Find, went).Filled(value);
+            Machine.PipelineAtWork = true;
             job.Conclusion = scope.Steps() ? "success" : "failure";
         }
         catch (WorkflowProblem wrong)
@@ -155,6 +158,7 @@ internal sealed partial class SimHub
             job.Conclusion = "failure";
             job.Notes.Add("error\t" + wrong.Message);
         }
+        finally { Machine.PipelineAtWork = false; }
         (job.Status, job.Ended) = ("completed", Time);
         foreach (var (name, value) in plan.Outputs) job.Outputs[name] = new WorkflowValues(scope.Find, "success").Filled(value);
         _repo.Set($"hub/logs/{run.Id}/{job.Id}", scope.Log);
