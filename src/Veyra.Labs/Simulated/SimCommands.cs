@@ -584,9 +584,13 @@ public sealed partial class SimCommands(SimMachine start)
         return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], IsFolder(p)));
     }
 
-    public IEnumerable<string> Children(string directory) => machine.Files.Keys
-        // Keys without a slash hold what stands on disks that are not mounted, which nobody can see.
-        .Where(k => k != directory && (directory != "/" || k.StartsWith('/')) && Parent(k) == directory).Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
+    // Keys without a slash at the start hold what stands on disks that are not mounted, which nobody can see.
+    public IEnumerable<string> Children(string directory)
+    {
+        var within = directory == "/" ? "/" : directory + "/";
+        return machine.Files.Keys.Where(k => k.Length > within.Length && k.StartsWith(within, StringComparison.Ordinal) && k.IndexOf('/', within.Length) < 0)
+            .Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
+    }
 
     // ---- errors and lines --------------------------------------------------------------------
 
