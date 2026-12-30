@@ -155,8 +155,9 @@ public static partial class RhcsaCatalog
                 return $"test \"$(systemctl is-enabled {A("unit")} 2>/dev/null)\" = masked";
             case "rhcsa_mock_autoconnect":
                 return $"test \"$(nmcli -g connection.autoconnect connection show {A("name")})\" = {A("value")}";
+            // Only what the learner set counts: a router on that network may announce an IPv6 route by itself (proto ra).
             case "rhcsa_mock_no_default_route":
-                return $"ip link show {A("device")} >/dev/null && ! {{ ip route; ip -6 route; }} | grep ^default | grep -qw \"dev {A("device")}\"";
+                return $"ip link show {A("device")} >/dev/null && ! {{ ip route; ip -6 route; }} | grep ^default | grep -v \"proto ra\" | grep -qw \"dev {A("device")}\"";
             // A folder everybody can put a file in, that only a group can look into, where nobody touches another's file.
             case "rhcsa_mock_dropbox":
             {
