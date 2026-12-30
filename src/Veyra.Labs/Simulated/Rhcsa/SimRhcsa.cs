@@ -27,6 +27,15 @@ public sealed partial class SimMachine
     /// <summary>Other machines this one can reach over the network, by name. Saved and restored with it.</summary>
     internal Dictionary<string, SimMachine> Peers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>On the second server: the first one, so that commands there reach it as it is now.</summary>
+    internal SimMachine? Main { get; private set; }
+
+    private void AddPeer(string name, SimMachine peer)
+    {
+        peer.Main = this;
+        Peers[name] = peer;
+    }
+
     /// <summary>Whether the server is at its boot menu or in a recovery shell, where typed lines are not ordinary commands.</summary>
     public bool Recovering => BootStage.Length > 0;
 

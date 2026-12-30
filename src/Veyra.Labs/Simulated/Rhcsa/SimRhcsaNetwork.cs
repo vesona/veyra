@@ -37,7 +37,7 @@ public sealed partial class SimMachine
         SetUpFirewall();
         SetUpSshServer();
         // serverb itself has no other machine behind it.
-        if (!Files.ContainsKey(PeerMarker)) Peers[PeerName] = MakePeer();
+        if (!Files.ContainsKey(PeerMarker)) AddPeer(PeerName, MakePeer());
     }
 
     // serverb: the other machine, for SSH, file copies and shares. It runs, and its own settings do not change.
@@ -280,7 +280,7 @@ public sealed partial class SimMachine
 
     /// <summary>The other machine at an address, when it can be reached from here.</summary>
     internal SimMachine? PeerAt(string address) =>
-        Peers.Values.FirstOrDefault(p => p.OwnAddresses().Contains(address)) is { } peer && SourceTo(address) is not null ? peer : null;
+        (Main is null ? Peers.Values : Peers.Values.Append(Main)).FirstOrDefault(p => p.OwnAddresses().Contains(address)) is { } peer && SourceTo(address) is not null ? peer : null;
 
     // ---- names ---------------------------------------------------------------------------------
 
