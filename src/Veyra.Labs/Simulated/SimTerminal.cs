@@ -272,7 +272,7 @@ public sealed partial class SimTerminal : ITerminalSession
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
-        if (!_commands.InRecovery && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
+        if ((!_commands.InRecovery || _commands.EditsInRecovery) && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
         if (!_commands.InRecovery && (rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
             || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {

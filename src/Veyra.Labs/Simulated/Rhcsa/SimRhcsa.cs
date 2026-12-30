@@ -32,6 +32,9 @@ public sealed partial class SimMachine
 
     internal string BootStage => Files.GetValueOrDefault(BootStageFile)?.Content.Trim() ?? "";
 
+    /// <summary>Whether a recovery shell still has the root file system the way the kernel mounted it.</summary>
+    internal bool RootIsReadOnly => BootStage.Split(' ') is ["init" or "rd", .. var done] && !done.Contains("rw");
+
     internal void SetBootStage(string stage)
     {
         if (stage.Length == 0) Files.Remove(BootStageFile);
