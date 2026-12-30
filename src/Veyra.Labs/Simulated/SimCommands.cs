@@ -231,6 +231,8 @@ public sealed partial class SimCommands(SimMachine start)
             // The practice server runs it as a real shell does: with its arguments, its input and what was exported.
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
                 return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count == 0 && stdin.Length > 0:
+                return ShellCommand(command, "", stdin, [], "", user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
                 // With something in the pipe, the interpreter hands it to the first command inside that reads.
                 if (machine.IsRhcsa && stdin.Length > 0)

@@ -38,6 +38,8 @@ public sealed partial class SimCommands
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
+        if (kind == "login") _plainShells.Remove(_logins.Count);
+        else _plainShells.Add(_logins.Count);
         _masks.Remove(_logins.Count);
         Cwd = Home;
         return StartShell(user, kind);
@@ -90,9 +92,10 @@ public sealed partial class SimCommands
         switch (command)
         {
             case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue(machine.DefaultTargetName);
+            case "logout" when Nesting == 0 && !InLoginShell: return Fail("bash: logout: not login shell: use `exit'");
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
-                return new Result("logout\n" + LeftNote());
+                return new Result(LeftNote());
             case "reboot" or "poweroff" or "shutdown" or "halt":
                 return Restart(command, user, args);
             case "systemctl" when args is ["reboot"] or ["poweroff"]:

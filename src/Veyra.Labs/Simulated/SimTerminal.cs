@@ -286,8 +286,9 @@ public sealed partial class SimTerminal : ITerminalSession
         }
         switch (_commands.InRecovery || line is "exit" or "logout" && _commands.AtRescueShell ? "" : line)
         {
+            case "logout" when !_commands.InLoginShell: break;
             case "exit" or "logout" when _commands.Leave():
-                _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
+                _output(_commands.LeftNote().Replace("\n", "\r\n") + Prompt());
                 return;
             case "exit" or "logout":
                 _done = true;

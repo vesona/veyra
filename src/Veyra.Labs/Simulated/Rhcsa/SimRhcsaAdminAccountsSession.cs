@@ -40,23 +40,51 @@ public sealed partial class SimCommands
     {
         "su" => RhSu(args, stdin, user),
         "sudo" => RhSudo(args, stdin, user),
+        "bash" or "/bin/bash" or "/usr/bin/bash" when Nesting == 0 && stdin.Length == 0 && args is [] or ["-i"] or ["-l"] or ["--login"] => InnerShell(args is ["-l"] or ["--login"], user),
         _ => null,
     };
 
     private const string NoSuchUser = " does not exist or the user entry does not contain all the required fields";
+
+    // "bash" at the prompt: a shell inside the shell, until exit. It goes on with the umask and reads the startup files again.
+    private Result InnerShell(bool login, string user)
+    {
+        var (here, start) = (Cwd, Umask(user));
+        var hello = Enter(machine, user, login ? "login" : "su");
+        Cwd = here;
+        KeepMask(user, login ? machine.LoginUmask(user, start) : machine.PlainUmask(user, start));
+        return hello ?? new Result("");
+    }
+
+    // Why a program given with its path does not start when no shell stands in between, or null.
+    private string? CannotStart(string program, string user)
+    {
+        const string Denied = "Permission denied", Gone = "No such file or directory";
+        if (!program.Contains('/')) return null;
+        var path = Follow(Full(program));
+        if (!Reachable(path, user)) return Denied;
+        if (!machine.Files.TryGetValue(path, out var file)) return HasProgram(program) ? null : Gone;
+        if (file.IsDirectory || !machine.Allows(file, user, 1)) return Denied;
+        return file.Content.Split('\n')[0] is ['#', '!', .. var line] && line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var reader, ..] && !HasProgram(reader) ? Gone : null;
+    }
 
     // runuser is su without a password, for root alone. "-u name -- command" runs the command as it is, without a shell.
     private Result RunUser(List<string> args, string stdin, string user)
     {
         if (user != "root") return Fail("runuser: may not be used by non-root users");
         var at = args.FindIndex(a => a is "-u" or "--user");
-        if (at < 0) return RhSu(args, stdin, user, keepsMask: true);
+        if (at < 0) return RhSu(args, stdin, user, Umask(user));
         if (args.ElementAtOrDefault(at + 1) is not { } name || machine.FindUser(name) is null) return Fail($"runuser: user {args.ElementAtOrDefault(at + 1)}{NoSuchUser}");
-        var command = args.Skip(at + 2).SkipWhile(a => a == "--").Select(a => "'" + a.Replace("'", "'\\''", StringComparison.Ordinal) + "'").ToList();
-        return command.Count == 0 ? Fail("runuser: no command was specified") : RhSu(["-s", "/bin/bash", "-c", string.Join(' ', command), name], stdin, user, keepsMask: true);
+        var words = args.Skip(at + 2).SkipWhile(a => a == "--").ToList();
+        if (words.Count == 0) return Fail("runuser: no command was specified");
+        if (CannotStart(words[0], name) is { } why) return Fail($"runuser: failed to execute {words[0]}: {why}");
+        var command = words.Select(a => "'" + a.Replace("'", "'\\''", StringComparison.Ordinal) + "'");
+        var ran = RhSu(["-s", "/bin/bash", "-c", string.Join(' ', command), name], stdin, user, Umask(user));
+        return ran.Code == 127 && ran.Error.TrimEnd('\n').EndsWith($"{words[0]}: command not found", StringComparison.Ordinal) ? Fail($"runuser: failed to execute {words[0]}: No such file or directory") : ran;
     }
 
-    private Result RhSu(List<string> args, string stdin, string user, bool keepsMask = false)
+    // "mask" is what the new shell starts with. su leaves it out: there PAM sets the one of login.defs.
+    private Result RhSu(List<string> args, string stdin, string user, int? mask = null)
     {
         var login = false;
         string? run = null, shell = null, name = null;
@@ -75,7 +103,7 @@ public sealed partial class SimCommands
         name ??= "root";
         if (machine.FindUser(name) is not { } account) return Fail($"su: user {name}{NoSuchUser}");
         var target = name;
-        Result Go(string said) => Become(account, login, run, shell, said, user, keepsMask ? Umask(user) : machine.LoginDefsUmask());
+        Result Go(string said) => Become(account, login, run, shell, said, mask ?? machine.PamUmask(account.Name));
         if (user == "root") return Go("");
         return Ask("", "Password: ", true, stdin, password =>
         {
@@ -94,7 +122,7 @@ public sealed partial class SimCommands
         });
     }
 
-    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, string from, int mask)
+    private Result Become(RhcsaUser account, bool login, string? run, string? shell, string said, int start)
     {
         var using_ = shell ?? account.Shell;
         if (SimMachine.IsNoLoginShell(using_)) return new Result(said + "This account is currently not available.\n", 1);
@@ -102,9 +130,8 @@ public sealed partial class SimCommands
         var home = account.Home;
         var homeThere = machine.Files.TryGetValue(home, out var folder) && folder.IsDirectory;
         if (login && !homeThere) warning = $"su: warning: cannot change directory to {home}: No such file or directory\n";
-        // PAM gives su the mask of login.defs; sudo and runuser keep the caller's. A login reads all the files, a shell to type in only .bashrc.
-        if (login) mask = machine.LoginUmask(account.Name, mask);
-        else if (run is null) mask = machine.HomeUmask(account.Name, mask, login: false);
+        // A login shell reads every file, a plain one at a prompt only .bashrc, and one that runs a single command none.
+        var mask = login ? machine.LoginUmask(account.Name, start) : run is null ? machine.PlainUmask(account.Name, start) : start;
         if (run is not null)
         {
             var child = Child();
@@ -232,7 +259,7 @@ public sealed partial class SimCommands
             if (loginShell)
             {
                 var account = machine.FindUser(target)!;
-                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", "root", Umask(user) | SimMachine.Octal("022"));
+                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"));
             }
             if (shellOnly && rest.Count == 0)
             {

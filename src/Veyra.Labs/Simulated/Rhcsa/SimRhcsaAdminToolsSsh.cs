@@ -38,9 +38,15 @@ public sealed partial class SimCommands
     private readonly Dictionary<int, string> _sshLogins = [];
     private string _left = "";
 
-    private void NoteLeaving() => _left = _sshLogins.Remove(_logins.Count, out var host) ? $"Connection to {host} closed.\n" : "";
+    // How deep the shells are that are no login shells, such as those of "su NAME" and "bash".
+    private readonly HashSet<int> _plainShells = [];
 
-    /// <summary>What ssh says once its session has ended, to show after "logout".</summary>
+    internal bool InLoginShell => !_plainShells.Contains(_logins.Count);
+
+    private void NoteLeaving() => _left = (_plainShells.Remove(_logins.Count) ? "exit\n" : "logout\n")
+        + (_sshLogins.Remove(_logins.Count, out var host) ? $"Connection to {host} closed.\n" : "");
+
+    /// <summary>What a shell says as it ends, and then ssh about its session.</summary>
     internal string LeftNote()
     {
         var note = _left;

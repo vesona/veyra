@@ -247,9 +247,11 @@ public sealed partial class SimMachine
     // Rocky's own line in /etc/bashrc, which every shell reads.
     internal const string ShippedUmaskLine = "[ `umask` -eq 0 ] && umask 022";
 
-    /// <summary>The umask after this user's shell has read a file, starting from the one in force.</summary>
-    internal int Sourced(string path, int mask, string user)
+    /// <summary>The umask after a shell has read a file, starting from the one in force. A shell skips a file that its user may not read, without a word.</summary>
+    /// <param name="copied">The file only stands for the copy a new account will get, so who may read it does not count.</param>
+    internal int Sourced(string path, int mask, string user, bool copied = false)
     {
+        if (!copied && Files.GetValueOrDefault(path) is { } file && !Allows(file, user, 4)) return mask;
         var text = Text(path);
         if (path == "/etc/bashrc" && text.Contains(ShippedUmaskLine, StringComparison.Ordinal)) (text, mask) = (text.Replace(ShippedUmaskLine, "", StringComparison.Ordinal), mask == 0 ? Octal("022") : mask);
         var lines = text.Split('\n').Select(l => l.Split('#')[0].TrimEnd()).ToList();
@@ -259,8 +261,6 @@ public sealed partial class SimMachine
             if (line.Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries) is ["umask", var value, ..]) mask = ParseUmask(value, mask) ?? mask;
         return mask;
     }
-
-    internal int LoginDefsUmask() => LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
 
     // Whether every umask line stands on its own, so that each one counts: not in an "if", a loop or a function, nor after a way out.
     private static bool UmaskAlways(List<string> lines)
@@ -276,26 +276,45 @@ public sealed partial class SimMachine
         return true;
     }
 
-    /// <summary>The umask a login shell of this user starts with: login.defs, or the mask it was given, then the files the shell reads.</summary>
-    internal int LoginUmask(string user, int? given = null, string? from = null)
+    /// <summary>The umask PAM gives a login: "umask=077" in the comment of the account, or else the UMASK line in login.defs.</summary>
+    internal int PamUmask(string user)
     {
-        var mask = Sourced("/etc/profile", given ?? LoginDefsUmask(), user);
-        foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
-            .Order(StringComparer.Ordinal).ToList())
-            mask = Sourced(path, mask, user);
-        return HomeUmask(user, mask, login: true, from);
+        var own = FindUser(user)?.Gecos.Split(',').FirstOrDefault(w => w.StartsWith("umask=", StringComparison.Ordinal))?[6..];
+        return (own ?? LoginDef("UMASK")) is { } set && ParseUmask(set, Octal("022")) is { } mask ? mask : Octal("022");
     }
 
-    /// <summary>What the user's own files change, or those in another folder, such as the ones a new account will get. .bash_profile reads .bashrc first, so its own lines come last.</summary>
-    internal int HomeUmask(string user, int mask, bool login, string? from = null)
+    /// <summary>The umask of a login shell of this user: what it starts with, then the files the shell reads.</summary>
+    /// <param name="start">What the shell starts with, unless PAM sets it.</param>
+    /// <param name="from">Another folder to read the user's own files in, such as the one a new account's files come from.</param>
+    internal int LoginUmask(string user, int? start = null, string? from = null)
     {
+        var mask = Sourced("/etc/profile", start ?? PamUmask(user), user);
+        foreach (var path in ProfileParts(".sh", "/sh.local")) mask = Sourced(path, mask, user);
         var home = from ?? HomeDirOf(user).TrimEnd('/');
-        if (Text(home + "/.bashrc").Contains("/etc/bashrc", StringComparison.Ordinal)) mask = Sourced("/etc/bashrc", mask, user);
-        mask = Sourced(home + "/.bashrc", mask, user);
-        foreach (var path in Files.Keys.Where(p => p.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
-            mask = Sourced(path, mask, user);
-        return login ? Sourced(home + "/.bash_profile", mask, user) : mask;
+        // .bash_profile reads .bashrc first, so its own lines come last.
+        return Sourced(home + "/.bash_profile", BashrcUmask(home, mask, user, login: true, copied: from is not null), user, copied: from is not null);
     }
+
+    /// <summary>The umask of a shell that is no login shell, such as the one a command over ssh runs in.</summary>
+    internal int PlainUmask(string user, int start) => BashrcUmask(HomeDirOf(user).TrimEnd('/'), start, user, login: false);
+
+    // .bashrc and what it reads. Without a login, /etc/bashrc is what reads /etc/profile.d.
+    private int BashrcUmask(string home, int mask, string user, bool login, bool copied = false)
+    {
+        if (Text(home + "/.bashrc").Contains("/etc/bashrc", StringComparison.Ordinal))
+        {
+            if (!login)
+                foreach (var path in ProfileParts(".sh")) mask = Sourced(path, mask, user);
+            mask = Sourced("/etc/bashrc", mask, user);
+        }
+        mask = Sourced(home + "/.bashrc", mask, user, copied);
+        foreach (var path in Files.Keys.Where(p => p.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
+            mask = Sourced(path, mask, user, copied);
+        return mask;
+    }
+
+    private List<string> ProfileParts(params string[] endings) =>
+        [.. Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && endings.Any(e => p.EndsWith(e, StringComparison.Ordinal))).Order(StringComparer.Ordinal)];
 
     [GeneratedRegex(@"\A(?<kind>User|Cmnd|Runas|Host)_Alias\s+(?<name>[A-Z][A-Z0-9_]*)\s*=\s*(?<members>.+)\z")]
     private static partial Regex SudoAlias();
