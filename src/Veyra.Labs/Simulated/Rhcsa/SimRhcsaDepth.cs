@@ -114,7 +114,8 @@ public sealed partial class SimMachine
                 return Text(A("path")).TrimEnd('\n') == string.Join('\n', FailedLines(A("source")).Select(l => l[(l.IndexOf(" from=", StringComparison.Ordinal) + 6)..])
                     .Distinct().Order(StringComparer.Ordinal));
             case "rhcsa_depth_swap_volume": return SwapOnVolume(A("group"), A("volume"));
-            case "rhcsa_depth_vg_full": return RunAs($"vgs --noheadings -o vg_free_count {A("group")}", "root") is { Code: 0 } said && said.Output.Trim() == "0";
+            case "rhcsa_depth_vg_full": return RunAs($"vgs --noheadings -o vg_free_count {A("group")}", "root") is { Code: 0 } said && said.Output.Trim() == "0"
+                && (!args.ContainsKey("volumes") || RunAs($"vgs --noheadings -o lv_count {A("group")}", "root").Output.Trim() == A("volumes"));
             case "rhcsa_depth_schedule": return ScheduleIs(args);
             case "rhcsa_depth_at_gone": return !AtJobs().Any(j => j.User == A("user") && j.Commands.Contains(A("path"), StringComparison.Ordinal));
             case "rhcsa_depth_no_port_label": return !PortLabelled(A("type"), A("port"));

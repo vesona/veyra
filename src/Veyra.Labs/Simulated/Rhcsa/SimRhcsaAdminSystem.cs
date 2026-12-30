@@ -144,7 +144,7 @@ public sealed partial class SimCommands
     // A property, so that the order in which static fields are set up does not matter.
     internal static string[] RhcsaSystemNames =>
     [
-        "at", "atq", "atrm", "bg", "chronyc", "chrt", "crontab", "disown", "fg", "jobs", "journalctl", "killall", "logger", "nice",
+        "at", "atq", "atrm", "bg", "chronyc", "chronyd", "chrt", "crontab", "disown", "fg", "jobs", "journalctl", "killall", "logger", "nice",
         "nohup", "renice", "systemd-analyze", "systemd-tmpfiles", "timedatectl", "tuned-adm",
     ];
 
@@ -176,6 +176,7 @@ public sealed partial class SimCommands
         "systemd-tmpfiles" => SystemdTmpfiles(args, user),
         "timedatectl" => Timedatectl(args, user),
         "chronyc" => Chronyc(args, user),
+        "chronyd" => Chronyd(args),
         "systemd-analyze" => Analyze(args),
         "systemctl" => SystemdExtras(args, stdin, user),
         "date" when args.Count == 0 => new Result(machine.Now.ToString("ddd MMM ", CultureInfo.InvariantCulture) + $"{machine.Now.Day,2} "

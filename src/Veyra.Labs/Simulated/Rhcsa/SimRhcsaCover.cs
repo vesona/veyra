@@ -118,9 +118,11 @@ public sealed partial class SimMachine
             case "rhcsa_cover_restart_plan":
                 return Text(A("path")).Split('\n').Any(l => l.StartsWith("Reboot scheduled for ", StringComparison.Ordinal) && l.Contains($" {A("time")}:00 ", StringComparison.Ordinal));
             case "rhcsa_cover_info_page":
-                return Text(A("path")).Split('\n').Take(3).Any(l => l.Contains($"Node: {A("name")} invocation", StringComparison.Ordinal));
+                return Text(A("path")).Split('\n').Take(3).Any(l => l.Contains($"Node: {A("name")} invocation", StringComparison.Ordinal))
+                    && (!args.ContainsKey("has") || Text(A("path")).Contains(A("has").Replace('+', ' '), StringComparison.Ordinal));
             case "rhcsa_cover_one_of":
-                return A("texts").Split(',').Contains(Text(A("path")).Trim());
+                // "--sort size" and "--sort=size" are the same option.
+                return A("texts").Split(',').Contains(string.Join('=', Text(A("path")).Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries)));
             case "rhcsa_cover_peer_no_password":
                 return Peers[PeerName].RunAs($"passwd -S {A("user")}", "root").Output.Split(' ') is [_, "L" or "LK", ..];
             case "rhcsa_cover_mode":

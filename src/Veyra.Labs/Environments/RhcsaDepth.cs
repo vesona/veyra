@@ -152,7 +152,9 @@ public static partial class RhcsaCatalog
             case "rhcsa_depth_swap_volume":
                 return $"d=$(readlink -f /dev/{A("group")}/{A("volume")}) && swapon --show=NAME --noheadings | while read -r n; do readlink -f $n; done | grep -qx $d";
             case "rhcsa_depth_vg_full":
-                return $"test \"$(vgs --noheadings -o vg_free_count {A("group")} | tr -d \" \")\" = 0";
+                // "volumes": and no more than this many volumes share it.
+                return $"test \"$(vgs --noheadings -o vg_free_count {A("group")} | tr -d \" \")\" = 0"
+                    + (args.ContainsKey("volumes") ? $" && test \"$(vgs --noheadings -o lv_count {A("group")} | tr -d \" \")\" = {A("volumes")}" : "");
             case "rhcsa_depth_schedule":
                 return Schedule(args);
             case "rhcsa_depth_at_gone":

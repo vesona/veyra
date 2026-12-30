@@ -114,7 +114,8 @@ public sealed partial class SimMachine
                         || Text(AtDone).Split('\n').Any(l => l.Split('\t') is [var user, var time, var commands] && Runs(user, time, commands)));
             case "rhcsa_system_timer": return TimerEvery(Arg("path"), int.Parse(Arg("minutes"), CultureInfo.InvariantCulture), Arg("user"));
             case "rhcsa_system_chrony":
-                return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server");
+                return IsUnitActive("chronyd.service") && IsUnitEnabled("chronyd.service") && ChronyRunning() is [var only] && only.Name == Arg("server")
+                    && (Arg("dhcp") != "no" || ChronyLines().All(l => l[2] != "sourcedir" || l[3].TrimEnd('/') != "/run/chrony-dhcp"));
             case "rhcsa_system_timezone": return ZoneName == Arg("zone");
             case "rhcsa_system_only_may":
                 return Files.ContainsKey($"/etc/{Arg("tool")}.allow") && Text($"/etc/{Arg("tool")}.allow").Split('\n').All(l => l is "" or "root" || l == Arg("user"));

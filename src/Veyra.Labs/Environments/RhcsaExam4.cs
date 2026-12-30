@@ -14,7 +14,7 @@ public static partial class RhcsaCatalog
     // A "+" in an argument stands for a space, which an argument may not hold.
     private static string Exam4Filled(string script, IReadOnlyDictionary<string, string> args)
     {
-        var filled = new StringBuilder(script);
+        var filled = new StringBuilder(script).Replace("{sources}", TimeSources);
         foreach (var (key, value) in args) filled.Replace("{" + key + "}", Spaced(value));
         return filled.ToString();
     }
@@ -286,7 +286,7 @@ public static partial class RhcsaCatalog
             """,
         // One source of time: this pool, with no more than so many of its servers.
         ["rhcsa_exam4_time_pool"] = """
-            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | grep -E "^[[:space:]]*(server|pool|peer|refclock)[[:space:]]") && test "$(echo "$l" | awk "{print \$1, \$2}")" = "pool {pool}" && echo "$l" | grep -qwE "maxsources +{most}"
+            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$({sources}) && test "$(echo "$l" | awk "{print \$1, \$2}")" = "pool {pool}" && echo "$l" | grep -qwE "maxsources +{most}"
             """,
         // Both members read the file, nobody else does, and members cannot change it.
         ["rhcsa_exam4_results_read"] = """

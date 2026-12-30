@@ -22,8 +22,8 @@ public static partial class RhcsaCatalog
             + $"[ \"$b\" -gt 0 ] && [ \"$b\" -{(a.ContainsKey("most") ? "le" : "eq")} $(({a["mib"]} * 1048576)) ]",
         "rhcsa_docs_time_source" =>
             // A pool line that names this one server does the same work as a server line.
-            $"[ \"$(awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{ print \\$2 }}\" /etc/chrony.conf)\" = {a["server"]} ] && "
-            + "grep -Eq \"^(server|pool)[[:space:]].*[[:space:]]iburst\" /etc/chrony.conf && "
+            $"s=\"$({TimeSources})\"; [ \"$(echo \"$s\" | awk \"{{ print \\$2 }}\")\" = {a["server"]} ] && "
+            + "echo \"$s\" | grep -q \" iburst\" && "
             + "systemctl is-enabled --quiet chronyd && systemctl is-active --quiet chronyd",
         _ => null,
     };

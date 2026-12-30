@@ -174,6 +174,9 @@ public sealed partial class SimCommands
         if (found.Count == 0) return Fail($"info: No menu item '{name}' in node '(dir)Top'", 1);
         var head = Coreutils.Contains(name) ? $"File: coreutils.info,  Node: {name} invocation,  Up: Top" : $"File: *manpages*,  Node: {name},  Up: (dir)";
         var text = $"{head}\n\n{RhcsaManualPages.Entry("man/" + found[0].Page)}";
+        // Into a file with -o goes this one node. What its menu leads to comes along only with --subnodes, or with ">".
+        if (into is not null && name == "ls" && !args.Contains("--subnodes"))
+            text = $"{head}\n\nThe 'ls' program lists information about files (of any type, including directories).\n\n* Menu:\n\n* Which files are listed::\n* What information is listed::\n* Sorting the output::\n* Formatting the file names::\n";
         if (into is not null) return Write(Full(into), Plain(text), user) is { } why ? Fail($"info: {into}: {why}") : new Result("");
         return Read(text, $"/usr/share/info/{(Coreutils.Contains(name) ? "coreutils" : name)}.info.gz", $"info {name}");
     }

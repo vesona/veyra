@@ -55,7 +55,7 @@ public sealed partial class SimMachine
         Put("/etc/tuned/profile_mode", "auto\n");
     }
 
-    private IEnumerable<string[]> ChronyLines()
+    internal IEnumerable<string[]> ChronyLines()
     {
         var files = new List<string> { "/etc/chrony.conf" };
         foreach (var line in Text("/etc/chrony.conf").Split('\n').Select(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries)))
@@ -107,6 +107,11 @@ public sealed partial class SimMachine
 
 public sealed partial class SimCommands
 {
+    // Only "chronyd -p": the settings it would start with, those of the files it includes in their place.
+    private Result Chronyd(List<string> args) => args is ["-p"]
+        ? new(string.Concat(machine.ChronyLines().Where(l => l[2] is not ("include" or "confdir") && !l[0].EndsWith(".sources", StringComparison.Ordinal)).Select(l => string.Join(' ', l.Skip(2)) + "\n")))
+        : Fail("chronyd: systemd runs this program. Use systemctl, or chronyd -p to see its settings.");
+
     private Result Chronyc(List<string> args, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();

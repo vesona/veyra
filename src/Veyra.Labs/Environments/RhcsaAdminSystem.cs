@@ -109,7 +109,8 @@ public static partial class RhcsaCatalog
                 // A job starts in the folder it was queued from. One its owner may not enter ends there.
                 + "d=\"$(at -c $job | sed -n \"s/^cd \\(.*\\) || {$/\\1/p\")\"; runuser -u " + user + " -- sh -c \"cd $d\" 2>/dev/null || continue; at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes"), Arg("user")),
-            "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | awk \"\\$1 == \\\"server\\\" || \\$1 == \\\"pool\\\" {{print \\$2}}\")\" = {Arg("server")}",
+            "rhcsa_system_chrony" => $"systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && test \"$({TimeSources} | awk \"{{print \\$2}}\")\" = {Arg("server")}"
+                + (Arg("dhcp") == "no" ? " && ! chronyd -p | grep -q \"^sourcedir.*/run/chrony-dhcp\"" : ""),
             "rhcsa_system_timezone" => $"test \"$(timedatectl show -p Timezone --value)\" = {Arg("zone")}",
             // The rule of allow and deny files, as crontab(1) and at(1) give it.
             // Nobody but this user and root: only an allow file does that, whoever else there is.
@@ -150,6 +151,12 @@ public static partial class RhcsaCatalog
     // A service that stays active after its work is started once and never again.
     internal const string EnabledTimer = "test \"$(systemctl is-enabled $t)\" = enabled || continue; s=$(systemctl show $t -p Unit --value); "
         + "test \"$(systemctl show $s -p RemainAfterExit --value)\" = yes && continue; ";
+
+    // The time sources chronyd reads, one line each: "chronyd -p" prints its file with everything that file includes, but not
+    // the .sources files of a sourcedir. What DHCP offers is left out: a task that forbids it says dhcp=no.
+    private const string TimeSources = "( c=\"$(chronyd -p 2>/dev/null)\"; echo \"$c\"; "
+        + "for d in $(echo \"$c\" | awk \"\\$1 == \\\"sourcedir\\\" && \\$2 != \\\"/run/chrony-dhcp\\\" {print \\$2}\"); do cat $d/*.sources 2>/dev/null; done ) "
+        + "| grep -iE \"^[[:space:]]*(server|pool|peer|refclock)[[:space:]]\"";
 
     // The runs of a week and more are compared, so that a timer that leaves out hours or days is not taken for one that never does.
     private static string TimerCheck(string path, string minutes, string user = "") =>

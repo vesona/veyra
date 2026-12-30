@@ -409,13 +409,13 @@ public sealed partial class SimMachine
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
-                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("on", out var holder) || LiesOn(disks.Short(d), holder))).Sum(d => SwapBytes(disks, d)));
+                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("path", out var swapFile) || d == swapFile) && (!args.TryGetValue("on", out var holder) || LiesOn(disks.Short(d), holder))).Sum(d => SwapBytes(disks, d)));
             case "rhcsa_storage_swap_kept": return ActiveSwap().Contains(SystemSwap);
             case "rhcsa_storage_no_mount":
                 return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);
             case "rhcsa_storage_no_vg": return disks.Groups.All(g => g.Name != args["group"]);
             case "rhcsa_storage_no_pv":
-                return !disks.Signatures.Any(s => s.Key.StartsWith(args["disk"], StringComparison.Ordinal) && s.Value.Type == "LVM2_member");
+                return !disks.Signatures.Concat(disks.Traces).Any(s => s.Key.StartsWith(args["disk"], StringComparison.Ordinal) && s.Value.Type == "LVM2_member");
             case "rhcsa_storage_no_partition": return disks.FindDisk(args["disk"])?.Parts.Count == 0;
             case "rhcsa_storage_disk_untouched":
                 return disks.FindDisk(args["disk"]) is { Table: "none", Parts.Count: 0 } && !disks.Signatures.ContainsKey(args["disk"]);

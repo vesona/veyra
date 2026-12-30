@@ -178,7 +178,7 @@ public static partial class RhcsaCatalog
             // These time servers and no others, one of them preferred.
             case "rhcsa_mock_time_servers":
                 return "systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && "
-                    + "s=$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | grep -E \"^(server|pool)[[:space:]]\") && "
+                    + $"s=$({TimeSources}) && "
                     + $"test \"$(echo \"$s\" | awk \"{{print \\$2}}\" | sort | xargs)\" = \"{string.Join(' ', A("servers").Split(',').Order(StringComparer.Ordinal))}\""
                     + (Or("prefer") is { } first ? $" && test \"$(echo \"$s\" | grep -w prefer | awk \"{{print \\$2}}\")\" = {first}" : "")
                     + (Or("maxpoll") is { } most ? $" && ! echo \"$s\" | grep -qv \"maxpoll\" && ! echo \"$s\" | sed \"s/.*maxpoll  *//; s/ .*//\" | awk -v most={most} \"\\$1 > most\" | grep -q ." : "");

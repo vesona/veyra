@@ -54,8 +54,8 @@ public static partial class RhcsaCatalog
             "rhcsa_cover_answer" => $"test \"$(tr -d \"[:space:]\" < {A("path")})\" = \"{A("text")}\"",
             "rhcsa_cover_restart_plan" => $"grep -Eq \"^Reboot scheduled for .* {A("time")}:00 \" {A("path")}",
             // The page itself was saved: its first line names the node.
-            "rhcsa_cover_info_page" => $"head -n 3 {A("path")} | grep -q \"Node: {A("name")} invocation\"",
-            "rhcsa_cover_one_of" => $"echo \" {A("texts").Replace(',', ' ')} \" | grep -qF -- \" $(tr -d \"[:space:]\" < {A("path")}) \" && grep -q . {A("path")}",
+            "rhcsa_cover_info_page" => $"head -n 3 {A("path")} | grep -q \"Node: {A("name")} invocation\"" + (args.ContainsKey("has") ? $" && grep -qF -- \"{Spaced(A("has"))}\" {A("path")}" : ""),
+            "rhcsa_cover_one_of" => $"echo \" {A("texts").Replace(',', ' ')} \" | grep -qF -- \" $(xargs < {A("path")} | tr \" \" =) \" && grep -q . {A("path")}",
             "rhcsa_cover_peer_no_password" => $"{OnPeer} \"passwd -S {A("user")}\" | grep -Eq \"^{A("user")} (L|LK) \"",
             // "reach=yes": the owner can get at the file, so its folder is still open too.
             "rhcsa_cover_mode" => $"test \"$(stat -c %U:%G:%a {A("path")})\" = {A("owner")}:{A("group")}:{A("mode")}" + (args.ContainsKey("reach") ? $" && runuser -u {A("owner")} -- test -r {A("path")}" : ""),

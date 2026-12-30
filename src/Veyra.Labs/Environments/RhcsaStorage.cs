@@ -58,13 +58,16 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
             // lsblk names every device under the swap area, so a logical volume counts for the disk it lies on.
             "rhcsa_storage_swap" => Between("t=0; for n in $(swapon --show=NAME --noheadings); do lsblk -nslo NAME $n 2>/dev/null | grep -q ^vda && continue; "
+                + (a.TryGetValue("path", out var swapFile) ? $"[ $n = {swapFile} ] || continue; " : "")
                 + (a.TryGetValue("on", out var holder) ? $"lsblk -nslo NAME $n 2>/dev/null | grep -q ^{holder} || continue; " : "")
                 + "t=$((t + $(swapon --show=NAME,SIZE --noheadings --bytes | awk -v n=$n \"\\$1 == n { print \\$2 }\"))); done; echo $t"),
-            "rhcsa_storage_swap_kept" => "[ -n \"$(swapon --show=NAME --noheadings)\" ]",
+            // The new swap of these tasks lies on a spare disk, so any other swap is the one that was there before.
+            "rhcsa_storage_swap_kept" => "( for n in $(swapon --show=NAME --noheadings); do lsblk -nslo NAME $n 2>/dev/null | grep -qE \"^vd[bc]\" || exit 0; done; exit 1 )",
             // Things a task asked to remove: each must still be gone after the restart.
             "rhcsa_storage_no_mount" => $"! findmnt -n {a["folder"]} >/dev/null && ! findmnt --fstab -n {a["folder"]} >/dev/null",
             "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",
-            "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]}",
+            // Deleting the partition alone hides its physical volume: the label stays 1 MiB into the disk and comes back with the next partition there.
+            "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]} && ! blkid -p -O 1048576 /dev/{a["disk"]} | grep -q LVM2",
             "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
             // Not even an empty partition table or a filesystem on the disk itself.
             "rhcsa_storage_disk_untouched" => $"test -b /dev/{a["disk"]} && test -z \"$(lsblk -nro PTTYPE,FSTYPE /dev/{a["disk"]} | tr -d \"[:space:]\")\"",
