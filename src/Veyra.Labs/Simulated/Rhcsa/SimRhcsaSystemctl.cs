@@ -137,7 +137,8 @@ public sealed partial class SimCommands
             if (state.Length > 0 ? !state.Split(',').Any(s => s == active || s == sub || s == "loaded") : !all && active == "inactive") continue;
             rows.Add((active == "failed" ? "●" : " ", [unit, machine.IsUnitMasked(unit) ? "masked" : "loaded", active, sub, machine.DescriptionOf(unit)]));
         }
-        if (machine.InRescue && patterns.Count == 0) rows.Insert(0, (" ", RescueService()));
+        if (RescueShell() is { } shell && Asked(shell.Unit, patterns, type) && (state.Length == 0 || state.Split(',').Any(s => s is "active" or "running" or "loaded")))
+            rows.Insert(rows.FindIndex(r => string.CompareOrdinal(r.Cells[0], shell.Unit) > 0) is var at and >= 0 ? at : rows.Count, (" ", [shell.Unit, "loaded", "active", "running", shell.Description]));
         string[] titles = ["UNIT", "LOAD", "ACTIVE", "SUB", "DESCRIPTION"];
         var widths = Enumerable.Range(0, 4).Select(i => rows.Select(r => r.Cells[i].Length).Append(titles[i].Length).Max()).ToArray();
         string Row(string mark, string[] cells) => $"{mark} " + string.Join(' ', cells.Take(4).Select((c, i) => c.PadRight(widths[i]))) + $" {cells[4]}\n";
