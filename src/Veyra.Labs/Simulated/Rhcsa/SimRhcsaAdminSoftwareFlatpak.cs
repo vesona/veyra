@@ -259,6 +259,9 @@ public sealed partial class SimCommands
             var item = found[0];
             if (!o.Reinstall && installed.Any(r => r.Full == item.Full)) { head.Append($"Skipping: {item.Id}/x86_64/{item.Branch} is already installed\n"); continue; }
             if (partial) head.Append($"Found ref ‘{item.Full}’ in remote ‘{item.Origin}’ ({Where(scope)}).\n");
+            // The runtime may be there from a remote that was taken away by force. flatpak asks that remote for updates and stops.
+            if (installed.FirstOrDefault(r => r.Full == "runtime/" + item.Runtime) is { } present && !machine.Remotes(scope).Any(r => r.Name == present.Origin))
+                return new Result(head.ToString(), 1, $"error: Remote \"{present.Origin}\" not found\n");
             if (item.Runtime.Length > 0 && !installed.Any(r => r.Full == "runtime/" + item.Runtime) && !plan.Any(p => p.Ref.Full == "runtime/" + item.Runtime))
             {
                 var runtime = offered.FirstOrDefault(r => r.Full == "runtime/" + item.Runtime);
@@ -286,8 +289,10 @@ public sealed partial class SimCommands
 
     private Result FlatUpdate(FlatOptions o, string stdin, string user)
     {
-        const string Looking = "Looking for updates…\n";
         var scopes = Scopes(o, user);
+        var orphans = scopes.SelectMany(scope => machine.FlatRefs(scope).Where(r => !machine.Remotes(scope).Any(m => m.Name == r.Origin)))
+            .Where(r => o.Words.Count == 0 || o.Words.Any(w => Refers(w, r)));
+        string Looking = "Looking for updates…\n" + string.Concat(orphans.Select(r => $"Unable to update {r.Full}: Remote \"{r.Origin}\" not found\n"));
         foreach (var word in o.Words)
             if (!scopes.SelectMany(machine.FlatRefs).Any(r => Refers(word, r))) return new Result(Looking, 1, $"error: {word} not installed\n");
         var plan = scopes.SelectMany(scope => machine.Remotes(scope).Where(r => !r.Disabled).SelectMany(r => Offers(r).Refs ?? [])

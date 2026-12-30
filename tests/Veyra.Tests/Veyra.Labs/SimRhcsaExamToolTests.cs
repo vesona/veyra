@@ -158,6 +158,19 @@ public sealed class SimRhcsaExamToolTests
         shell.Run("flatpak remotes").Output.Should().NotContain("old");
     }
 
+    // Recorded on Rocky 10.3: the runtime still belongs to the remote that is gone, and flatpak asks for it.
+    [Fact]
+    public void A_runtime_left_from_a_remote_taken_away_by_force_stops_an_install()
+    {
+        SimCommands shell = Server(("rhcsa_software_flatpak_lab", []), ("rhcsa_software_package", new() { ["name"] = "flatpak", ["state"] = "present" }),
+            ("rhcsa_software_flatpak_app", new() { ["remote"] = "old", ["app"] = "org.example.Notes" }));
+        Type(shell, "sudo flatpak remote-add new http://repo.lab.example.com/flatpak/lab.flatpakrepo", "sudo flatpak uninstall -y org.example.Notes", "sudo flatpak remote-delete --force old");
+        Type(shell, "sudo flatpak install -y new org.example.Notes").Should().Contain("error: Remote \"old\" not found");
+        Type(shell, "sudo flatpak update -y").Should().Contain("Unable to update runtime/org.example.Platform/x86_64/1: Remote \"old\" not found");
+        Type(shell, "sudo flatpak uninstall -y org.example.Platform", "sudo flatpak install -y new org.example.Notes");
+        shell.Run("flatpak list --columns=application,origin").Output.Should().Contain("org.example.Notes    new").And.NotContain("old");
+    }
+
     [Fact]
     public void Mkfs_fat_is_the_same_program_as_mkfs_vfat()
     {
