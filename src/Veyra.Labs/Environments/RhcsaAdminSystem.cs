@@ -6,7 +6,7 @@ public static partial class RhcsaCatalog
     internal static string ProgramScript(string name, string kind) => "#!/bin/bash\n" + kind switch
     {
         "cpu" => $"# {name}: batch calculations\nwhile true; do :; done\n",
-        "memory" => $"# {name}: report cache\n(head -c 600M /dev/zero; sleep infinity) | tail\n",
+        "memory" => $"# {name}: report cache\n# The whole report is kept in memory, in 600 parts of 1 MiB.\nfor part in {{1..600}}; do printf -v \"cache[part]\" '%*s' $((1024 * 1024)) ''; done\nwhile true; do sleep 30; done\n",
         "stubborn" => $"# {name}: old collector\ntrap \"\" TERM INT HUP\nwhile true; do sleep 5; done\n",
         "signal" => $"# {name}: bookkeeping daemon.\n# Send it SIGUSR1 and it writes a status report to /var/lib/{name}/report.txt\n"
             + $"trap 'echo \"status-report from {name} $(date +%F)\" > /var/lib/{name}/report.txt' USR1\nwhile true; do sleep 2; done\n",

@@ -87,7 +87,8 @@ public sealed partial class SimMachine
         var kib = 3200;
         var hoard = Hoard().Match(content);
         if (hoard.Success)
-            kib = int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
+            kib = hoard.Groups[3].Success ? int.Parse(hoard.Groups[3].Value, CultureInfo.InvariantCulture) * 1024
+                : int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
         var ends = DateTime.MaxValue;
         if (name == "sleep" && words.Count > 1 && words[1] != "infinity" && double.TryParse(words[1].TrimEnd('s'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
             ends = Now.AddSeconds(Math.Min(seconds, 1e8));
@@ -216,7 +217,8 @@ public sealed partial class SimMachine
     }
 
     [GeneratedRegex(@"while\s+(:|true)\s*;?\s*do\s*(:|true)?\s*;?\s*done")] private static partial Regex BusyLoop();
-    [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero")] private static partial Regex Hoard();
+    // Reads that many zeros, or keeps that many parts of 1 MiB in an array.
+    [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero|in \{1\.\.(\d{1,4})\}; do printf -v ""\w+\[\w+\]"" '%\*s' \$\(\(1024 \* 1024\)\)")] private static partial Regex Hoard();
     [GeneratedRegex(@"(?m)(^|;)\s*(while|until)\s|sleep\s+infinity")] private static partial Regex LongLoop();
     [GeneratedRegex(@"\A/(usr/)?s?bin/(?=(echo|bash|sh|date|logger|touch|cp|cat|tee|printf|mkdir|rm|mv|tar|find)\b)")] private static partial Regex SystemPath();
 }
