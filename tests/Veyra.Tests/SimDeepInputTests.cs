@@ -29,6 +29,9 @@ public class SimDeepInputTests
     [InlineData(false, "$w whoami", "sudo", "sudo sudo whoami")]
     [InlineData(true, "$w whoami", "nohup", "nohup nohup whoami")]
     [InlineData(true, "$w whoami", "nice", "nice nice whoami")]
+    [InlineData(true, "sudo $w", "sudo -iu student", "sudo sudo -iu student sudo -iu student whoami")]
+    [InlineData(true, "echo x | sudo $w", "sudo -iu student", "echo x | sudo sudo -iu student sudo -iu student cat")]
+    [InlineData(true, "echo x | sudo $w cat", "sudo -iu root", "echo x | sudo sudo -iu root sudo -iu root cat")]
     [InlineData(false, "find . $w -true", "!", "find . ! ! -true")]
     [InlineData(false, "find . $w -true", "(", "find . '(' '(' -true ')' ')'")]
     [InlineData(false, "find . $w", "-true", "find . -true -true")]
@@ -90,6 +93,25 @@ public class SimDeepInputTests
                 shell.Run(fine).Code.Should().Be(0, fine);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_service_that_starts_itself_again_comes_to_an_end(bool practiceServer)
+    {
+        SimMachine machine = new();
+        if (practiceServer)
+        {
+            machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        }
+
+        SimCommands shell = new(machine) { Interactive = false };
+        shell.Run("printf '#!/bin/bash\\necho once more\\nsystemctl restart again.service\\n' | sudo tee /usr/local/bin/again.sh; sudo chmod 755 /usr/local/bin/again.sh");
+        shell.Run("printf '[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/again.sh\\n' | sudo tee /etc/systemd/system/again.service; sudo systemctl daemon-reload");
+        shell.Run("systemctl cat again.service").Output.Should().Contain("ExecStart=/usr/local/bin/again.sh");
+        shell.Run("sudo systemctl start again.service");
+        shell.Run("echo still here").Output.Should().Be("still here\n");
     }
 
     [Fact]

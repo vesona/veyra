@@ -624,6 +624,14 @@ public sealed partial class SimCommands
 
     private string? ExecFault(string command, string user, StringBuilder printed)
     {
+        if (machine.ServicesInside >= SimMachine.MostServicesInside) return "The simulated server stops services that start one another this deep.";
+        machine.ServicesInside++;
+        try { return RunExec(command, user, printed); }
+        finally { machine.ServicesInside--; }
+    }
+
+    private string? RunExec(string command, string user, StringBuilder printed)
+    {
         if (command.Contains(Runaway.Loop, StringComparison.Ordinal)) return null;
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var interpreter = words[0] is "/bin/sh" or "/bin/bash" or "/usr/bin/bash";

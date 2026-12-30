@@ -213,6 +213,18 @@ public sealed partial class SimMachine
     // Runs one line of a unit, with what it says going to the journal under the unit's name.
     private int RunServiceCommand(string unit, string user, string command)
     {
+        if (ServicesInside >= MostServicesInside)
+        {
+            Note("systemd[1]", "The simulated server stops services that start one another this deep.", 3, unit);
+            return 1;
+        }
+        ServicesInside++;
+        try { return RunOneServiceCommand(unit, user, command); }
+        finally { ServicesInside--; }
+    }
+
+    private int RunOneServiceCommand(string unit, string user, string command)
+    {
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var (before, running) = (RunningUnit, Scheduling);
         (RunningUnit, Scheduling) = (unit, true);

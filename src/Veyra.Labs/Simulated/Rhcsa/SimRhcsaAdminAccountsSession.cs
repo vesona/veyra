@@ -134,6 +134,8 @@ public sealed partial class SimCommands
         var mask = login ? machine.LoginUmask(account.Name, start) : run is null ? machine.PlainUmask(account.Name, start) : start;
         if (run is not null)
         {
+            // Each "su -c" and "sudo -i" starts another shell, and a line of thousands would use up the stack.
+            if (Nesting > MostNested) return Fail("The simulated server stops shells this deep.");
             var child = Child();
             child._loginUser = account.Name;
             if (login)

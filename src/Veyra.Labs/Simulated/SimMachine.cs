@@ -73,6 +73,13 @@ public sealed partial class SimMachine
     /// </summary>
     internal static readonly TimeSpan LongestMatch = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How many services are starting one another just now. A service whose own script starts it again would go on until
+    /// the stack is used up, which ends the whole app.
+    /// </summary>
+    internal int ServicesInside;
+    internal const int MostServicesInside = 8;
+
     /// <summary>What this machine calls itself: in the prompt, to hostname and in its journal.</summary>
     public string Name { get; private set; } = HostName;
 

@@ -211,7 +211,8 @@ public sealed partial class SimCommands(SimMachine start)
     /// </summary>
     private Result Execute(List<string> args, string stdin, string user)
     {
-        if (_inside > 32) return Fail($"{args.FirstOrDefault()}: too many commands inside one another");
+        if (_inside > 32 || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            return Fail($"{args.FirstOrDefault()}: too many commands inside one another");
         _inside++;
         try { return ExecuteOne(args, stdin, user); }
         finally { _inside--; }
@@ -249,12 +250,6 @@ public sealed partial class SimCommands(SimMachine start)
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count == 0 && stdin.Length > 0:
                 return ShellCommand(command, "", stdin, [], "", user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
-                // With something in the pipe, the interpreter hands it to the first command inside that reads.
-                if (machine.IsRhcsa && stdin.Length > 0)
-                {
-                    var piped = new SimScriptHost(machine, Child(user), user, stdin, Spent).Run(inner);
-                    return new Result(piped.Output, piped.Code, piped.Error);
-                }
                 return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);
