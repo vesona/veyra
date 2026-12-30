@@ -94,7 +94,7 @@ public sealed partial class SimMachine
     private void InstallWebServer(string root, int port)
     {
         const string main = "/etc/httpd/conf/httpd.conf";
-        InstallHttpd();
+        Give("httpd");
         Put(root + "/index.html", "veyra-ok\n");
         // A folder of its own is named in the configuration.
         if (root != "/var/www/html")

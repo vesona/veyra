@@ -86,7 +86,7 @@ public sealed partial class SimMachine
     private bool ApplyWebTask(StepSpec step)
     {
         if (step.Op != "rhcsa_network_web") return false;
-        InstallHttpd();
+        Give("httpd");
         var port = step.Args.GetValueOrDefault("port", "80");
         Files[WebConf].Content = Files[WebConf].Content.Replace("\nListen 80\n", $"\nListen {port}\n", StringComparison.Ordinal);
         Put($"{HttpdRoot}/index.html", step.Args.GetValueOrDefault("page", "intranet") + "\n");

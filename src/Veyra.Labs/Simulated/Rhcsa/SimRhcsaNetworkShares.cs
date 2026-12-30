@@ -20,10 +20,7 @@ public sealed partial class SimMachine
     internal void InstallAutofs()
     {
         if (Files.ContainsKey(AutofsBinary)) return;
-        Put(AutofsBinary, "", mode: "755");
-        foreach (var map in (string[])["/etc/auto.master", "/etc/auto.misc"]) Put(map, PackageTexts[map]);
-        Put("/etc/auto.master.d/.keep", "");
-        Files.Remove("/etc/auto.master.d/.keep");
+        Give("autofs");
         DefineUnit("autofs.service", "Automounts filesystems on demand");
     }
 
