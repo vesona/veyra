@@ -47,7 +47,7 @@ public sealed partial class SimCommands
     /// <summary>Runs lines in the interpreter as the shell at the prompt, and takes over what they leave behind.</summary>
     private Result AtPrompt(string line, string user)
     {
-        var before = $"BASH_ARGV0=-bash; {ShellNumbers()}cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}{_parameters}{_options}\n";
+        var before = $"BASH_ARGV0=-bash; {ShellNumbers(user)}cd {ShellQuote(Cwd)}; {ShellEnvironment(user)}{_declarations}{_functions}{_parameters}{_options}\n";
         var after = $"\n{{ __code=$?; __set=$-; __fail=$(set +o | grep \" pipefail\"); set +xefu; }} 2>/dev/null\nprintf '%s' {ShellQuote(StateMark)}; pwd; declare -p; echo {ShellQuote(StateMark.TrimEnd())}; declare -f; "
             + $"echo {ShellQuote(StateMark.TrimEnd())}; echo \"set -- ${{@@Q}}\"; echo {ShellQuote(StateMark.TrimEnd())}; echo $__set; echo \"$__fail\"; shopt -p nullglob dotglob nocaseglob globstar failglob; exit $__code\n";
         var shell = Child(user);
@@ -82,7 +82,7 @@ public sealed partial class SimCommands
         is null or "vi" or "vim" or "nano" or "visudo" or "crontab" or "passwd" or "su" or "ssh" or "sftp" or "less" or "more" or "man" or "top" or "fdisk" or "parted" or "exit" or "logout" or "reboot";
 
     /// <summary>What bash keeps in variables of its own, which the interpreter leaves empty. RANDOM is one number for the whole script.</summary>
-    private string ShellNumbers() => $"PPID=1999; SECONDS=0; RANDOM={(machine.Now.Ticks / TimeSpan.TicksPerSecond * 7919 + 12345) % 32768}; ";
+    private string ShellNumbers(string user) => $"PPID=1999; UID={Id(user)}; EUID=$UID; SECONDS=0; RANDOM={(machine.Now.Ticks / TimeSpan.TicksPerSecond * 7919 + 12345) % 32768}; ";
 
     // The command behind "if", "then", "!" and the like.
     private static string Bare(string statement)

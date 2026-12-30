@@ -244,25 +244,44 @@ public sealed partial class SimMachine
         return ~allowed & 0x1FF;
     }
 
-    // The umask lines of a startup file, one after the other. A line under a condition counts too.
-    private int Sourced(string path, int mask)
+    // Rocky's own line in /etc/bashrc, which every shell reads.
+    internal const string ShippedUmaskLine = "[ `umask` -eq 0 ] && umask 022";
+
+    /// <summary>The umask after this user's shell has read a file, starting from the one in force.</summary>
+    internal int Sourced(string path, int mask, string user)
     {
-        foreach (var line in Text(path).Split('\n'))
-        {
-            var words = line.Split('#')[0].Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries);
-            if (words is ["umask", var value, ..]) mask = ParseUmask(value, mask) ?? mask;
-        }
+        var text = Text(path);
+        if (path == "/etc/bashrc" && text.Contains(ShippedUmaskLine, StringComparison.Ordinal)) (text, mask) = (text.Replace(ShippedUmaskLine, "", StringComparison.Ordinal), mask == 0 ? Octal("022") : mask);
+        var lines = text.Split('\n').Select(l => l.Split('#')[0].TrimEnd()).ToList();
+        if (!lines.Any(l => l.Contains("umask", StringComparison.Ordinal))) return mask;
+        if (!UmaskAlways(lines)) return SimCommands.UmaskAfter(this, text, mask, user);
+        foreach (var line in lines)
+            if (line.Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries) is ["umask", var value, ..]) mask = ParseUmask(value, mask) ?? mask;
         return mask;
+    }
+
+    // Whether every umask line stands on its own, so that each one counts: not in an "if", a loop or a function, nor after a way out.
+    private static bool UmaskAlways(List<string> lines)
+    {
+        var depth = 0;
+        foreach (var line in lines)
+        {
+            var words = line.Split((char[])[' ', '\t', ';'], StringSplitOptions.RemoveEmptyEntries);
+            if (line.Contains("umask", StringComparison.Ordinal) && (depth > 0 || words is not ["umask", _])) return false;
+            if (words.Contains("return") || words.Contains("exit")) return false;
+            depth += words.Count(w => w is "if" or "for" or "while" or "until" or "case" or "select" or "{") - words.Count(w => w is "fi" or "done" or "esac" or "}");
+        }
+        return true;
     }
 
     /// <summary>The umask a login shell of this user starts with: login.defs, then the files the shell reads.</summary>
     internal int LoginUmask(string user, string? from = null)
     {
         var mask = LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
-        mask = Sourced("/etc/profile", mask);
+        mask = Sourced("/etc/profile", mask, user);
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal).ToList())
-            mask = Sourced(path, mask);
+            mask = Sourced(path, mask, user);
         return HomeUmask(user, mask, login: true, from);
     }
 
@@ -270,11 +289,11 @@ public sealed partial class SimMachine
     internal int HomeUmask(string user, int mask, bool login, string? from = null)
     {
         var home = from ?? HomeDirOf(user).TrimEnd('/');
-        if (Text(home + "/.bashrc").Contains("/etc/bashrc", StringComparison.Ordinal)) mask = Sourced("/etc/bashrc", mask);
-        mask = Sourced(home + "/.bashrc", mask);
+        if (Text(home + "/.bashrc").Contains("/etc/bashrc", StringComparison.Ordinal)) mask = Sourced("/etc/bashrc", mask, user);
+        mask = Sourced(home + "/.bashrc", mask, user);
         foreach (var path in Files.Keys.Where(p => p.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList())
-            mask = Sourced(path, mask);
-        return login ? Sourced(home + "/.bash_profile", mask) : mask;
+            mask = Sourced(path, mask, user);
+        return login ? Sourced(home + "/.bash_profile", mask, user) : mask;
     }
 
     [GeneratedRegex(@"\A(?<kind>User|Cmnd|Runas|Host)_Alias\s+(?<name>[A-Z][A-Z0-9_]*)\s*=\s*(?<members>.+)\z")]

@@ -108,7 +108,14 @@ public sealed partial class SimMachine
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
                     && (Files[p].Mode & Octal("022")) == 0 && Files[p].Owner == "root");
             case "rhcsa_accounts_umask_new":
-                return Convert.ToString(LoginUmask("", "/etc/skel"), 8).PadLeft(4, '0') == A("value");
+            {
+                // The files may ask who logs in, so the new account has to exist for a moment.
+                const string Newcomer = "veyraprobe";
+                SaveUser(new(Newcomer, 59999, 59999, "", "/home/" + Newcomer, "/bin/bash"));
+                var newcomers = LoginUmask(Newcomer, "/etc/skel");
+                RemoveUserLines(Newcomer);
+                return Convert.ToString(newcomers, 8).PadLeft(4, '0') == A("value");
+            }
             case "rhcsa_accounts_umask":
                 return FindUser(A("user")) is { } login && !IsNoLoginShell(login.Shell)
                     && Convert.ToString(LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");
