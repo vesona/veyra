@@ -26,6 +26,8 @@ public sealed record SimScriptRun(string Output, string Error, int Code);
 /// </remarks>
 internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShellTiming
 {
+    /// <summary>How the message starts when a script had to be ended.</summary>
+    internal const string StoppedLine = "The script was stopped: ";
     private const int MostOutput = 200_000, MostCommands = 5000;
     // However busy the threads are, a script past its time is stopped after this long.
     private static readonly TimeSpan MostWaited = TimeSpan.FromMinutes(2);
@@ -121,7 +123,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     {
         lock (_printed)
         {
-            var line = $"The script was stopped: {why}.\n";
+            var line = $"{StoppedLine}{why}.\n";
             _errors.Append(line);
             _both.Append(line);
             return new SimScriptRun(ScriptDepth.Unwatched(_output.ToString()), Named(_errors.ToString()), 1);

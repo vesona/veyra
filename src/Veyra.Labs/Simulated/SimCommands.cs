@@ -16,7 +16,7 @@ public sealed partial class SimCommands(SimMachine start)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm", "umask", "gzip", "gunzip", "zcat",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "timeout", "expr", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm", "umask", "gzip", "gunzip", "zcat",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -251,6 +251,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "umask": return UbuntuUmask(rest);
             case "gzip" or "gunzip" or "zcat": return Compressor(command, rest, stdin, user);
             case "sleep": return Sleep(rest);
+            case "timeout": return Timeout(rest, stdin, user);
+            case "expr": return Expr(rest);
             case "xargs": return Xargs(rest, stdin, user);
             case "echo": return Echo(rest);
             case "printf": return Printf(rest);
@@ -438,7 +440,7 @@ public sealed partial class SimCommands(SimMachine start)
     {
         "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join", "last",
         "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
-        "systemd-analyze", "tcpdump", "time", "timedatectl", "timeout", "tracepath", "watch", "whereis", "yes", "zip", "unzip",
+        "systemd-analyze", "tcpdump", "time", "timedatectl", "tracepath", "watch", "whereis", "yes", "zip", "unzip",
     };
 
     // ---- paths, reading and writing ----------------------------------------------------------

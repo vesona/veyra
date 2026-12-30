@@ -10,6 +10,8 @@ public sealed partial class SimCommands
     /// <param name="Feed">What fills the loop's input: "&lt; file", a command piped into it, or nothing.</param>
     private sealed record Repeat(List<Node> Condition, List<Node> Body, bool Until, string FeedFile, string FeedCommand) : Node;
 
+    private const string LoopStopped = "The simulated server stops a loop this long.";
+
     private enum Jump { None, Break, Continue }
 
     private Jump _jump;
@@ -54,7 +56,7 @@ public sealed partial class SimCommands
                 if (outcome.Stop || _exiting || _jump != Jump.None || (outcome.Code == 0) == loop.Until) break;
                 if (++outcome.Rounds > MostRounds || outcome.Output.Length > 200_000)
                 {
-                    outcome.Errors.Append("The simulated server stops a loop this long. A real one would go on until you press Ctrl+C.\n");
+                    outcome.Errors.Append(LoopStopped + " A real one would go on until you press Ctrl+C.\n");
                     code = 1;
                     outcome.Stop = true;
                     break;
