@@ -50,13 +50,15 @@ public static partial class RhcsaCatalog
             "rhcsa_cover_script" => $"test -x {A("path")} && out=$(runuser -u student -- {A("path")} {string.Join(' ', A("args").Split('+').Select(Word))}) && test \"$(echo \"$out\" | tr \"\\n\" ,)\" = \"{A("says").Replace('+', ' ').Replace('%', ' ')},\"",
             // Without this line the kernel cannot start the script; only a shell can.
             "rhcsa_cover_first_line" => $"head -n 1 {A("path")} | grep -Eq \"^#! */(usr/)?bin/(env +)?(ba)?sh( |$)\"",
-            "rhcsa_cover_sshd" => $"systemctl is-active --quiet sshd && sshd -T | grep -qix \"{A("setting")} {A("value")}\"",
+            // Asked for one user, so that a Match block counts. With only keys as the method, no password is taken either.
+            "rhcsa_cover_sshd" => $"systemctl is-active --quiet sshd && sshd -T -C user=student,host=serverb,addr=172.25.250.11 | grep -qixE \"{A("setting")} {A("value")}"
+                + (A("setting") == "passwordauthentication" && A("value") == "no" ? "|authenticationmethods publickey" : "") + "\"",
             "rhcsa_cover_answer" => $"test \"$(tr -d \"[:space:]\" < {A("path")})\" = \"{A("text")}\"",
             "rhcsa_cover_restart_plan" => $"grep -Eq \"^Reboot scheduled for .* {A("time")}:00 \" {A("path")}",
             // The page itself was saved: its first line names the node.
             "rhcsa_cover_info_page" => $"head -n 3 {A("path")} | grep -q \"Node: {A("name")} invocation\"" + (args.ContainsKey("has") ? $" && grep -qF -- \"{Spaced(A("has"))}\" {A("path")}" : ""),
             "rhcsa_cover_one_of" => $"echo \" {A("texts").Replace(',', ' ')} \" | grep -qF -- \" $(xargs < {A("path")} | tr \" \" =) \" && grep -q . {A("path")}",
-            "rhcsa_cover_peer_no_password" => $"{OnPeer} \"passwd -S {A("user")}\" | grep -Eq \"^{A("user")} (L|LK) \"",
+            "rhcsa_cover_peer_no_password" => $"{OnPeer} getent shadow {A("user")} | cut -d: -f2 | grep -Eqx \"[!*]+\"",
             // "reach=yes": the owner can get at the file, so its folder is still open too.
             "rhcsa_cover_mode" => $"test \"$(stat -c %U:%G:%a {A("path")})\" = {A("owner")}:{A("group")}:{A("mode")}" + (args.ContainsKey("reach") ? $" && runuser -u {A("owner")} -- test -r {A("path")}" : ""),
             _ => null,

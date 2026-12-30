@@ -154,6 +154,7 @@ public sealed partial class SimMachine
                 return Files.ContainsKey($"/home/{Learner}/.ssh/{A("key")}")
                     && Peers.TryGetValue(A("host"), out var far) && Restarted(far)
                     && RunAs($"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("alias")} hostname", Learner).Output.Trim() == A("host")
+                    && new SimCommands(this).PointsToKey(A("alias"), A("key"), Learner)
                     && far.TextLines($"/home/{Learner}/.ssh/authorized_keys").Any(l => l.Split(' ') is [_, var blob, ..] && TextLines($"/home/{Learner}/.ssh/{A("key")}.pub").Any(p => p.Split(' ').Contains(blob)));
             case "rhcsa_depth_script_services": return ScriptReportsServices(A("path"));
             case "rhcsa_depth_script_args": return ScriptJudgesSizes(A("path"));

@@ -196,7 +196,8 @@ public static partial class RhcsaCatalog
             // The short name leads to the other machine, and the key of that name is one it accepts.
             case "rhcsa_depth_ssh_name":
                 return $"test \"$(runuser -l student -c \"ssh -o BatchMode=yes -o StrictHostKeyChecking=no {A("alias")} uname -n\" | cut -d. -f1)\" = {A("host")} "
-                    + $"&& runuser -l student -c \"ssh -F /dev/null -i .ssh/{A("key")} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no student@{A("host")} true\"";
+                    + $"&& runuser -l student -c \"ssh -F /dev/null -i .ssh/{A("key")} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no student@{A("host")} true\" "
+                    + $"&& runuser -l student -c \"ssh -v -o BatchMode=yes {A("alias")} true\" 2>&1 | grep -q \"Server accepts key: [^ ]*{A("key")} \"";
             case "rhcsa_depth_script_services":
                 return ScriptServices(A("path"));
             case "rhcsa_depth_script_args":

@@ -196,9 +196,15 @@ public sealed partial class SimMachine
     {
         if (!permanent && !IsUnitActive("firewalld.service")) return true;
         var zone = Zone(ZoneFor(from, device, permanent), permanent);
+        var family = from.Contains(':') ? "ipv6" : "ipv4";
         var services = FirewallServices.Where(s => s.Value.Any(p => CoversPort(p, port, proto))).Select(s => s.Key).ToList();
-        foreach (var rule in zone.Rules.OrderBy(r => r.EndsWith("accept", StringComparison.Ordinal) ? 1 : 0))
+        var opened = zone.Services.Any(services.Contains) || zone.Ports.Any(p => CoversPort(p, port, proto));
+        // A lower priority comes first, and at the same priority what refuses. The services and ports of the zone count with the rules of priority 0.
+        foreach (var rule in zone.Rules.OrderBy(RulePriority).ThenBy(r => Regex.IsMatch(r, "\\baccept\\b") ? 1 : 0))
         {
+            if (opened && RulePriority(rule) > 0) return true;
+            if (Regex.Match(rule, "family=\"?(ipv[46])").Groups[1].Value is { Length: > 0 } only && only != family) continue;
+            if (Regex.IsMatch(rule, "\\b(protocol value|icmp-block|icmp-type|masquerade|forward-port|source-port|destination)\\b")) continue;
             var source = Regex.Match(rule, "source (NOT )?address=\"?([0-9a-fA-F.:/]+)\"?");
             if (source.Success && SameSubnet(from, source.Groups[2].Value) == source.Groups[1].Success) continue;
             var service = Regex.Match(rule, "service name=\"?([a-z0-9-]+)\"?");
@@ -208,8 +214,11 @@ public sealed partial class SimMachine
             if (Regex.IsMatch(rule, "\\b(reject|drop)\\b")) return false;
             if (Regex.IsMatch(rule, "\\baccept\\b")) return true;
         }
-        return zone.Target == "ACCEPT" || zone.Services.Any(services.Contains) || zone.Ports.Any(p => CoversPort(p, port, proto));
+        return opened || zone.Target == "ACCEPT";
     }
+
+    private static int RulePriority(string rule) =>
+        int.TryParse(Regex.Match(rule, "priority=\"?(-?[0-9]+)").Groups[1].Value, CultureInfo.InvariantCulture, out var priority) ? priority : 0;
 
     private static bool CoversPort(string listed, int port, string proto)
     {
@@ -238,13 +247,14 @@ public sealed partial class SimMachine
     {
         if (!type.StartsWith("rhcsa_network_firewall", StringComparison.Ordinal)) return null;
         if (type == "rhcsa_network_firewall_running") return IsUnitActive("firewalld.service") && IsUnitEnabled("firewalld.service");
-        var port = int.Parse(args["port"], CultureInfo.InvariantCulture);
-        var from = args.GetValueOrDefault("from", "172.25.250.11");
-        var lets = IsUnitActive("firewalld.service") && FirewallLets(from, port, args.GetValueOrDefault("proto", "tcp"), args.GetValueOrDefault("device", "enp1s0"));
+        if (!IsUnitActive("firewalld.service")) return false;
+        // Both may be lists: every port is tried from every address.
+        var answers = args.GetValueOrDefault("from", "172.25.250.11").Split(',').SelectMany(from => args["port"].Split(',').Select(port =>
+            FirewallLets(from, int.Parse(port, CultureInfo.InvariantCulture), args.GetValueOrDefault("proto", "tcp"), args.GetValueOrDefault("device", "enp1s0"))));
         return type switch
         {
-            "rhcsa_network_firewall_open" => lets,
-            "rhcsa_network_firewall_closed" => IsUnitActive("firewalld.service") && !lets,
+            "rhcsa_network_firewall_open" => answers.All(lets => lets),
+            "rhcsa_network_firewall_closed" => !answers.Any(lets => lets),
             _ => null,
         };
     }

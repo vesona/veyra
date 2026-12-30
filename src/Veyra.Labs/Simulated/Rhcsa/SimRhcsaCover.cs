@@ -112,7 +112,8 @@ public sealed partial class SimMachine
             case "rhcsa_cover_first_line":
                 return Regex.IsMatch(Text(A("path")).Split('\n')[0], "^#! */(usr/)?bin/(env +)?(ba)?sh( |$)");
             case "rhcsa_cover_sshd":
-                return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
+                return IsUnitActive("sshd.service") && (Sshd(A("setting"), Learner, "yes") == A("value")
+                    || (A("setting"), A("value")) == ("passwordauthentication", "no") && Sshd("authenticationmethods", Learner, "any") == "publickey");
             case "rhcsa_cover_answer":
                 return Files.TryGetValue(A("path"), out var answer) && answer.Content.Trim() == A("text");
             case "rhcsa_cover_restart_plan":
@@ -124,7 +125,8 @@ public sealed partial class SimMachine
                 // "--sort size" and "--sort=size" are the same option.
                 return A("texts").Split(',').Contains(string.Join('=', Text(A("path")).Split((char[])[' ', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries)));
             case "rhcsa_cover_peer_no_password":
-                return Peers[PeerName].RunAs($"passwd -S {A("user")}", "root").Output.Split(' ') is [_, "L" or "LK", ..];
+                // A password that is only locked would come back with one command.
+                return Peers[PeerName].TextLines("/etc/shadow").Select(l => l.Split(':')).Any(f => f[0] == A("user") && Regex.IsMatch(f[1], "^[!*]+$"));
             case "rhcsa_cover_mode":
                 return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode")
                     && (!args.ContainsKey("reach") || RunAs("test -r " + A("path"), A("owner")).Code == 0);

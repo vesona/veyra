@@ -72,7 +72,8 @@ public sealed partial class SimMachine
         {
             case "rhcsa_network_key_login":
                 return Peers.GetValueOrDefault(args.GetValueOrDefault("host", PeerName)) is { } there && SourceTo("172.25.250.11") is not null
-                    && SimCommands.KeyLogsIn(this, args["user"], there, args["to"]);
+                    && SimCommands.KeyLogsIn(this, args["user"], there, args["to"])
+                    && (!args.ContainsKey("strict") || there.Sshd("strictmodes", args["to"], "yes") == "yes");
             case "rhcsa_network_remote_has":
                 return Peers[PeerName].Files.TryGetValue(args["path"], out var remote) && remote.Content.Contains(args.GetValueOrDefault("text", ""), StringComparison.Ordinal);
             case "rhcsa_network_local_has":

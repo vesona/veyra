@@ -64,12 +64,14 @@ public static partial class RhcsaCatalog
         "rhcsa_network_profile_untouched" => $"nmcli -g ipv4.addresses con show {args["name"]} | grep -qw {args["address"]}",
         "rhcsa_network_firewall_running" => "systemctl is-active -q firewalld && systemctl is-enabled -q firewalld",
         // The firewall is asked what it would do with each way in; rich rules are matched as written.
-        "rhcsa_network_firewall_open" => PortOpen(args),
-        "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && ! {PortOpen(args)}",
+        "rhcsa_network_firewall_open" => Firewall(args, "open"),
+        "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && {Firewall(args, "closed")}",
         "rhcsa_network_web" =>
             $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/{args.GetValueOrDefault("file", "")} | grep -q {args.GetValueOrDefault("page", "")}",
         "rhcsa_network_key_login" =>
-            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true\"",
+            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true\""
+            // With "strict", sshd must still refuse key files that others can change.
+            + (args.ContainsKey("strict") ? $" && {OnPeer} sshd -T | grep -qx \"strictmodes yes\"" : ""),
         "rhcsa_network_remote_has" => $"{OnPeer} \"grep -q \\\"{args.GetValueOrDefault("text", "")}\\\" {args["path"]}\"",
         "rhcsa_network_local_has" => $"grep -q \"{args.GetValueOrDefault("text", "")}\" {args["path"]}",
         // Looking in the folder first starts a mount that waits to be used.
@@ -85,63 +87,91 @@ public static partial class RhcsaCatalog
         _ => null,
     };
 
-    // True when a connection from the address to the port would be let in. firewalld is asked for its zones, and the
-    // zone that takes the address is judged the way the firewall would: rules that refuse first, then what it lets in.
+    // nmcli puts a backslash in front of each colon of an IPv6 address unless it is told not to.
     private static string InProfileOf(IReadOnlyDictionary<string, string> args, string setting, string value) =>
         args.TryGetValue("device", out var device)
-            ? $" && nmcli -g ipv4.{setting},ipv6.{setting} con show \"$(nmcli -g GENERAL.CONNECTION device show {device})\" | grep -qw {args[value]}"
+            ? $" && nmcli -e no -g ipv4.{setting},ipv6.{setting} con show \"$(nmcli -g GENERAL.CONNECTION device show {device})\" | grep -qw {args[value]}"
             : "";
 
-    private static string PortOpen(IReadOnlyDictionary<string, string> args)
+    /// <summary>
+    /// Asks the firewall about each of the ports for each of the addresses (both may be lists with commas). With "open"
+    /// all of them must be let in, with "closed" none.
+    /// </summary>
+    private static string Firewall(IReadOnlyDictionary<string, string> args, string wanted)
     {
         var (port, from) = (args["port"], args.GetValueOrDefault("from", "172.25.250.11"));
         var proto = args.GetValueOrDefault("proto", "tcp");
         // Braces, so that what follows the last line of the program still reads as shell.
-        return $"{{ python3 - {port} {proto} {from} {args.GetValueOrDefault("device", "enp1s0")} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n}";
+        return $"{{ python3 - {port} {proto} {from} {args.GetValueOrDefault("device", "enp1s0")} {wanted} <<\"EOF\"\n" + FirewallJudge + "\nEOF\n}";
     }
 
     private const string FirewallJudge = """
-        import ipaddress, re, subprocess, sys
-        port, proto, source = int(sys.argv[1]), sys.argv[2], ipaddress.ip_address(sys.argv[3])
+        import functools, ipaddress, re, subprocess, sys
+        ports, proto, sources, device, wanted = sys.argv[1].split(","), sys.argv[2], sys.argv[3].split(","), sys.argv[4], sys.argv[5]
 
+        @functools.cache
         def ask(*words):
             return subprocess.run(["firewall-cmd", *words], capture_output=True, text=True).stdout.strip()
 
-        def within(network):
+        zones = {}
+        for block in re.split(r"\n\s*\n", ask("--list-all-zones")):
+            zones[block.split()[0]] = block
+
+        def listed(zone, key):
+            found = re.search("^ *" + key + ": (.*)$", zones[zone], re.M)
+            return found.group(1).split() if found else []
+
+        def within(source, network):
+            if network.startswith("ipset:"):
+                return any(within(source, entry) for entry in ask("--ipset=" + network[6:], "--get-entries").split())
             try:
                 return source in ipaddress.ip_network(network, False)
             except ValueError:
                 return False
 
-        def covers(listed):
-            numbers, _, kind = listed.partition("/")
+        def covers(port, opened):
+            numbers, _, kind = opened.partition("/")
             low, _, high = numbers.partition("-")
             return kind == proto and int(low) <= port <= int(high or low)
 
-        def serves(name):
+        def serves(port, name):
             found = re.search(r"^ *ports: (.*)$", ask("--info-service=" + name), re.M)
-            return bool(found) and any(covers(p) for p in found.group(1).split())
+            return bool(found) and any(covers(port, p) for p in found.group(1).split())
 
-        zone = next((z for z in ask("--get-zones").split() if any(within(s) for s in ask("--zone=" + z, "--list-sources").split())), "")
-        zone = zone or ask("--get-zone-of-interface=" + sys.argv[4]) or ask("--get-default-zone")
-        rules = ask("--zone=" + zone, "--list-rich-rules").splitlines()
-        for rule in sorted(rules, key=lambda r: r.endswith("accept")):
-            at = re.search(r"source (NOT )?address=\"([^\"]+)\"", rule)
-            if at and within(at.group(2)) == bool(at.group(1)):
-                continue
+        def concerns(rule, source, port):
+            family = re.search(r"family=\"ipv([46])\"", rule)
+            if family and int(family.group(1)) != source.version:
+                return False
+            if re.search(r"\b(protocol value|icmp-block|icmp-type|masquerade|forward-port|source-port|destination)\b", rule):
+                return False
+            at = re.search(r"source (NOT )?(address|ipset)=\"([^\"]+)\"", rule)
+            if at and within(source, ("ipset:" if at.group(2) == "ipset" else "") + at.group(3)) == bool(at.group(1)):
+                return False
             service = re.search(r"service name=\"([^\"]+)\"", rule)
-            if service and not serves(service.group(1)):
-                continue
+            if service and not serves(port, service.group(1)):
+                return False
             single = re.search(r"port port=\"([^\"]+)\" protocol=\"([^\"]+)\"", rule)
-            if single and not covers(single.group(1) + "/" + single.group(2)):
-                continue
-            if re.search(r"\b(reject|drop)\b", rule):
-                sys.exit(1)
-            if re.search(r"\baccept\b", rule):
-                sys.exit(0)
-        opened = (re.search(r"^ *target: ACCEPT$", ask("--zone=" + zone, "--list-all"), re.M)
-                  or any(serves(s) for s in ask("--zone=" + zone, "--list-services").split())
-                  or any(covers(p) for p in ask("--zone=" + zone, "--list-ports").split()))
-        sys.exit(0 if opened else 1)
+            return not single or covers(port, single.group(1) + "/" + single.group(2))
+
+        # The order of firewalld: a lower priority first, at the same priority what refuses first, and the services and
+        # ports of the zone with the rules of priority 0.
+        def lets_in(source, port):
+            zone = next((z for z in zones if any(within(source, s) for s in listed(z, "sources"))), "")
+            zone = zone or ask("--get-zone-of-interface=" + device) or ask("--get-default-zone")
+            opened = any(serves(port, s) for s in listed(zone, "services")) or any(covers(port, p) for p in listed(zone, "ports"))
+            steps = [((0, 2), opened, True)]
+            for rule in re.findall(r"^\s+(rule .*)$", zones[zone], re.M):
+                priority = re.search(r"priority=\"(-?[0-9]+)\"", rule)
+                verdict = re.search(r"\b(accept|reject|drop)\b", rule)
+                if verdict:
+                    accepts = verdict.group(1) == "accept"
+                    steps.append(((int(priority.group(1)) if priority else 0, int(accepts)), concerns(rule, source, port), accepts))
+            for _, applies, accepts in sorted(steps, key=lambda step: step[0]):
+                if applies:
+                    return accepts
+            return listed(zone, "target") == ["ACCEPT"]
+
+        answers = [lets_in(ipaddress.ip_address(source), int(port)) for source in sources for port in ports]
+        sys.exit(0 if all(answers) and wanted == "open" or not any(answers) and wanted == "closed" else 1)
         """;
 }

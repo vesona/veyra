@@ -271,7 +271,7 @@ public sealed partial class SimMachine
                 var allowed = still.Sshd("allowusers", Learner, "");
                 return (allowed.Length == 0 || allowed.Split(' ').Any(n => n.Split('@')[0] == Learner))
                     && !still.Sshd("denyusers", Learner, "").Split(' ').Contains(Learner)
-                    && (still.SshTakes("password", Learner) || still.SshTakes("publickey", Learner) || still.SshTakes("publickey,password", Learner));
+                    && still.SshTakes("password", Learner);
             case RhcsaCatalog.PathTypes:
                 // A name with a space in it, which a script without quotes takes for two words.
                 const string Spaced = "/tmp/path info", SpacedFile = "/tmp/path file";

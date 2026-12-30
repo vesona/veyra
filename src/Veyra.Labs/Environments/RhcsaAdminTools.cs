@@ -250,10 +250,10 @@ public static partial class RhcsaCatalog
                 want=$(ssh -o BatchMode=yes root@serverb cat /srv/stock/inventory.txt) && test -n "$want" && test "$(cat /home/student/incoming/inventory.txt 2>/dev/null)" = "$want"
                 """,
             RootSshOff => """
-                ssh -o BatchMode=yes root@serverb true 2>/dev/null; test $? = 255 && ssh -o BatchMode=yes student@serverb true
+                ssh -o BatchMode=yes root@serverb true 2>/dev/null; test $? = 255 && ssh -o BatchMode=yes student@serverb "sudo -n sshd -T -C user=root,host=servera,addr=172.25.250.10" | grep -qixE "permitrootlogin no|denyusers root|denygroups root|allowusers student|allowgroups (student|wheel)"
                 """,
             StudentSsh => """
-                ssh -o BatchMode=yes student@serverb true
+                ssh -o BatchMode=yes student@serverb "sudo -n sshd -T -C user=student,host=servera,addr=172.25.250.10" | grep -qix "passwordauthentication yes"
                 """,
             // Run by an ordinary user, and once with a name that holds a space, which a script without quotes gets wrong.
             PathTypes => """
