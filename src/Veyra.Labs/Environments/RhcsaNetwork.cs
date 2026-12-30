@@ -80,7 +80,8 @@ public static partial class RhcsaCatalog
             + $" && {{ grep -v ^# /etc/fstab | grep -qw {args["target"]} || systemctl is-enabled -q $(systemd-escape -p --suffix=mount {args["target"]}); }}",
         // The folders may be closed to root, as server exports usually are, so only the mount itself is judged.
         "rhcsa_network_automounted" =>
-            $"systemctl is-enabled -q autofs && ! grep -v ^# /etc/fstab | grep -qw {args["target"]} && {{ ls {args["target"]}/. >/dev/null 2>&1; "
+            // autofs itself must wait at the path or above it; systemd can mount on use as well, under the name systemd-1.
+            $"systemctl is-enabled -q autofs && findmnt -rn -t autofs -o TARGET,SOURCE | grep -v \" systemd-1$\" | while read -r at from; do case {args["target"]}/ in $at/*) echo waits;; esac; done | grep -q waits && ! grep -v ^# /etc/fstab | grep -qw {args["target"]} && {{ ls {args["target"]}/. >/dev/null 2>&1; "
             + $"findmnt -n -t nfs,nfs4 -o SOURCE {args["target"]} | grep -q \":{args["source"].Split(':')[^1]}/*$\"; }}"
             + (args.GetValueOrDefault("writable") == "yes" ? $" && findmnt -n -t nfs,nfs4 -o OPTIONS {args["target"]} | grep -qw ^rw" : ""),
         "rhcsa_network_connection" => $"test \"$(nmcli -g GENERAL.CONNECTION dev show {args["device"]})\" = {args["name"]}",

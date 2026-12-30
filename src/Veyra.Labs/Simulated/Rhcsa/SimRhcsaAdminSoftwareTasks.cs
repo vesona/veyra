@@ -110,8 +110,9 @@ public sealed partial class SimMachine
                 return have.Count > 0 && have.Any(p => CompareVersions(p.Evr, Catalog[p.Name].Latest) >= 0);
             case "rhcsa_software_others_kept":
                 return InstalledPackages().All(p => p.Name == args["name"] || Catalog.GetValueOrDefault(p.Name) is not { Base: true, Newer.Length: > 0 } known || p.Evr == known.Evr);
-            case "rhcsa_software_repo": return RepoServes(args["url"], args["gpg"]);
-            case "rhcsa_software_gpg_global": return DnfMain().GetValueOrDefault("gpgcheck")?.ToLowerInvariant() is "1" or "true" or "yes";
+            case "rhcsa_software_repo": return RepoServes(args["url"], args["gpg"]) && (!args.ContainsKey("whole") || Repositories().Repos.Where(r => r.Enabled).All(r => Metadata(r).Error is null));
+            case "rhcsa_software_gpg_global": 
+                return DnfMain().GetValueOrDefault("gpgcheck")?.ToLowerInvariant() is "1" or "true" or "yes" && Repositories().Repos.All(r => r.Flag("gpgcheck") != false);
             case "rhcsa_software_group":
                 return (Files.GetValueOrDefault(DnfGroups)?.Content ?? "").Split('\n').Contains(args["name"].Replace('-', ' '));
             case "rhcsa_software_saved":
@@ -122,9 +123,9 @@ public sealed partial class SimMachine
                 return lines.Count == 1 && (lines[0] == name || (lines[0].StartsWith(name + "-", StringComparison.Ordinal) && char.IsAsciiDigit(lines[0][name.Length + 1])));
             case "rhcsa_software_flatpak_remote":
                 return Remotes(user).Any(r => r.Name == args["name"] && r.Url.TrimEnd('/') == args["url"].TrimEnd('/') && !r.Disabled && RemoteRefs(r) is not null && !r.Verify);
-            case "rhcsa_software_flatpak_no_remote": return !Remotes(user).Any(r => r.Name == args["name"]);
+            case "rhcsa_software_flatpak_no_remote": return InstalledPackages().Any(p => p.Name == "flatpak") && !Remotes(user).Any(r => r.Name == args["name"]);
             case "rhcsa_software_flatpak_app": return FlatRefs(user).Any(r => r.Id == args["app"]);
-            case "rhcsa_software_flatpak_absent": return !FlatRefs(user).Any(r => r.Id == args["app"]);
+            case "rhcsa_software_flatpak_absent": return InstalledPackages().Any(p => p.Name == "flatpak") && !FlatRefs(user).Any(r => r.Id == args["app"]);
             default: return null;
         }
     }
@@ -136,6 +137,6 @@ public sealed partial class SimMachine
         var main = DnfMain().GetValueOrDefault("gpgcheck")?.ToLowerInvariant() is "1" or "true" or "yes";
         return Repositories().Repos.Any(r => r.Enabled && r.BaseUrl.Length > 0 && Norm(r.BaseUrl) == Norm(url) && Metadata(r).Error is null
             && (gpg == "any" || (r.Flag("gpgcheck") ?? main) == (gpg == "yes"))
-            && (gpg != "yes" || InstalledPackages().Any(p => p.Name == "gpg-pubkey") || r.Keys.Any(k => Fetch(k)?.Contains("veyra-key: rocky", StringComparison.Ordinal) == true)));
+            && (gpg != "yes" || (r.Keys.Any() ? r.Keys.All(k => Fetch(k)?.Contains("veyra-key: rocky", StringComparison.Ordinal) == true) : InstalledPackages().Any(p => p.Name == "gpg-pubkey"))));
     }
 }

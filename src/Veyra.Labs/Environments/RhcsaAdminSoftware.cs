@@ -33,6 +33,7 @@ public static partial class RhcsaCatalog
                     createrepo_c -q {root}/BaseOS
                     createrepo_c -q {root}/AppStream
                     dnf -y -q remove createrepo_c
+                    rpm -e --allmatches gpg-pubkey || true
                     """ + (web ? "\n" + LabServer + "\ncp /etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-10 /srv/veyra-web/" : "");
             case "rhcsa_software_offline":
                 return """
@@ -93,13 +94,14 @@ public static partial class RhcsaCatalog
             "rhcsa_software_current" => $"rpm -q {name} > /dev/null && dnf -q check-update {name} > /dev/null",
             "rhcsa_software_others_kept" => $"test -s /var/lib/veyralab/packages && ! {PackageVersions} | comm -13 - /var/lib/veyralab/packages | grep -v \"^{name} \" | grep -q .",
             "rhcsa_software_group" => $"dnf -q group list --installed | grep -qx \" *{name!.Replace('-', ' ')}\"",
-            "rhcsa_software_gpg_global" => "grep -Eiq \"^ *gpgcheck *= *(1|true|yes) *$\" /etc/dnf/dnf.conf",
+            "rhcsa_software_gpg_global" => "grep -Eiq \"^ *gpgcheck *= *(1|true|yes) *$\" /etc/dnf/dnf.conf"
+                + " && ! grep -Eiqs \"^ *(pkg_)?gpgcheck *= *(0|false|no) *$\" /etc/dnf/dnf.conf /etc/yum.repos.d/*.repo",
             "rhcsa_software_saved" => args["query"] == "config"
                 ? $"test -f {args["path"]} && diff <(grep -v \"^ *$\" {args["path"]} | sort -u) <(rpm -qc {name} | sort -u) > /dev/null"
                 : $"grep -Eq \"^ *{name}(-[0-9].*)? *$\" {args["path"]} && test $(grep -vc \"^ *$\" {args["path"]}) = 1",
             "rhcsa_software_repo" => $$"""
                 python3 - {{args["url"]}} {{args["gpg"]}} <<"PY"
-                import os, subprocess, sys, dnf
+                import subprocess, sys, dnf
                 url, gpg = sys.argv[1:3]
                 def norm(u):
                     u = u.rstrip("/")
@@ -114,20 +116,21 @@ public static partial class RhcsaCatalog
                         continue
                     if gpg != "any" and bool(repo.gpgcheck) != (gpg == "yes"):
                         continue
-                    keys = any(k.startswith("http") or os.path.exists(norm(k)) for k in repo.gpgkey)
-                    if gpg == "yes" and not (keys or imported):
+                    # A key that is named must be there. Without one, a key imported before has to do.
+                    keys = [subprocess.run(["curl", "-sfo", "/dev/null", k]).returncode == 0 for k in repo.gpgkey] or [imported]
+                    if gpg == "yes" and not all(keys):
                         continue
                     if subprocess.run(["dnf", "-q", "--disablerepo=*", "--enablerepo=" + repo.id, "makecache", "--refresh"], capture_output=True).returncode == 0:
                         sys.exit(0)
                 sys.exit(1)
                 PY
                 test $? = 0
-                """,
+                """ + (args.ContainsKey("whole") ? " && dnf -q makecache --refresh > /dev/null 2>&1" : ""),
             "rhcsa_software_flatpak_remote" => As($"flatpak remotes {scope} --columns=name,url,options")
                 + $" | sed \"s|/\\t|\\t|\" | grep -qP \"^{name}\\t{args["url"].TrimEnd('/')}\\t.*no-gpg-verify\"",
-            "rhcsa_software_flatpak_no_remote" => $"! {As($"flatpak remotes {scope} --show-disabled --columns=name")} | grep -qx {name}",
+            "rhcsa_software_flatpak_no_remote" => $"command -v flatpak > /dev/null && ! {As($"flatpak remotes {scope} --show-disabled --columns=name")} | grep -qx {name}",
             "rhcsa_software_flatpak_app" => As($"flatpak list {scope} --app --columns=application") + $" | grep -qx {app}",
-            "rhcsa_software_flatpak_absent" => $"! {As($"flatpak list {scope} --all --columns=application")} | grep -qx {app}",
+            "rhcsa_software_flatpak_absent" => $"command -v flatpak > /dev/null && ! {As($"flatpak list {scope} --all --columns=application")} | grep -qx {app}",
             _ => null,
         };
     }
