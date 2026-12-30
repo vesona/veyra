@@ -139,7 +139,8 @@ public sealed partial class SimCommands
                     disk.Parts.Add(new()
                     {
                         Number = number, Start = first, Sectors = last - first + 1, Name = disk.Table == "gpt" ? label : "",
-                        Type = fs.StartsWith("linux-swap", StringComparison.Ordinal) ? "swap" : "linux",
+                        Type = fs.StartsWith("linux-swap", StringComparison.Ordinal) ? "swap"
+                            : disk.Table == "gpt" && fs is "fat16" or "fat32" or "ntfs" ? "msftdata" : "linux",
                     });
                     disks.Find(name + number);
                     machine.WriteDisks(disks);

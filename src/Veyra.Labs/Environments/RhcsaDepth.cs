@@ -215,16 +215,18 @@ public static partial class RhcsaCatalog
     private static string Schedule(IReadOnlyDictionary<string, string> args)
     {
         var (user, path) = (args["user"], args["path"]);
-        var tables = $"{{ sed \"s/^/{user} /\" /var/spool/cron/{user} 2>/dev/null; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
+        var tables = $"{{ grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | sed \"s/^/{user} /\"; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
         var names = string.Concat(new[] { "sun", "mon", "tue", "wed", "thu", "fri", "sat" }.Select((n, i) => $"gsub(/{n}/,{i},t); "))
             + string.Concat(new[] { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" }.Select((n, i) => $"gsub(/{n}/,{i + 1},t); "));
+        // Once one of the two day fields is limited, the other must be a star: cron runs a job when either of them fits.
+        var star = (args["dow"] != "x" && args["dom"] == "x" ? " && $4 ~ /^[*]/" : "") + (args["dom"] != "x" && args["dow"] == "x" ? " && $6 ~ /^[*]/" : "");
         // set(t,lo,hi) writes the values a field names as a string of 0 and 1.
         var expand = "awk \"function set(t,lo,hi,   n,part,i,s,r,a,b,step,k,on,out) {t=tolower(t); " + names
             + "n=split(t,part,\\\",\\\"); for (i=1; i<=n; i++) {step=1; p=part[i]; if (split(p,s,\\\"/\\\")==2) {p=s[1]; step=s[2]+0} "
             + "if (p==\\\"*\\\" || p==\\\"x\\\") {a=lo; b=hi} else if (split(p,r,\\\"-\\\")==2) {a=r[1]+0; b=r[2]+0} else {a=p+0; b=a; if (step>1) b=hi} "
             + "for (k=a; k<=b; k+=step) on[hi==7 ? k%7 : k]=1} for (k=lo; k<=(hi==7 ? 6 : hi); k++) out=out (on[k] ? 1 : 0); return out} "
             + "{ok += set($2,0,59) == set(m,0,59) && set($3,0,23) == set(h,0,23) && set($4,1,31) == set(dm,1,31) "
-            + "&& set($5,1,12) == set(mo,1,12) && set($6,0,7) == set(dw,0,7)} END {exit ok != 1 || NR != 1}\"";
+            + "&& set($5,1,12) == set(mo,1,12) && set($6,0,7) == set(dw,0,7)" + star + "} END {exit ok != 1 || NR != 1}\"";
         expand = expand.Replace("$2", "\\$2", StringComparison.Ordinal).Replace("$3", "\\$3", StringComparison.Ordinal).Replace("$4", "\\$4", StringComparison.Ordinal)
             .Replace("$5", "\\$5", StringComparison.Ordinal).Replace("$6", "\\$6", StringComparison.Ordinal);
         var values = $" -v m={args["minute"]} -v h={args["hour"]} -v dm={args["dom"]} -v mo={args["month"]} -v dw={args["dow"]}";
@@ -236,7 +238,7 @@ public static partial class RhcsaCatalog
     {
         var due = string.Join(' ', DaysOf(args["days"]).Select(d => $"{d}-{args["time"]}:00"));
         return "( for t in $(systemctl list-units --type=timer --state=active --plain --no-legend | awk \"{print \\$1}\"); do "
-            + "systemctl is-enabled --quiet $t || continue; s=$(systemctl show $t -p Unit --value); "
+            + EnabledTimer + "test -z \"$(systemctl show $t -p TimersMonotonic --value)\" || continue; "
             + $"systemctl show $s -p ExecStart --value | grep -qF {args["path"]} || continue; test \"$(systemctl show $t -p Persistent --value)\" = yes || continue; "
             + "test \"$(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | while read -r c; do "
             + "systemd-analyze calendar --iterations=14 \"$c\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\"; done | "

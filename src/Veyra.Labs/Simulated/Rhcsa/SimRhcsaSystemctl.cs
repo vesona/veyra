@@ -204,7 +204,7 @@ public sealed partial class SimCommands
             var known = SimMachine.OtherUnits.ContainsKey(name);
             var said = verb == "is-enabled" ? machine.UnitFileStateOf(name) : known || there ? machine.UnitStateOf(name).Active : "inactive";
             text.Append(said).Append('\n');
-            yes |= said is "enabled" or "static" or "generated" or "indirect" or "alias" || said == (verb == "is-failed" ? "failed" : "active");
+            yes |= said is "enabled" or "enabled-runtime" or "static" or "generated" or "indirect" or "alias" || said == (verb == "is-failed" ? "failed" : "active");
             missing |= !there && !known;
         }
         return new Result(text.ToString(), yes ? 0 : missing ? 4 : verb == "is-active" ? 3 : 1);
@@ -440,8 +440,9 @@ public sealed partial class SimCommands
                     if (verb == "reenable") goto case "enable";
                     break;
                 case "enable":
-                    if (machine.UnitFileStateOf(name) != "disabled") break;
-                    machine.EnableUnit(name, true);
+                    if (machine.UnitFileStateOf(name) is var state && state != "disabled" && (untilRestart || state != "enabled-runtime")) break;
+                    machine.EnableUnit(name, true, untilRestart ? SimMachine.RuntimeUnits : SimMachine.UnitFolder);
+                    if (untilRestart) said.Append(string.Concat(machine.Files.Keys.Where(k => k.StartsWith(SimMachine.RuntimeUnits, StringComparison.Ordinal) && k.EndsWith(".wants/" + name, StringComparison.Ordinal)).Select(w => $"Created symlink '{w}' → '{path}'.\n")));
                     said.Append(string.Concat(Wants(name).Select(w => $"Created symlink '{w}' → '{path}'.\n")));
                     break;
                 case "mask":

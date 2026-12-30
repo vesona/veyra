@@ -119,11 +119,12 @@ public sealed partial class SimMachine
         finally { (Scheduling, RunningUnit) = (running, unit); }
     }
 
-    internal sealed record AtJob(int Id, string User, DateTime At, string Commands);
+    /// <param name="Folder">Where it was queued. It starts there, and ends at once when its user may not enter.</param>
+    internal sealed record AtJob(int Id, string User, DateTime At, string Commands, string Folder);
 
     internal List<AtJob> AtJobs() => [.. Files.Where(f => f.Key.StartsWith(AtSpool, StringComparison.Ordinal) && !f.Value.IsDirectory)
         .Select(f => f.Value.Content.Split('\n', 3) is [var user, var at, var commands] && int.TryParse(f.Key[AtSpool.Length..], out var id)
-            && DateTime.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.None, out var when) ? new AtJob(id, user, when, commands) : null)
+            && DateTime.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.None, out var when) ? new AtJob(id, user.Split('\t')[0], when, commands, user.Split('\t') is [_, var folder] ? folder : HomeDirOf(user)) : null)
         .OfType<AtJob>().OrderBy(j => j.Id)];
 
     internal void RunAtJobs(DateTime now)
@@ -133,6 +134,7 @@ public sealed partial class SimMachine
         {
             Files.Remove(AtSpool + job.Id);
             Note($"atd[{4000 + job.Id}]", $"Starting job {job.Id} (a{job.Id:00000}) for user '{job.User}' ({(job.User == "root" ? 0 : 1000)})", 6, "atd.service");
+            if (!CanReach(job.Folder + "/.", job.User)) continue;
             Put(AtDone, Text(AtDone) + $"{job.User}\t{job.At:HH:mm}\t{job.Commands.Replace('\n', ' ')}\n", "root", "root", "600");
             foreach (var line in job.Commands.Split('\n', StringSplitOptions.RemoveEmptyEntries)) Unattended(job.User, line, "");
         }
@@ -239,11 +241,13 @@ public sealed partial class SimCommands
                 return held is null ? Fail($"no crontab for {owner}") : new Result(held);
             case ["-r"]:
                 if (held is null) return Fail($"no crontab for {owner}");
-                var home = HomeOf(owner);
-                machine.MakeFolder(home + "/.cache/crontab", owner, owner, "700");
-                machine.Put(home + "/.cache/crontab/crontab.bak", held, owner, owner, "600");
+                // The copy goes to whoever types the command: root keeps one for each person.
+                var folder = HomeOf(user) + "/.cache/crontab";
+                var copy = owner == user ? "crontab.bak" : $"crontab.{owner}.bak";
+                machine.MakeFolder(folder, user, user, "700");
+                machine.Put($"{folder}/{copy}", held, user, user, "600");
                 machine.Files.Remove(path);
-                return new Result($"Backup of {owner}'s previous crontab saved to {home}/.cache/crontab/crontab.bak\n");
+                return new Result($"Backup of {owner}'s previous crontab saved to {folder}/{copy}\n");
             case ["-e"]:
                 return Fail("crontab: -e needs a terminal. Write the lines in a file and run: crontab FILE");
             case ["-"]:
@@ -300,7 +304,7 @@ public sealed partial class SimCommands
                 {
                     var job = machine.AtJobs().FirstOrDefault(j => $"{j.Id}" == word && (user == "root" || j.User == user));
                     if (job is null) return Fail($"Cannot find jobid {word}");
-                    shown.Append($"#!/bin/sh\n# atrun uid={(job.User == "root" ? 0 : 1000)} gid={(job.User == "root" ? 0 : 1000)}\numask 22\nHOME={HomeOf(job.User)}; export HOME\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin; export PATH\ncd {HomeOf(job.User)} || {{\n\t echo 'Execution directory inaccessible' >&2\n\t exit 1\n}}\n{job.Commands}");
+                    shown.Append($"#!/bin/sh\n# atrun uid={(job.User == "root" ? 0 : 1000)} gid={(job.User == "root" ? 0 : 1000)}\numask 22\nHOME={HomeOf(job.User)}; export HOME\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin; export PATH\ncd {job.Folder.Replace(" ", "\\ ", StringComparison.Ordinal)} || {{\n\t echo 'Execution directory inaccessible' >&2\n\t exit 1\n}}\n{job.Commands}");
                 }
                 return new Result(shown.ToString());
             }
@@ -329,7 +333,7 @@ public sealed partial class SimCommands
         const string counter = "/var/lib/veyralab/at-number";
         var id = (int.TryParse(machine.Text(counter), out var last) ? last : 0) + 1;
         machine.Put(counter, id.ToString(CultureInfo.InvariantCulture));
-        machine.Put(SimMachine.AtSpool + id, $"{user}\n{due:s}\n{commands.TrimEnd('\n')}\n", "root", "root", "600");
+        machine.Put(SimMachine.AtSpool + id, $"{user}\t{Cwd}\n{due:s}\n{commands.TrimEnd('\n')}\n", "root", "root", "600");
         var note = machine.IsUnitActive("atd.service") ? "" : "Can't open /run/atd.pid to signal atd. No atd running?\n";
         return $"job {id} at {due.ToString("ddd MMM ", CultureInfo.InvariantCulture)}{due.Day,2} {due.ToString("HH:mm:ss yyyy", CultureInfo.InvariantCulture)}\n" + note;
     }

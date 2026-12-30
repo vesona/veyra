@@ -203,15 +203,18 @@ public sealed partial class SimMachine
 
     internal bool IsUnitEnabled(string name) => Files.Keys.Any(p => p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal));
 
-    internal void EnableUnit(string name, bool on)
+    /// <summary>Enabled with --runtime: gone after a restart.</summary>
+    internal bool IsUnitEnabledForNow(string name) => Files.Keys.Any(p => p.StartsWith(RuntimeUnits, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal));
+
+    internal void EnableUnit(string name, bool on, string folder = UnitFolder)
     {
-        foreach (var path in Files.Keys.Where(p => p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.EndsWith(".wants/" + name, StringComparison.Ordinal)).ToList())
+        foreach (var path in Files.Keys.Where(p => (p.StartsWith(UnitFolder, StringComparison.Ordinal) || p.StartsWith(RuntimeUnits, StringComparison.Ordinal)) && p.EndsWith(".wants/" + name, StringComparison.Ordinal)).ToList())
             Files.Remove(path);
         if (!on) return;
         var wanted = name.EndsWith(".timer", StringComparison.Ordinal) ? "timers.target"
             : (Files.GetValueOrDefault(UnitFileOf(name) ?? "")?.Content.Split('\n').FirstOrDefault(l => l.StartsWith("WantedBy=", StringComparison.Ordinal))?[9..].Trim() is { Length: > 0 } target ? target : "multi-user.target");
-        Put($"{UnitFolder}{wanted}.wants/{name}", "");
-        Files[$"{UnitFolder}{wanted}.wants/{name}"].Link = UnitFileOf(name) ?? VendorUnits + name;
+        Put($"{folder}{wanted}.wants/{name}", "");
+        Files[$"{folder}{wanted}.wants/{name}"].Link = UnitFileOf(name) ?? VendorUnits + name;
         ReadUnitsAgain();
     }
 

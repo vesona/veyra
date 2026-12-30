@@ -117,7 +117,7 @@ public sealed partial class SimMachine
     /// <summary>What is-enabled says: "static" is a unit without an [Install] section, which something else starts.</summary>
     internal string UnitFileStateOf(string unit) => IsUnitMasked(unit) ? "masked" : KernelMounts.ContainsKey(unit) ? "static"
         : UnitFileOf(unit) is not { } path ? OtherUnits.TryGetValue(unit, out var other) && other.FileState.Length > 0 ? other.FileState : "not-found"
-        : path.StartsWith(GeneratedUnits, StringComparison.Ordinal) ? "generated" : IsUnitEnabled(unit) ? "enabled" : HasInstallSection(path) ? "disabled" : "static";
+        : path.StartsWith(GeneratedUnits, StringComparison.Ordinal) ? "generated" : IsUnitEnabled(unit) ? "enabled" : IsUnitEnabledForNow(unit) ? "enabled-runtime" : HasInstallSection(path) ? "disabled" : "static";
 
     private bool HasInstallSection(string path) => Text(path).Split('\n').Select(l => l.Trim())
         .Any(l => l.Split('=', 2) is [("WantedBy" or "RequiredBy" or "UpheldBy" or "Also" or "Alias"), { Length: > 0 }]);

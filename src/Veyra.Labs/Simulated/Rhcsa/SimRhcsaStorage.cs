@@ -386,7 +386,7 @@ public sealed partial class SimMachine
             case "rhcsa_storage_gpt": return disks.FindDisk(args["disk"])?.Table == "gpt";
             // A partition of the asked size and type on the disk.
             case "rhcsa_storage_partition":
-                return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == args["type"] || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
+                return disks.FindDisk(args["disk"])?.Parts.Any(p => (p.Type == (args["type"] == "filesystem" ? "linux" : args["type"]) || args["type"] == "linux" && p.Type == "msftdata") && Between(p.Bytes)) ?? false;
             case "rhcsa_storage_partition_count": return disks.FindDisk(args["disk"])?.Parts.Count == Number("count");
             case "rhcsa_storage_vg":
                 return disks.Groups.Any(g => g.Name == args["group"] && (!args.ContainsKey("extent") || g.ExtentMiB == Number("extent"))) && OnDisk();
@@ -417,6 +417,8 @@ public sealed partial class SimMachine
             case "rhcsa_storage_no_pv":
                 return !disks.Signatures.Any(s => s.Key.StartsWith(args["disk"], StringComparison.Ordinal) && s.Value.Type == "LVM2_member");
             case "rhcsa_storage_no_partition": return disks.FindDisk(args["disk"])?.Parts.Count == 0;
+            case "rhcsa_storage_disk_untouched":
+                return disks.FindDisk(args["disk"]) is { Table: "none", Parts.Count: 0 } && !disks.Signatures.ContainsKey(args["disk"]);
             case "rhcsa_storage_boots": return true;
             default: return false;
         }

@@ -125,4 +125,36 @@ public sealed class SimRhcsaServiceRunTests
         shell.Run("systemctl restart ledgerd");
         Said(shell, "cut -d' ' -f1 /var/lib/ledgerd.starts | sort | uniq -d").Should().NotBeEmpty();
     }
+
+    [Fact]
+    public void A_job_queued_from_a_folder_its_owner_may_not_enter_runs_nothing()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo useradd nora");
+        shell.Run("sudo systemctl enable --now atd");
+        shell.Run("cd");
+        shell.Run("echo id | sudo -u nora at 02:15");
+        Said(shell, "sudo at -c 1").Should().Contain("cd /home/student ||");
+
+        Said(shell, "echo id | sudo -iu nora at 02:15");
+        Said(shell, "sudo at -c 2").Should().Contain("cd /home/nora ||");
+        Said(shell, "sudo atq").Should().Contain("nora");
+    }
+
+    [Fact]
+    public void A_unit_enabled_with_runtime_is_off_again_after_a_restart()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine);
+        shell.Run("sudo systemctl disable --now atd");
+        Said(shell, "sudo systemctl enable --runtime --now atd").Should().Contain("/run/systemd/system/");
+        Said(shell, "systemctl is-enabled atd").Trim().Should().Be("enabled-runtime");
+
+        lab.Machine.Reboot();
+        SimCommands again = new(lab.Machine);
+        Said(again, "systemctl is-enabled atd").Trim().Should().Be("disabled");
+    }
 }

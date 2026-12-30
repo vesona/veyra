@@ -34,9 +34,10 @@ public static partial class RhcsaCatalog
         return type switch
         {
             "rhcsa_storage_gpt" => $"[ \"$(lsblk -dno PTTYPE /dev/{a["disk"]})\" = gpt ]",
+            // "filesystem" takes only the type Linux filesystem, "linux" also the one parted gives a FAT partition.
             "rhcsa_storage_partition" =>
                 $"lsblk -bnro SIZE,PARTTYPE,TYPE /dev/{a["disk"]} | {{ while read -r size kind what; do [ \"$what\" = part ] || continue; "
-                + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83) ;; *) continue;; esac; "
+                + $"case {a["type"]}:$kind in linux:ebd0a0a2-*|linux:0xb|linux:0xc|swap:0657fd6d-*|swap:0x82|lvm:e6d6d379-*|lvm:0x8e|linux:0fc63daf-*|linux:0x83|filesystem:0fc63daf-*|filesystem:0x83) ;; *) continue;; esac; "
                 + $"[ $size -ge $(({a["min"]} * 1048576)) ] && [ $size -le $(({a["max"]} * 1048576)) ] && exit 0; done; exit 1; }}",
             "rhcsa_storage_partition_count" => $"[ \"$(lsblk -nro TYPE /dev/{a["disk"]} | grep -c part)\" = {a["count"]} ]",
             // The extent size and the disk are each graded only where a task names them.
@@ -65,6 +66,8 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_no_vg" => $"! vgs {a["group"]} >/dev/null 2>&1",
             "rhcsa_storage_no_pv" => $"! pvs --noheadings -o pv_name 2>/dev/null | grep -q /dev/{a["disk"]}",
             "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
+            // Not even an empty partition table or a filesystem on the disk itself.
+            "rhcsa_storage_disk_untouched" => $"test -b /dev/{a["disk"]} && test -z \"$(lsblk -nro PTTYPE,FSTYPE /dev/{a["disk"]} | tr -d \"[:space:]\")\"",
             // A line with nofail or x-systemd.automount cannot stop a start, so its disk may be missing. findmnt reads only real files, not a pipe.
             "rhcsa_storage_boots" => "f=$(mktemp); awk \"\\$4 !~ /(^|,)(nofail|x-systemd.automount)(,|\\$)/\" /etc/fstab > $f; "
                 + "findmnt --verify --tab-file $f >/dev/null 2>&1; r=$?; rm -f $f; [ $r = 0 ] && ! systemctl is-active --quiet emergency.target",
