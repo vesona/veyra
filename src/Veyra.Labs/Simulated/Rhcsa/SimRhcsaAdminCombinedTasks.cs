@@ -77,8 +77,18 @@ public sealed partial class SimMachine
                     line = line[end..].TrimStart();
                 }
                 var before = TextLines(A("file")).Length;
-                RunAs(line, A("user"));
-                return TextLines(A("file")).Length > before;
+                // A line added to the report on serverb has to arrive.
+                const string mark = "veyra-mark";
+                var report = args.TryGetValue("from", out var there) ? Peers[PeerName].Files.GetValueOrDefault(there) : null;
+                var was = report?.Content;
+                if (report is not null) report.Content += mark + "\n";
+                // From the home folder, as cron does.
+                new SimCommands(this).Unattended(A("user")).Run(line, A("user"));
+                if (report is not null) report.Content = was!;
+                var arrived = !args.ContainsKey("from") || TextLines(A("file")).Contains(mark);
+                var grown = TextLines(A("file")).Length > before;
+                if (args.ContainsKey("from") && arrived) Files[A("file")].Content = Files[A("file")].Content.Replace(mark + "\n", "", StringComparison.Ordinal);
+                return grown && arrived;
             }
             case "rhcsa_combined_no_login":
                 return FindUser(A("user")) is { } person && (IsNoLoginShell(person.Shell)
@@ -89,6 +99,7 @@ public sealed partial class SimMachine
                 return FindUser(A("user")) is { } user && (user.Shell == "/bin/" + A("name") || user.Shell == "/usr/bin/" + A("name"));
             case "rhcsa_combined_backup":
             {
+                if (args.GetValueOrDefault("as") == "service" && UnitSettingsOf(A("unit")).GetValueOrDefault("User") != A("user")) return false;
                 Files.Remove(A("archive"));
                 RunService(A("unit"));
                 if (Plain(A("archive")) is not { IsDirectory: false } packed || packed.Owner != A("user")

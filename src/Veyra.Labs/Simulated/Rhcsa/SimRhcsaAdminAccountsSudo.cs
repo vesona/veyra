@@ -160,7 +160,7 @@ public sealed partial class SimMachine
         var uid = "#" + RhcsaId(user).ToString(CultureInfo.InvariantCulture);
         var users = new Dictionary<string, string[]>(StringComparer.Ordinal);
         var commands = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        var (grants, rules) = (new List<SudoGrant>(), 0);
+        var (grants, rules, open) = (new List<SudoGrant>(), 0, false);
         bool Names(string who) => who == "ALL" || who == user || who == uid || who.StartsWith('%') && groups.Contains(who[1..])
             || users.TryGetValue(who, out var members) && members.Any(m => m == user || m.StartsWith('%') && groups.Contains(m[1..]));
         foreach (var path in SudoFiles().Where(p => !WritableByAll(p)))
@@ -169,6 +169,9 @@ public sealed partial class SimMachine
             foreach (var (number, raw) in SudoLines(Text(path)))
             {
                 var line = raw.Trim();
+                // A default can switch the password question off, for everybody or for one user.
+                if (!bad.Contains(number) && line.StartsWith("Defaults", StringComparison.Ordinal) && line.EndsWith(" !authenticate", StringComparison.Ordinal)
+                    && (line[8] != ':' || Names(line[9..^14].Trim()))) open = true;
                 if (bad.Contains(number) || line.Length == 0 || line.StartsWith('#') || line.StartsWith('@') || line.StartsWith("Defaults", StringComparison.Ordinal)) continue;
                 if (SudoAlias().Match(line) is { Success: true } alias)
                 {
@@ -198,7 +201,7 @@ public sealed partial class SimMachine
                 }
             }
         }
-        return grants;
+        return open ? [.. grants.Select(g => g with { NoPassword = true })] : grants;
     }
 
     // /bin and /usr/bin are one folder, and so are /sbin and /usr/sbin.

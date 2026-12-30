@@ -351,7 +351,8 @@ public sealed partial class SimMachine
         if (type == "rhcsa_network_mounted") Automount(target + "/.");
         if (type == "rhcsa_network_mounted")
             return NetworkMounts().Any(m => m.Target == target && From(m.Source))
-                && (NfsFstab().Any(f => f.Target == target && From(f.Source)) || NfsUnits().Any(u => u.Target == target && From(u.Source) && IsUnitEnabled(u.Unit)));
+                && (NfsFstab().Any(f => f.Target == target && From(f.Source)) || args.GetValueOrDefault("by") == "any" && IsUnitEnabled("autofs.service")
+                    || args.GetValueOrDefault("by") != "fstab" && NfsUnits().Any(u => u.Target == target && From(u.Source) && IsUnitEnabled(u.Unit)));
         // After a restart nothing is mounted until it is used.
         if (!IsUnitEnabled("autofs.service") || NfsFstab().Any(f => f.Target == target) || NetworkMounts().Any(m => m.Target == target)) return false;
         Automount(target + "/.");

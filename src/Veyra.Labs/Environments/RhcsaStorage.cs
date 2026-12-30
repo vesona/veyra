@@ -20,10 +20,14 @@ public static partial class RhcsaCatalog
             $"mount {a["folder"]}",
             $"echo 'Keep this file. It was here before you started.' > {a["folder"]}/{a["file"]}"),
         "rhcsa_storage_bad_fstab" => Script(
+            $"cp /etc/fstab {FstabBefore}",
             $"mkdir -p {a["folder"]}",
             $"echo 'UUID={a["uuid"]} {a["folder"]} xfs defaults 0 0' >> /etc/fstab"),
         _ => null,
     };
+
+    /// <summary>The list of file systems as it was before a task put a bad line in it.</summary>
+    internal const string FstabBefore = "/var/lib/veyra-fstab";
 
     private static string? StorageCheck(string type, IReadOnlyDictionary<string, string> a)
     {
@@ -51,14 +55,19 @@ public static partial class RhcsaCatalog
                 + (a.TryGetValue("device", out var device) ? $" && [ \"$(readlink -f $(findmnt -no SOURCE {a["folder"]} | tail -n1))\" = \"$(readlink -f /dev/{device})\" ]" : "")
                 + (a.TryGetValue("on", out var disk) ? $" && findmnt -no SOURCE {a["folder"]} | grep -q ^/dev/{disk}" : "")
                 + $" && {line} >/dev/null"
+                // The number of a volume, as in /dev/dm-1, can be another one after the next start.
+                + $" && ! {line} | grep -q ^/dev/dm-"
                 + (a.TryGetValue("by", out var by) ? $" && {line} | grep -qE \"^({by.ToUpperInvariant()}=|/dev/disk/by-{by}/)\"" : "")
                 + (a.TryGetValue("label", out var label) ? $" && [ \"$(lsblk -no LABEL $(findmnt -no SOURCE {a["folder"]}))\" = {label} ]" : ""),
             "rhcsa_storage_fs_size" => $"[ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -ge {int.Parse(a["min"]) * 85 / 100} ]"
+                // A file system keeps some of its device for itself: up to 100 MiB and 2 in 100 may be missing.
+                + $" && [ $(( $(df -B1 --output=size {a["folder"]} | tail -1) * 100 / 98 + 104857600 )) -ge $(lsblk -bdno SIZE $(findmnt -no SOURCE {a["folder"]} | tail -n1)) ]"
                 + (a.TryGetValue("max", out var most) ? $" && [ \"$(df -BM --output=size {a["folder"]} | tail -1 | tr -dc 0-9)\" -le {most} ]" : ""),
             "rhcsa_storage_file" => $"grep -q \"^Keep this file\" {a["folder"]}/{a["file"]}",
             // lsblk names every device under the swap area, so a logical volume counts for the disk it lies on.
             "rhcsa_storage_swap" => Between("t=0; for n in $(swapon --show=NAME --noheadings); do lsblk -nslo NAME $n 2>/dev/null | grep -q ^vda && continue; "
                 + (a.TryGetValue("path", out var swapFile) ? $"[ $n = {swapFile} ] || continue; " : "")
+                + (a.GetValueOrDefault("part") == "yes" ? "[ \"$(lsblk -dno TYPE $n)\" = part ] || continue; " : "")
                 + (a.TryGetValue("on", out var holder) ? $"lsblk -nslo NAME $n 2>/dev/null | grep -q ^{holder} || continue; " : "")
                 + "t=$((t + $(swapon --show=NAME,SIZE --noheadings --bytes | awk -v n=$n \"\\$1 == n { print \\$2 }\"))); done; echo $t"),
             // The new swap of these tasks lies on a spare disk, so any other swap is the one that was there before.
@@ -71,8 +80,11 @@ public static partial class RhcsaCatalog
             "rhcsa_storage_no_partition" => $"! lsblk -nro TYPE /dev/{a["disk"]} | grep -q part",
             // Not even an empty partition table or a filesystem on the disk itself.
             "rhcsa_storage_disk_untouched" => $"test -b /dev/{a["disk"]} && test -z \"$(lsblk -nro PTTYPE,FSTYPE /dev/{a["disk"]} | tr -d \"[:space:]\")\"",
-            // A line with nofail or x-systemd.automount cannot stop a start, so its disk may be missing. findmnt reads only real files, not a pipe.
-            "rhcsa_storage_boots" => "f=$(mktemp); awk \"\\$4 !~ /(^|,)(nofail|x-systemd.automount)(,|\\$)/\" /etc/fstab > $f; "
+            // Every other line that was there, without having been made optional.
+            "rhcsa_storage_fstab_kept" => "awk \"\\$1 ~ /^#/ || NF < 3 || \\$2 == \\\"" + a["folder"] + "\\\" {next} {k = \\$2 ~ /^\\// ? \\$2 : \\$1} "
+                + $"FNR == NR {{had[k]=\\$4; next}} {{has[k]=\\$4}} END {{for (k in had) if (!(k in has) || has[k] ~ /nofail|noauto/ && had[k] !~ /nofail|noauto/) exit 1}}\" {FstabBefore} /etc/fstab",
+            // A line with nofail, noauto or x-systemd.automount cannot stop a start, so its disk may be missing. findmnt reads only real files, not a pipe.
+            "rhcsa_storage_boots" => "f=$(mktemp); awk \"\\$4 !~ /(^|,)(nofail|noauto|x-systemd.automount)(,|\\$)/\" /etc/fstab > $f; "
                 + "findmnt --verify --tab-file $f >/dev/null 2>&1; r=$?; rm -f $f; [ $r = 0 ] && ! systemctl is-active --quiet emergency.target",
             _ => null,
         };

@@ -99,7 +99,7 @@ public static partial class RhcsaCatalog
             // Written to since the last start, so an old file that is only left there does not count.
             "rhcsa_system_journal_persistent" => "test -n \"$(find /var/log/journal -name system.journal -newermt \"$(uptime -s)\" 2>/dev/null)\"",
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.
-            "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -F {path} | "
+            "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -E \"{path}([^[:alnum:]_.-]|$)\" | grep -vE \"echo[[:space:]]+[^;&|]*{path}\" | "
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
             "rhcsa_system_cron_line" => $"{(Arg("runs") == "yes" ? "systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && " : "")}{tables} | " + (Arg("minute").Length > 0 ? $"grep -F {path} | {CronTimes(Arg("minute"), Arg("hour"), Arg("days"))}" : $"grep -qF {path}"),
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
@@ -164,8 +164,8 @@ public static partial class RhcsaCatalog
         + EnabledTimer
         + $"systemctl show $s -p ExecStart --value | grep -qF {path} || continue; "
         + (user == "root" ? "case \"$(systemctl show $s -p User --value)\" in \"\"|root) ;; *) continue;; esac; " : "")
-        + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -q \"OnUnitActiveUSec={Span(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))} ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
+        + $"m=$(systemctl show $t -p TimersMonotonic --value); echo \"$m\" | grep -qE \"OnUnit(Active|Inactive)USec={Span(int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture))} ;\" && echo \"$m\" | grep -qE \"On(Boot|Active|Startup)USec\" && exit 0; "
         + "for c in $(systemctl show $t -p TimersCalendar --value | sed -n \"s/.*OnCalendar=\\(.*\\) ; next.*/\\1/p\" | tr \" \" \"~\"); do "
-        + "test \"$(TZ=UTC systemd-analyze calendar --iterations=" + Math.Max(40, 11520 / int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture)) + " \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iteration #[0-9]*\\): \\(.*\\)/\\2/p\" | "
+        + "test \"$(TZ=UTC systemd-analyze calendar --iterations=" + Math.Max(40, 11520 / int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture)) + " \"$(echo $c | tr \"~\" \" \")\" | sed -n \"s/.*\\(Next elapse\\|Iter[a-z.]* #[0-9]*\\): \\(.*\\)/\\2/p\" | "
         + "date -f - +%s | awk \"NR>1 {print \\$1-p} {p=\\$1}\" | sort -u)\" = $((" + minutes + "*60)) && exit 0; done; done; exit 1 )";
 }

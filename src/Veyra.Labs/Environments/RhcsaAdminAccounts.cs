@@ -34,7 +34,9 @@ public static partial class RhcsaCatalog
     private static string NoPassword(string user, string command) =>
         $"sudo -l -U {user} | awk -v cmd=\"{command}\" -v usr=/usr \"/^    [(]/ {{ sub(/^    [(][^)]*[)] /, x); free=0; n=split(\\$0, a, /, /); "
         + "for (i=1;i<=n;i++) { c=a[i]; while (match(c, /^[A-Z_]+: /)) { t=substr(c,1,RLENGTH); if (t ~ /^NOPASSWD/) free=1; else if (t ~ /^PASSWD/) free=0; c=substr(c,RLENGTH+1) } "
-        + "no=sub(/^!/, x, c); if (c ~ /^\\/s?bin\\//) c=usr c; if (c==cmd || c ~ /^ALL$/) { last=free; denied=no; hit=1 } } } END { exit !(hit && last && !denied) }\"";
+        + "no=sub(/^!/, x, c); if (c ~ /^\\/s?bin\\//) c=usr c; if (c==cmd || c ~ /^ALL$/) { last=free; denied=no; hit=1 } } } "
+        // A default for this user can switch the question off as well.
+        + "/!authenticate/ { open=1 } END { exit !(hit && (last || open) && !denied) }\"";
 
     // Whether the stored hash is that of the password, asked of the system's own crypt.
     private static string HasPassword(string user, string password) =>
@@ -96,6 +98,8 @@ public static partial class RhcsaCatalog
                 if (Or("command") is null) return $"id {A("user")} >/dev/null && sudo -l -U {A("user")} | grep -q \"is not allowed to run sudo\"";
                 var list = $"sudo -l -U {A("user")}";
                 var allowed = $"{list} {Spaced(A("command"))} >/dev/null 2>&1";
+                // "ALL" stands for every command, so sudo cannot be asked about it by name.
+                if (A("command") == "ALL") return NoPassword(A("user"), "ALL");
                 return Or("allowed") == "no" ? $"id {A("user")} >/dev/null && ! {allowed}"
                     : allowed + Or("nopasswd") switch { "yes" => $" && {NoPassword(A("user"), Spaced(A("command")))}", "no" => $" && ! {NoPassword(A("user"), Spaced(A("command")))}", _ => "" };
             }

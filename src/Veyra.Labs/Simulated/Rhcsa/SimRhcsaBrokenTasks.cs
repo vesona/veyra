@@ -60,12 +60,12 @@ public sealed partial class SimMachine
             case RhcsaCatalog.AccountsMade:
                 if (!Runnable(script)) return false;
                 // People and groups the script has not seen, twice: the second time everybody exists.
-                Put("/var/tmp/crew", "newkim:crew9\nstudent:crew9\nnewlou:deck9\n");
+                Put("/var/tmp/crew", "newkim:crew9\nstudent:crew9\nnewmax:crew9\nnewlou:deck9");
                 string[] Try() => [.. RunAs($"{script} /var/tmp/crew", "root").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())];
                 bool In(string user, string group) => RunAs($"id -nG {user}", "root").Output.Split([' ', '\n']).Contains(group);
-                return Try().SequenceEqual(["newkim: created", "student: exists", "newlou: created"])
-                    && Try().SequenceEqual(["newkim: exists", "student: exists", "newlou: exists"])
-                    && In("newkim", "crew9") && RunAs("id -gn newkim", "root").Output.Trim() != "crew9" && In("newlou", "deck9") && !In("student", "crew9");
+                return Try().SequenceEqual(["newkim: created", "student: exists", "newmax: created", "newlou: created"])
+                    && Try().SequenceEqual(["newkim: exists", "student: exists", "newmax: exists", "newlou: exists"])
+                    && In("newkim", "crew9") && RunAs("id -gn newkim", "root").Output.Trim() != "crew9" && In("newmax", "crew9") && In("newlou", "deck9") && !In("student", "crew9");
             case RhcsaCatalog.AccountsUsage:
                 return Runnable(script) && RunAs(script, "root") is { Code: 2 } usage && usage.Output.Trim().Length == 0
                     && usage.Error.Contains("usage: make-accounts FILE", StringComparison.OrdinalIgnoreCase);

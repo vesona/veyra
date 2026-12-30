@@ -197,7 +197,7 @@ public static partial class RhcsaCatalog
                 cd /srv/projects && test -f atlas/plan.txt && test -f atlas/build/release.sh && test -f atlas/build/output.bin && test -f borealis/data/samples.csv && test -f borealis/data/readme.txt
                 """,
             ArchiveHolds => """
-                {kind} -t {path} 2>/dev/null && l=$(tar -tf {path}) && for f in $(find {source} -type f ! -name "*_key"); do r=${f#{source}/}; echo "$l" | grep -q "$r\$" || exit 1; done
+                {kind} -t {path} 2>/dev/null && l=$(tar -tf {path}) && test -n "$(find {source} -type f)" && for f in $(find {source} -type f ! -name "*_key"); do r=${f#{source}/}; echo "$l" | grep -q "$r\$" || exit 1; done
                 """,
             Restored => """
                 test "$(find /root/restore -type f | wc -l)" = 1 && f=$(find /root/restore -name settings.ini) && test -n "$f" && test "$(cat "$f")" = "$(printf "%s\n" "[release]" version=4.0 cache=/var/cache/webshop)"

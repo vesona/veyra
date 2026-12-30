@@ -357,6 +357,7 @@ public sealed partial class SimMachine
                 return true;
             // A line in fstab for a device that is not there, then a restart: the machine comes up in emergency mode.
             case "rhcsa_storage_bad_fstab":
+                Put(RhcsaCatalog.FstabBefore, Text("/etc/fstab"));
                 Put(a["folder"] + "/.keep", "");
                 Files.Remove(a["folder"] + "/.keep");
                 Append("/etc/fstab", $"UUID={a["uuid"]} {a["folder"]} xfs defaults 0 0\n");
@@ -400,16 +401,17 @@ public sealed partial class SimMachine
                 if (args.TryGetValue("device", out var wanted) && mounted.Device != wanted) return false;
                 if (args.TryGetValue("on", out var disk) && !mounted.Device.StartsWith(disk, StringComparison.Ordinal)) return false;
                 var line = FstabEntries().LastOrDefault(e => e.Folder == args["folder"]);
-                return line is not null && (!args.TryGetValue("by", out var by) || line.Spec.StartsWith(by.ToUpperInvariant() + "=", StringComparison.Ordinal) || line.Spec.StartsWith($"/dev/disk/by-{by}/", StringComparison.Ordinal))
+                return line is not null && !line.Spec.StartsWith("/dev/dm-", StringComparison.Ordinal) && (!args.TryGetValue("by", out var by) || line.Spec.StartsWith(by.ToUpperInvariant() + "=", StringComparison.Ordinal) || line.Spec.StartsWith($"/dev/disk/by-{by}/", StringComparison.Ordinal))
                     && (!args.TryGetValue("label", out var label) || disks.Signatures.GetValueOrDefault(mounted.Device)?.Label == label);
             // The filesystem itself, not only the volume under it, is at least this large.
             case "rhcsa_storage_fs_size":
-                return mounted.Device is not null && disks.Signatures.GetValueOrDefault(mounted.Device) is { } grown && grown.SizeMiB >= Number("min") && (!args.ContainsKey("max") || grown.SizeMiB <= Number("max"));
+                return mounted.Device is not null && disks.Signatures.GetValueOrDefault(mounted.Device) is { } grown && grown.SizeMiB >= Number("min")
+                    && (disks.FindLv(mounted.Device) is not var (inside, under) || grown.SizeMiB >= under.Extents * inside.ExtentMiB * 98 / 100 - 36) && (!args.ContainsKey("max") || grown.SizeMiB <= Number("max"));
             case "rhcsa_storage_file":
                 return Files.GetValueOrDefault($"{args["folder"]}/{args["file"]}")?.Content.StartsWith("Keep this file", StringComparison.Ordinal) ?? false;
             // Swap on the spare disks that is in use after a restart.
             case "rhcsa_storage_swap":
-                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("path", out var swapFile) || d == swapFile) && (!args.TryGetValue("on", out var holder) || LiesOn(disks.Short(d), holder))).Sum(d => SwapBytes(disks, d)));
+                return Between(ActiveSwap().Where(d => d != SystemSwap && (!args.TryGetValue("path", out var swapFile) || d == swapFile) && (args.GetValueOrDefault("part") != "yes" || disks.FindPart(disks.Short(d)) is not null) && (!args.TryGetValue("on", out var holder) || LiesOn(disks.Short(d), holder))).Sum(d => SwapBytes(disks, d)));
             case "rhcsa_storage_swap_kept": return ActiveSwap().Contains(SystemSwap);
             case "rhcsa_storage_no_mount":
                 return mounted.Device is null && FstabEntries().All(e => e.Folder != args["folder"]);
@@ -420,6 +422,13 @@ public sealed partial class SimMachine
             case "rhcsa_storage_disk_untouched":
                 return disks.FindDisk(args["disk"]) is { Table: "none", Parts.Count: 0 } && !disks.Signatures.ContainsKey(args["disk"]);
             case "rhcsa_storage_boots": return true;
+            // Every other line that was there, without having been made optional.
+            case "rhcsa_storage_fstab_kept":
+                static bool Optional(string options) => options.Split(',').Any(o => o is "nofail" or "noauto");
+                static string Place(FstabEntry e) => e.Folder.StartsWith('/') ? e.Folder : e.Spec;
+                var now = FstabEntries().ToList();
+                return ReadFstab(Text(RhcsaCatalog.FstabBefore)).Where(e => e.Folder != args["folder"])
+                    .All(had => now.LastOrDefault(e => Place(e) == Place(had)) is { } has && (!Optional(has.Options) || Optional(had.Options)));
             default: return false;
         }
     }

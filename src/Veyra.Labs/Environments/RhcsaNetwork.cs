@@ -60,16 +60,22 @@ public static partial class RhcsaCatalog
         "rhcsa_network_search" => $"grep ^search /etc/resolv.conf | grep -qw {args["domain"]}" + InProfileOf(args, "dns-search", "domain"),
         "rhcsa_network_only_address" => $"test \"$(ip -o -4 addr show dev {args["device"]} | awk \"{{ print \\$4 }}\")\" = {args["address"]}",
         "rhcsa_network_hostname" => $"test \"$(cat /etc/hostname)\" = {args["name"]}",
-        "rhcsa_network_resolves" => $"[ \"$(getent ahosts {args["name"]} | awk \"NR==1 {{print \\$1}}\")\" = {args["address"]} ]",
+        "rhcsa_network_resolves" => $"[ \"$(getent ahosts {args["name"]} | awk \"NR==1 {{print \\$1}}\")\" = {args["address"]} ]"
+            // With "only", no line of /etc/hosts may still give the name another address.
+            + (args.ContainsKey("only") ? $" && ! grep -E \"^[^#]*[[:space:]]{args["name"]}([[:space:]]|$)\" /etc/hosts | grep -qv \"^[[:space:]]*{args["address"].Replace(".", "[.]")}[[:space:]]\"" : ""),
         "rhcsa_network_profile_untouched" => $"nmcli -g ipv4.addresses con show {args["name"]} | grep -qw {args["address"]}",
-        "rhcsa_network_firewall_running" => "systemctl is-active -q firewalld && systemctl is-enabled -q firewalld",
+        "rhcsa_network_firewall_running" => $"systemctl is-active -q firewalld && systemctl is-enabled -q firewalld && {FirewallGuards}",
         // The firewall is asked what it would do with each way in; rich rules are matched as written.
         "rhcsa_network_firewall_open" => Firewall(args, "open"),
         "rhcsa_network_firewall_closed" => $"systemctl is-active -q firewalld && {Firewall(args, "closed")}",
         "rhcsa_network_web" =>
-            $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/{args.GetValueOrDefault("file", "")} | grep -q {args.GetValueOrDefault("page", "")}",
+            $"{OnPeer} curl -sf -m 5 http://servera:{args.GetValueOrDefault("port", "80")}/{args.GetValueOrDefault("file", "")} | grep -q {args.GetValueOrDefault("page", "")}"
+            // A server that was to move must have left its old port.
+            + (args.TryGetValue("closed", out var old) ? $" && ! ss -Htln \"sport = :{old}\" | grep -q ." : ""),
         "rhcsa_network_key_login" =>
-            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true\""
+            $"runuser -l {args["user"]} -c \"ssh -o BatchMode=yes -o PasswordAuthentication=no {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true"
+            // With "named", the key may have a name of its own, which the script then gives.
+            + (args.ContainsKey("named") ? $" || {{ for k in .ssh/*.pub; do ssh -o BatchMode=yes -o PasswordAuthentication=no -i \\${{k%.pub}} {args["to"]}@{args.GetValueOrDefault("host", "serverb")} true && exit 0; done; exit 1; }}" : "") + "\""
             // With "strict", sshd must still refuse key files that others can change.
             + (args.ContainsKey("strict") ? $" && {OnPeer} sshd -T | grep -qx \"strictmodes yes\"" : ""),
         "rhcsa_network_remote_has" => $"{OnPeer} \"grep -q \\\"{args.GetValueOrDefault("text", "")}\\\" {args["path"]}\"",
@@ -77,7 +83,10 @@ public static partial class RhcsaCatalog
         // Looking in the folder first starts a mount that waits to be used.
         "rhcsa_network_mounted" =>
             $"ls {args["target"]}/. >/dev/null 2>&1; findmnt -n -t nfs,nfs4 -o SOURCE {args["target"]} | grep -q \":{args["source"].Split(':')[^1]}/*$\""
-            + $" && {{ grep -v ^# /etc/fstab | grep -qw {args["target"]} || systemctl is-enabled -q $(systemd-escape -p --suffix=mount {args["target"]}); }}",
+            // "by=fstab" is for a ticket that names the file, "by=any" for one that leaves autofs open too.
+            + (args.GetValueOrDefault("by") == "fstab" ? $" && grep -v ^# /etc/fstab | grep -qw {args["target"]}"
+                : $" && {{ grep -v ^# /etc/fstab | grep -qw {args["target"]} || systemctl is-enabled -q $(systemd-escape -p --suffix=mount {args["target"]})"
+                    + (args.GetValueOrDefault("by") == "any" ? " || systemctl is-enabled -q autofs" : "") + "; }"),
         // The folders may be closed to root, as server exports usually are, so only the mount itself is judged.
         "rhcsa_network_automounted" =>
             // autofs itself must wait at the path or above it; systemd can mount on use as well, under the name systemd-1.
@@ -93,6 +102,9 @@ public static partial class RhcsaCatalog
         args.TryGetValue("device", out var device)
             ? $" && nmcli -e no -g ipv4.{setting},ipv6.{setting} con show \"$(nmcli -g GENERAL.CONNECTION device show {device})\" | grep -qw {args[value]}"
             : "";
+
+    // A zone that takes everything would open the asked port as well. Nobody asks for port 7, so it has to stay closed.
+    private static string FirewallGuards => Firewall(new Dictionary<string, string> { ["port"] = "7" }, "closed");
 
     /// <summary>
     /// Asks the firewall about each of the ports for each of the addresses (both may be lists with commas). With "open"

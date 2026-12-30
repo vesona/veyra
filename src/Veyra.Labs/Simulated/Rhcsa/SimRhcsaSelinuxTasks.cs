@@ -53,7 +53,9 @@ public sealed partial class SimMachine
         switch (type)
         {
             case "rhcsa_selinux_mode":
-                return SelinuxEnforcing == (Arg("mode") == "enforcing") && SelinuxConfigMode == Arg("mode");
+                return SelinuxEnforcing == (Arg("mode") == "enforcing") && SelinuxConfigMode == Arg("mode")
+                    && (args.GetValueOrDefault("kernel") != "yes" || !Text(KernelCmdline).Contains("enforcing=0", StringComparison.Ordinal)
+                        && !GrubValue("GRUB_CMDLINE_LINUX").Contains("enforcing=0", StringComparison.Ordinal) && EntryPaths().All(p => !HasArg(p, "enforcing=0")));
             case "rhcsa_selinux_page":
                 // As it is now, and after a relabel: chcon alone does not survive one. Both on a copy, since a check only reads.
                 var copy = new SimMachine(Clock);
@@ -67,19 +69,19 @@ public sealed partial class SimMachine
                     .Output.Contains(mark, StringComparison.Ordinal);
                 if (!Served()) return false;
                 foreach (var (path, _) in copy.Under(Arg("root")).ToList()) copy.Restore(path);
-                return Served();
+                return Served() && PortType(int.Parse(Arg("port"))) is "http_port_t" or "http_cache_port_t";
             case "rhcsa_selinux_type":
                 return Files.ContainsKey(Arg("path")) && TypeOf(Arg("path")) == Arg("type") && ExpectedType(Arg("path")) == Arg("type");
             case "rhcsa_selinux_port":
                 return Arg("type").Split(',').Contains(PortType(int.Parse(Arg("port")), Arg("proto")));
             case "rhcsa_selinux_sshd":
-                return Listens("sshd", int.Parse(Arg("port")));
+                return Listens("sshd", int.Parse(Arg("port"))) && PortType(int.Parse(Arg("port"))) == "ssh_port_t";
             case "rhcsa_selinux_unit":
                 return IsUnitEnabled(Arg("unit") + ".service") && IsUnitActive(Arg("unit") + ".service");
             case "rhcsa_selinux_boolean":
                 return BooleanOn(Arg("name")) == (Arg("value") == "on");
             case "rhcsa_selinux_firewall":
-                return FirewallOpens(int.Parse(Arg("port")));
+                return IsUnitActive("firewalld.service") && FirewallLets("172.25.250.11", int.Parse(Arg("port"))) && FirewallGuards;
             case "rhcsa_selinux_answer":
                 var wanted = args.ContainsKey("process") ? Arg("process") + "_t" : TypeOf(Arg("of"));
                 return Files.GetValueOrDefault(Arg("file"))?.Content.Trim() == wanted;

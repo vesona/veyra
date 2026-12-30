@@ -231,6 +231,9 @@ public sealed partial class SimMachine
     internal bool FirewallOpens(int port, string proto = "tcp") => IsUnitEnabled("firewalld.service")
         ? FirewallLets("172.25.250.11", port, proto, permanent: true) : true;
 
+    // Nobody asks for port 7: a firewall that lets it in lets everything in.
+    private bool FirewallGuards => !FirewallLets("172.25.250.11", 7);
+
     private bool ApplyFirewallTask(StepSpec step)
     {
         if (step.Op != "rhcsa_network_zone") return false;
@@ -246,7 +249,7 @@ public sealed partial class SimMachine
     private bool? FirewallHolds(string type, IReadOnlyDictionary<string, string> args)
     {
         if (!type.StartsWith("rhcsa_network_firewall", StringComparison.Ordinal)) return null;
-        if (type == "rhcsa_network_firewall_running") return IsUnitActive("firewalld.service") && IsUnitEnabled("firewalld.service");
+        if (type == "rhcsa_network_firewall_running") return IsUnitActive("firewalld.service") && IsUnitEnabled("firewalld.service") && FirewallGuards;
         if (!IsUnitActive("firewalld.service")) return false;
         // Both may be lists: every port is tried from every address.
         var answers = args.GetValueOrDefault("from", "172.25.250.11").Split(',').SelectMany(from => args["port"].Split(',').Select(port =>

@@ -377,7 +377,9 @@ public sealed partial class SimMachine
         "rhcsa_network_only_address" => AddressesOn(args["device"]).Where(a => !a.Contains(':')).ToList() is [var only] && SameAddress(only, args["address"]),
         "rhcsa_network_connection" => ActiveOn(args["device"])?.GetValueOrDefault("connection.id") == args["name"],
         "rhcsa_network_hostname" => Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() == args["name"],
-        "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"],
+        "rhcsa_network_resolves" => Lookup(args["name"])?.Address == args["address"]
+            && (!args.ContainsKey("only") || Text("/etc/hosts").Split('\n').Select(l => l.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+                .All(words => !words.Skip(1).Contains(args["name"]) || words[0] == args["address"])),
         "rhcsa_network_profile_untouched" => Profile(args["name"]) is { } p && Listed(p.GetValueOrDefault("ipv4.addresses")).Contains(args["address"]),
         _ => FirewallHolds(type, args) ?? SshHolds(type, args) ?? WebHolds(type, args) ?? ShareHolds(type, args),
     };

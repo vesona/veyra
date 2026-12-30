@@ -46,11 +46,11 @@ public static partial class RhcsaCatalog
     internal static string FstabLine(IReadOnlyDictionary<string, string> args) =>
         $"{args["spec"]} {args["folder"]} {args["fs"]} {args["options"]} 0 0";
 
-    // Tries the script on people and groups it has not seen, twice: the second time everybody exists.
+    // Tries the script on people and groups it has not seen, one group already there and no line end after the last, twice: the second time everybody exists.
     private static string? BrokenCheck(string type, IReadOnlyDictionary<string, string> args) => type switch
     {
         AccountsMade => """
-            s=/usr/local/bin/make-accounts; test -x $s && printf "%s\n" newkim:crew9 student:crew9 newlou:deck9 > /var/tmp/crew && one=$($s /var/tmp/crew 2>/dev/null); two=$($s /var/tmp/crew 2>/dev/null); kim=$(id -nG newkim 2>/dev/null); lou=$(id -nG newlou 2>/dev/null); old=$(id -nG student); first=$(id -gn newkim 2>/dev/null); userdel -r newkim >/dev/null 2>&1; userdel -r newlou >/dev/null 2>&1; groupdel crew9 2>/dev/null; groupdel deck9 2>/dev/null; test "$one" = "$(printf "%s\n" "newkim: created" "student: exists" "newlou: created")" && test "$two" = "$(printf "%s\n" "newkim: exists" "student: exists" "newlou: exists")" && echo " $kim " | grep -q " crew9 " && test "$first" != crew9 && echo " $lou " | grep -q " deck9 " && ! echo " $old " | grep -q " crew9 "
+            s=/usr/local/bin/make-accounts; test -x $s && printf "%s\n" newkim:crew9 student:crew9 newmax:crew9 newlou:deck9 > /var/tmp/crew && truncate -s -1 /var/tmp/crew && one=$($s /var/tmp/crew 2>/dev/null); two=$($s /var/tmp/crew 2>/dev/null); kim=$(id -nG newkim 2>/dev/null); max=$(id -nG newmax 2>/dev/null); lou=$(id -nG newlou 2>/dev/null); old=$(id -nG student); first=$(id -gn newkim 2>/dev/null); userdel -r newkim >/dev/null 2>&1; userdel -r newmax >/dev/null 2>&1; userdel -r newlou >/dev/null 2>&1; rm -f /var/tmp/crew; groupdel crew9 2>/dev/null; groupdel deck9 2>/dev/null; test "$one" = "$(printf "%s\n" "newkim: created" "student: exists" "newmax: created" "newlou: created")" && test "$two" = "$(printf "%s\n" "newkim: exists" "student: exists" "newmax: exists" "newlou: exists")" && echo " $kim " | grep -q " crew9 " && echo " $max " | grep -q " crew9 " && test "$first" != crew9 && echo " $lou " | grep -q " deck9 " && ! echo " $old " | grep -q " crew9 "
             """,
         AccountsUsage => """
             out=$(/usr/local/bin/make-accounts 2>/dev/null </dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/make-accounts 2>&1 >/dev/null </dev/null | grep -qi "usage: make-accounts FILE"

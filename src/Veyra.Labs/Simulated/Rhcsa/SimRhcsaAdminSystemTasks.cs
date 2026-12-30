@@ -126,7 +126,12 @@ public sealed partial class SimMachine
 
     // Every line for this program together must give exactly these times of day, on exactly these days.
     private bool CronMatches(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on) =>
-        IsUnitActive("crond.service") && IsUnitEnabled("crond.service") && LinesGive(user, path, minutes, hours, on);
+        IsUnitActive("crond.service") && IsUnitEnabled("crond.service") && CronStarts(user, path) && LinesGive(user, path, minutes, hours, on);
+
+    // The program itself, not one whose name only begins like it, and not its name printed.
+    private bool CronStarts(string user, string path) => CronLines().Where(l => l.User == user && l.Line.Contains(path, StringComparison.Ordinal))
+        .All(l => System.Text.RegularExpressions.Regex.IsMatch(l.Line, System.Text.RegularExpressions.Regex.Escape(path) + @"([^\w.-]|$)")
+            && !System.Text.RegularExpressions.Regex.IsMatch(l.Line, @"echo\s+[^;&|]*" + System.Text.RegularExpressions.Regex.Escape(path)));
 
     private bool LinesGive(string user, string path, int[] minutes, int[] hours, Func<DateTime, bool> on)
     {
@@ -168,7 +173,7 @@ public sealed partial class SimMachine
         var every = TimeSpan.FromMinutes(minutes);
         // Counted from the last run, it needs something to set it off the first time.
         if (calendar.Count == 0)
-            return monotonic.GetValueOrDefault("OnUnitActiveSec") == every
+            return (monotonic.GetValueOrDefault("OnUnitActiveSec") == every || monotonic.GetValueOrDefault("OnUnitInactiveSec") == every)
                 && (monotonic.ContainsKey("OnBootSec") || monotonic.ContainsKey("OnActiveSec") || monotonic.ContainsKey("OnStartupSec"));
         if (monotonic.Count > 0 || !calendar.All(c => c.EveryDay)) return false;
         var times = calendar.SelectMany(c => c.TimesOfDay()).Distinct().Order().ToList();

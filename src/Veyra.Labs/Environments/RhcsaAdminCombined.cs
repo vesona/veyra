@@ -49,7 +49,9 @@ public static partial class RhcsaCatalog
                 var exact = args.GetValueOrDefault("mode") is { } mode ? $"&& test $m = {mode} " : "";
                 return $"test -d {path} && test \"$(stat -c \"%U %G\" {path})\" = \"root {group}\" && test -g {path} && m=$(stat -c %a {path}) {exact}"
                     + $"&& test $((0$m & 7)) = 0 && test $((0$m & 070)) = 56 && rm -f {path}/.veyra-check && runuser -u {A("member")} -- touch {path}/.veyra-check "
-                    + $"&& test \"$(stat -c %G {path}/.veyra-check)\" = {group}; r=$?; rm -f {path}/.veyra-check; test $r = 0";
+                    + $"&& test \"$(stat -c %G {path}/.veyra-check)\" = {group}; r=$?; rm -f {path}/.veyra-check; test $r = 0"
+                    // The mode does not show who else was let in by an access control list.
+                    + $" && ! getfacl -cp {path} 2>/dev/null | grep -E \"^(user|group):[^:]+:\" | grep -qv \"^group:{group}:\"";
             case "rhcsa_combined_private":
                 return $"test -d {A("path")} && test \"$(stat -c %U {A("path")})\" = {A("owner")} && m=$(stat -c %a {A("path")}) && test $((0$m & 077)) = 0 && test $((0$m & 0700)) = 448";
             case "rhcsa_combined_not_world_writable":
@@ -59,10 +61,13 @@ public static partial class RhcsaCatalog
             case "rhcsa_combined_no_jobs":
                 return $"! {Jobs(A("user"))} | grep -q . && ! atq | awk \"\\$NF == \\\"{A("user")}\\\"\" | grep -q .";
             case "rhcsa_combined_cron_runs":
-                // The command cron would run is run as the account, and the file has to grow.
+                // The command cron would run is run as the account, from its home as cron does, and the file has to grow.
+                // With "from", a line added to that file on serverb has to arrive in it.
                 var (user, file) = (A("user"), A("file"));
-                return $"c=$({Jobs(user)} | grep -F {A("path")} | head -n1 | awk \"{{if (\\$2 ~ /^@/) \\$1=\\$2=\\\"\\\"; else \\$1=\\$2=\\$3=\\$4=\\$5=\\$6=\\\"\\\"; print}}\"); "
-                    + $"test -n \"$c\" && n=$(cat {file} 2>/dev/null | wc -l) && runuser -u {user} -- /bin/sh -c \"$c\" >/dev/null 2>&1; test -n \"$c\" && test \"$(cat {file} 2>/dev/null | wc -l)\" -gt \"$n\"";
+                var (before, arrived) = args.TryGetValue("from", out var report)
+                    ? ($"m=veyra-mark-$$; {OnPeer} \"echo $m >> {report}\"; ", $"; grep -q $m {file} 2>/dev/null; r=$?; {OnPeer} \"sed -i /$m/d {report}\"; sed -i /$m/d {file}; test $r = 0") : ("", "");
+                return before + $"c=$({Jobs(user)} | grep -F {A("path")} | head -n1 | awk \"{{if (\\$2 ~ /^@/) \\$1=\\$2=\\\"\\\"; else \\$1=\\$2=\\$3=\\$4=\\$5=\\$6=\\\"\\\"; print}}\"); "
+                    + $"test -n \"$c\" && n=$(cat {file} 2>/dev/null | wc -l) && runuser -u {user} -- /bin/sh -c \"cd; $c\" >/dev/null 2>&1 </dev/null; test -n \"$c\" && test \"$(cat {file} 2>/dev/null | wc -l)\" -gt \"$n\"" + arrived;
             case "rhcsa_combined_no_login":
                 return $"e=$(getent shadow {A("user")} | cut -d: -f8); getent passwd {A("user")} >/dev/null && {{ "
                     + (args.GetValueOrDefault("key") == "yes" ? "" : $"getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || ")
@@ -71,15 +76,16 @@ public static partial class RhcsaCatalog
                 return $"getent passwd {A("user")} | cut -d: -f7 | grep -Eq \"^(/usr)?/bin/{A("name")}$\"";
             case "rhcsa_combined_backup":
                 var (archive, source) = (A("archive"), A("source"));
-                return $"rm -f {archive}; " + Restart(A("unit")) + $"; test \"$(stat -c %U {archive} 2>/dev/null)\" = {A("user")} && l=$(tar -tzf {archive}) "
-                    + $"&& for f in $(find {source} -type f); do r=${{f#{source}/}}; echo \"$l\" | grep -q \"$r$\" || exit 1; done";
+                // "as=service": the unit itself names the account.
+                return (args.GetValueOrDefault("as") == "service" ? $"test \"$(systemctl show {A("unit")} -p User --value)\" = {A("user")} && " : "") + $"{{ rm -f {archive}; " + Restart(A("unit")) + $"; test \"$(stat -c %U {archive} 2>/dev/null)\" = {A("user")} && l=$(tar -tzf {archive}) "
+                    + $"&& for f in $(find {source} -type f); do r=${{f#{source}/}}; echo \"$l\" | grep -q \"$r$\" || exit 1; done; }}";
             case "rhcsa_combined_logs":
                 return "since=$(date \"+%Y-%m-%d %H:%M:%S\"); " + Restart(A("unit"))
                     + $"; journalctl --sync; journalctl --since \"$since\" | grep -qF -- \"{A("text")}\"";
             case "rhcsa_combined_daily":
                 // A day counted from the last run is written "1d" by systemctl, not in minutes.
                 var every = TimerCheck(A("path"), 1440.ToString(CultureInfo.InvariantCulture));
-                return $"{every} || {every.Replace("OnUnitActiveUSec=1440min ;", "OnUnitActiveUSec=1d ;", StringComparison.Ordinal)}";
+                return $"{every} || {every.Replace("USec=1440min ;", "USec=1d ;", StringComparison.Ordinal)}";
             default:
                 return null;
         }
