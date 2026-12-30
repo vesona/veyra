@@ -252,11 +252,12 @@ public sealed partial class SimMachine
         return mask;
     }
 
+    internal int LoginDefsUmask() => LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
+
     /// <summary>The umask a login shell of this user starts with: login.defs, then the files the shell reads.</summary>
     internal int LoginUmask(string user, string? from = null)
     {
-        var mask = LoginDef("UMASK") is { } set && ParseUmask(set, Octal("022")) is { } parsed ? parsed : Octal("022");
-        mask = Sourced("/etc/profile", mask);
+        var mask = Sourced("/etc/profile", LoginDefsUmask());
         foreach (var path in Files.Keys.Where(p => p.StartsWith("/etc/profile.d/", StringComparison.Ordinal) && (p.EndsWith(".sh", StringComparison.Ordinal) || p.EndsWith("/sh.local", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal).ToList())
             mask = Sourced(path, mask);

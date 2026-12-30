@@ -362,6 +362,8 @@ public sealed partial class SimCommands
             foreach (var group in machine.RhcsaGroups().Where(g => g.Members.Contains(name)).ToList())
                 machine.SaveGroup(group with { Members = [.. group.Members.Select(m => m == name ? next.Name : m)] });
             Reown(name, next.Name);
+            // The mailbox takes the new name too. The home folder does not.
+            if (machine.Files.Remove("/var/spool/mail/" + name, out var box)) machine.Files["/var/spool/mail/" + next.Name] = box;
         }
         if (next.Uid != account.Uid)
         {

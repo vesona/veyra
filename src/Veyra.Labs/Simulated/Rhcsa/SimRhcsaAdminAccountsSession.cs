@@ -102,8 +102,8 @@ public sealed partial class SimCommands
         var home = account.Home;
         var homeThere = machine.Files.TryGetValue(home, out var folder) && folder.IsDirectory;
         if (login && !homeThere) warning = $"su: warning: cannot change directory to {home}: No such file or directory\n";
-        // A login reads the files afresh; without "-" the mask comes along, and only .bashrc adds to it.
-        var mask = login ? machine.LoginUmask(account.Name) : machine.HomeUmask(account.Name, Umask(from), login: false);
+        // Both kinds start from login.defs, which PAM reads for su. A login reads all the files, without "-" only .bashrc adds to it.
+        var mask = login ? machine.LoginUmask(account.Name) : machine.HomeUmask(account.Name, machine.LoginDefsUmask(), login: false);
         if (run is not null)
         {
             var child = Child();
