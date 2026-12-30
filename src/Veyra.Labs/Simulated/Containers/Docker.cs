@@ -91,7 +91,7 @@ public sealed partial class SimCommands
     private static readonly HashSet<string> IdleFlags = new(StringComparer.Ordinal) { "--init", "--no-healthcheck", "--sig-proxy", "--oom-kill-disable" };
     private static readonly HashSet<string> IdleValues = new(StringComparer.Ordinal)
     {
-        "-l", "--label", "-m", "--memory", "--memory-swap", "--cpus", "--cap-drop", "--cap-add", "--security-opt", "--platform", "--pull", "--log-opt", "--log-driver", "--shm-size", "--stop-timeout",
+        "-m", "--memory", "--memory-swap", "--cpus", "--cap-drop", "--cap-add", "--security-opt", "--platform", "--pull", "--log-opt", "--log-driver", "--shm-size", "--stop-timeout",
         "--stop-signal", "--pids-limit", "--ulimit", "--health-interval", "--health-timeout", "--health-start-period", "--health-start-interval", "--add-host", "--tmpfs", "--dns", "--expose", "--cidfile",
     };
 
@@ -143,6 +143,7 @@ public sealed partial class SimCommands
                     if (settings is null) return new Result("", 125, $"docker: --env-file: open {value}: {unread!.ToLowerInvariant()}\n\nRun 'docker run --help' for more information\n");
                     c.Env.InsertRange(0, settings.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0 && l[0] != '#' && l.Contains('=')));
                     break;
+                case "-l" or "--label": Label(c.Labels, value); break;
                 case "-u" or "--user": c.User = value; break;
                 case "-w" or "--workdir": c.WorkDir = value; break;
                 case "-h" or "--hostname": c.Host = value; break;
@@ -213,7 +214,7 @@ public sealed partial class SimCommands
     private static readonly HashSet<string> RunValues = new(StringComparer.Ordinal)
     {
         "--name", "-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "-h", "--hostname", "--entrypoint", "--network", "--net", "--network-alias", "--health-cmd", "--health-retries", "--restart",
-        "--mount", "-p", "--publish", "-v", "--volume",
+        "--mount", "-p", "--publish", "-v", "--volume", "-l", "--label",
     };
 
     /// <summary>"8080:80", "127.0.0.1:8080:80" or "80", with "/tcp" behind it or not.</summary>
@@ -421,7 +422,8 @@ public sealed partial class SimCommands
         {
             if (FindContainer(name) is not { } c)
             {
-                errors.Append($"Error response from daemon: No such container: {name}\n");
+                // "rm -f" is content when there is nothing to remove.
+                if (!force) errors.Append($"Error response from daemon: No such container: {name}\n");
                 continue;
             }
             if (command == "rm")

@@ -10,7 +10,11 @@ public sealed partial class SimCommands
     private sealed record BuildStep(string Word, string Text, int Line, int Last);
 
     /// <summary>What a build is asked for.</summary>
-    private sealed record BuildOrder(string Context, string File, List<string> Names, Dictionary<string, string> Arguments, string Target, bool Fresh);
+    private sealed record BuildOrder(string Context, string File, List<string> Names, Dictionary<string, string> Arguments, string Target, bool Fresh)
+    {
+        /// <summary>From --label.</summary>
+        public List<string> Labels { get; init; } = [];
+    }
 
     private static readonly string[] BuildWords = ["ADD", "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXPOSE", "FROM", "HEALTHCHECK", "LABEL", "MAINTAINER", "ONBUILD", "RUN", "SHELL", "STOPSIGNAL", "USER", "VOLUME", "WORKDIR"];
 
@@ -25,6 +29,7 @@ public sealed partial class SimCommands
     private Result DockerBuild(List<string> args, string user)
     {
         var (names, arguments, file, target, context) = (new List<string>(), new Dictionary<string, string>(StringComparer.Ordinal), "", "", (string?)null);
+        var labels = new List<string>();
         bool fresh = false, quiet = false, plain = false;
         for (var i = 0; i < args.Count; i++)
         {
@@ -42,6 +47,7 @@ public sealed partial class SimCommands
                 names.Add(PlainName(given));
             }
             else if (option is "-f" or "--file") file = given;
+            else if (option == "--label") labels.Add(given);
             else if (option == "--target") target = given;
             else if (option == "--progress") plain = given == "plain";
             else if (option == "--build-arg") arguments[given.Split('=')[0]] = given.Contains('=') ? given[(given.IndexOf('=') + 1)..] : Setting(given) ?? "";
@@ -50,7 +56,7 @@ public sealed partial class SimCommands
         if (context == "-") return Fail("docker: the simulated server builds from a folder: docker build -t NAME .");
         var folder = Follow(Full(context));
         if (!machine.Files.TryGetValue(folder, out var place) || !place.IsDirectory) return Fail($"ERROR: unable to prepare context: path \"{context}\" not found");
-        var (image, said, failed) = Build(new(folder, file.Length > 0 ? Full(file) : folder.TrimEnd('/') + "/Dockerfile", names, arguments, target, fresh), user, Interactive && !plain);
+        var (image, said, failed) = Build(new(folder, file.Length > 0 ? Full(file) : folder.TrimEnd('/') + "/Dockerfile", names, arguments, target, fresh) { Labels = labels }, user, Interactive && !plain);
         if (image is null) return new Result("", 1, said + failed);
         return quiet ? new Result($"sha256:{image.Id}\n") : new Result("", 0, said);
     }
@@ -223,7 +229,11 @@ public sealed partial class SimCommands
             }
             stages.Add((titles[n], RunStage(order, plans[n].Steps, image, outer, stages, titles, ignored, user, log, label, count)));
         }
-        return stages[^1].Image;
+        var made = stages[^1].Image;
+        if (order.Labels.Count == 0) return made;
+        foreach (var label in order.Labels) Label(made.Labels, label);
+        Name(made);
+        return made;
 
         void Need(int stage)
         {
@@ -233,6 +243,21 @@ public sealed partial class SimCommands
             foreach (var copy in plans[stage].Steps.Where(s => s.Word == "COPY").Select(s => BuildParts(s.Text).Find(w => w.StartsWith("--from=", StringComparison.Ordinal))?[7..].ToLowerInvariant()).OfType<string>())
                 if ((titles.IndexOf(copy) is >= 0 and var other ? other : int.TryParse(copy, out var number) ? number : -1) is >= 0 and var other2 && other2 < stage) Need(other2);
         }
+    }
+
+    // An image is named after all it holds: the same content gives the same id.
+    private static void Name(ContainerImage image)
+    {
+        image.Id = "";
+        image.Id = SimMachine.Sha256(string.Join('\n', image.Write().Split('\n').Where(l => !l.StartsWith("created=", StringComparison.Ordinal) && !l.StartsWith("repository=", StringComparison.Ordinal) && !l.StartsWith("tag=", StringComparison.Ordinal))));
+    }
+
+    // A label that is there already gets the new value.
+    private static void Label(List<string> labels, string given)
+    {
+        var name = given.Split('=')[0];
+        labels.RemoveAll(l => l.Split('=')[0] == name);
+        labels.Add(given.Contains('=') ? given : given + "=");
     }
 
     private ContainerImage RunStage(BuildOrder order, List<BuildStep> steps, ContainerImage image, Dictionary<string, string> outer, List<(string Name, ContainerImage Image)> stages, List<string> titles,
@@ -263,7 +288,13 @@ public sealed partial class SimCommands
                     }
                     Note(step.Word + " " + text);
                     break;
-                case "LABEL" or "MAINTAINER" or "STOPSIGNAL": Note(step.Word + " " + text); break;
+                case "LABEL":
+                    foreach (var each in BuildParts(text))
+                        if (each.Contains('=')) Label(image.Labels, each);
+                        else throw Bad($"Syntax error - can't find = in \"{each}\". Must be of the form: name=value");
+                    Note(step.Word + " " + text);
+                    break;
+                case "MAINTAINER" or "STOPSIGNAL": Note(step.Word + " " + text); break;
                 case "SHELL" or "ONBUILD": throw new BuildStop($"the simulated server does not have {step.Word} in a Dockerfile") { Step = step };
                 case "EXPOSE":
                     foreach (var port in BuildParts(text).Select(p => p.Split('/')[0]))
@@ -308,8 +339,7 @@ public sealed partial class SimCommands
         }
         image.Created = machine.Now;
         image.Size = Bytes(Bytes(ReadyImages.All.FirstOrDefault(i => i.Id == image.Base)?.Size ?? image.Size) + image.Layers.Sum(LayerSize));
-        image.Id = "";
-        image.Id = SimMachine.Sha256(string.Join('\n', image.Write().Split('\n').Where(l => !l.StartsWith("created=", StringComparison.Ordinal) && !l.StartsWith("repository=", StringComparison.Ordinal) && !l.StartsWith("tag=", StringComparison.Ordinal))));
+        Name(image);
         return image;
 
         void Note(string what) => image.Steps.Add("\u001f" + what);
