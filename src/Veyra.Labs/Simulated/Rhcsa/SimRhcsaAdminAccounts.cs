@@ -121,6 +121,9 @@ public sealed partial class SimMachine
     /// <summary>The days since 1970, which is how /etc/shadow writes a date.</summary>
     internal int Today => (int)(Now.Date - DateTime.UnixEpoch).TotalDays;
 
+    /// <summary>The day chage, usermod and useradd store for a date. They count from midnight in the server's time zone, so east of UTC it is the day before.</summary>
+    internal int StoredDay(DateTime date) => (int)(date - DateTime.UnixEpoch).TotalDays - (LocalZone.GetUtcOffset(date) > TimeSpan.Zero ? 1 : 0);
+
     // Not the real yescrypt, but shaped like it, and it can be told apart from a password written in by hand.
     internal static string HashPassword(string name, string password)
     {
