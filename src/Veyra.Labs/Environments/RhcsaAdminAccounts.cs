@@ -61,8 +61,8 @@ public static partial class RhcsaCatalog
                 if (Or("comment") is { } comment) tests.Add($"test {Passwd(A("name"), 5)} = \"{Spaced(comment)}\"");
                 if (Or("home") is { } home) tests.Add($"test {Passwd(A("name"), 6)} = {home} && test \"$(stat -c %U {home})\" = {A("name")}");
                 if (Or("shell") == "nologin") tests.Add($"getent passwd {A("name")} | grep -Eq \":(/usr)?(/sbin/nologin|/bin/false)$\"");
-                // "login": all that a login needs besides a password, wherever the home folder is.
-                else if (Or("shell") == "login") tests.Add($"{HasLoginShell(A("name"))} && test -d {Passwd(A("name"), 6)}");
+                // "login": all that a login needs besides a password: a shell and a home folder of its own, wherever that is.
+                else if (Or("shell") == "login") tests.Add($"{HasLoginShell(A("name"))} && test -d {Passwd(A("name"), 6)} && test \"$(stat -c %U {Passwd(A("name"), 6)})\" = {A("name")}");
                 else if (Or("shell") is { } shell) tests.Add($"test {Passwd(A("name"), 7)} = {shell}");
                 return string.Join(" && ", tests);
             }

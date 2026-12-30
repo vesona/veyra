@@ -215,7 +215,7 @@ public static partial class RhcsaCatalog
                 test ! -L {path} && test {path} -ef {of}
                 """,
             TeamGroup => """
-                id -nG amira | grep -qw editors && id -nG bogdan | grep -qw editors
+                id -nG amira | grep -qw editors && id -nG bogdan | grep -qw editors && test "$(id -gn amira) $(id -gn bogdan)" = "amira bogdan"
                 """,
             TeamFolder => """
                 test "$(stat -c "%U %G" /srv/editors)" = "root editors" && test -g /srv/editors && m=$(stat -c %a /srv/editors) && test "${m: -2}" = 70
@@ -232,7 +232,7 @@ public static partial class RhcsaCatalog
                 """,
             // The password file is read as three people: a member of the group reporter, somebody in no group, and a member of root's.
             ReportSafe => """
-                f=/etc/reports/db.conf; may() { setpriv --reuid=65534 --regid=$1 --clear-groups cat $f >/dev/null 2>&1; }; test "$(stat -c %U $f)" = root && may reporter && ! may 65534 && ! may root && test $(( 0$(stat -c %a $f) & 022 )) = 0 && ! find /opt/reports /etc/reports /var/lib/reports -perm -o+w | grep -q .
+                f=/etc/reports/db.conf; may() { setpriv --reuid=65534 --regid=$1 --clear-groups cat $f >/dev/null 2>&1; }; test "$(stat -c %U $f)" = root && may reporter && ! may 65534 && ! may root && test $(( 0$(stat -c %a $f) & 022 )) = 0 && ! runuser -u reporter -- test -w /etc/reports && ! find /opt/reports /etc/reports /var/lib/reports -perm -o+w | grep -q .
                 """,
             DocConfig => """
                 test "$(grep -v "^#" /etc/veyra-backup.conf | tr -d " " | sed "/^$/d")" = "$(printf "%s\n" SOURCE=/srv TARGET=/var/backups KEEP_DAYS=14)"
@@ -257,7 +257,7 @@ public static partial class RhcsaCatalog
                 """,
             // Run by an ordinary user, and once with a name that holds a space, which a script without quotes gets wrong.
             PathTypes => """
-                cd /tmp; p="runuser -u student -- /usr/local/bin/pathinfo"; d=$(mktemp -d "/tmp/path info.XXXXXX"); s=$($p "$d"); rmdir "$d"; test "$s" = directory && test "$($p /etc)" = directory && test "$($p /etc/passwd)" = file && test "$($p /no/such/thing)" = missing
+                cd /tmp; p="runuser -u nobody -- /usr/local/bin/pathinfo"; d=$(mktemp -d "/tmp/path info.XXXXXX"); s=$($p "$d"); rmdir "$d"; f=$(mktemp "/tmp/path info.XXXXXX"); t=$($p "$f"); rm "$f"; test "$s" = directory && test "$t" = file && test "$($p /etc)" = directory && test "$($p /etc/passwd)" = file && test "$($p /no/such/thing)" = missing
                 """,
             PathUsage => """
                 out=$(/usr/local/bin/pathinfo 2>/dev/null); test $? = 2 && test -z "$out" && /usr/local/bin/pathinfo 2>&1 | grep -qix "usage: pathinfo PATH"

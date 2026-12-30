@@ -64,7 +64,7 @@ public sealed partial class SimMachine
                     {
                         null => true,
                         "nologin" => IsNoLoginShell(account.Shell),
-                        "login" => HasLoginShell(account) && Files.GetValueOrDefault(account.Home) is { IsDirectory: true },
+                        "login" => HasLoginShell(account) && Files.GetValueOrDefault(account.Home) is { IsDirectory: true } place && place.Owner == account.Name,
                         var shell => account.Shell == shell,
                     };
             case "rhcsa_accounts_member":

@@ -227,7 +227,7 @@ public sealed partial class SimMachine
             case RhcsaCatalog.HardLink:
                 return Files.TryGetValue(args["path"], out var one) && one.Link is null && Files.TryGetValue(args["of"], out var two) && ReferenceEquals(one, two);
             case RhcsaCatalog.TeamGroup:
-                return new[] { "amira", "bogdan" }.All(u => GroupsOf(u).Contains("editors"));
+                return new[] { "amira", "bogdan" }.All(u => GroupsOf(u).Contains("editors") && PrimaryGroupOf(u) == u);
             case RhcsaCatalog.TeamFolder:
                 return Files.TryGetValue("/srv/editors", out var shared) && shared.IsDirectory && shared is { Owner: "root", Group: "editors" }
                     && (shared.Mode & SetGroupId) != 0 && (shared.Mode & Octal("070")) == Octal("070") && (shared.Mode & 7) == 0;
@@ -242,7 +242,7 @@ public sealed partial class SimMachine
                 if (Plain("/var/lib/reports/latest.txt") is { } older) older.Content = "";
                 return RunAs("/opt/reports/collect.sh", "reporter").Code == 0 && TextLines("/var/lib/reports/latest.txt") is ["report for orders"];
             case RhcsaCatalog.ReportSafe:
-                return Plain("/etc/reports/db.conf") is { Owner: "root", Group: "reporter" } secret && (secret.Mode & Octal("067")) == Octal("040")
+                return Plain("/etc/reports/db.conf") is { Owner: "root", Group: "reporter" } secret && (secret.Mode & Octal("067")) == Octal("040") && RunAs("test -w /etc/reports", "reporter").Code != 0
                     && Plain("/etc/reports") is { } config && ((config.Group == "reporter" ? config.Mode >> 3 : config.Mode) & 1) != 0
                     && new[] { "/opt/reports", "/opt/reports/collect.sh", "/etc/reports", "/var/lib/reports" }.All(p => Plain(p) is { } f && (f.Mode & 2) == 0);
             case RhcsaCatalog.DocConfig:
@@ -274,12 +274,14 @@ public sealed partial class SimMachine
                     && (still.SshTakes("password", Learner) || still.SshTakes("publickey", Learner) || still.SshTakes("publickey,password", Learner));
             case RhcsaCatalog.PathTypes:
                 // A name with a space in it, which a script without quotes takes for two words.
-                const string Spaced = "/tmp/path info";
+                const string Spaced = "/tmp/path info", SpacedFile = "/tmp/path file";
                 Files[Spaced] = new SimFile { IsDirectory = true, Owner = "root", Group = "root", Mode = Octal("755"), Modified = Now };
+                Files[SpacedFile] = new SimFile { Owner = "root", Group = "root", Mode = Octal("644"), Modified = Now };
                 var told = Runnable("/usr/local/bin/pathinfo")
-                    && new[] { ($"'{Spaced}'", "directory"), ("/etc", "directory"), ("/etc/passwd", "file"), ("/no/such/thing", "missing") }
-                        .All(c => RunAs($"/usr/local/bin/pathinfo {c.Item1}", Learner).Output.Trim() == c.Item2);
+                    && new[] { ($"'{Spaced}'", "directory"), ($"'{SpacedFile}'", "file"), ("/etc", "directory"), ("/etc/passwd", "file"), ("/no/such/thing", "missing") }
+                        .All(c => RunAs($"/usr/local/bin/pathinfo {c.Item1}", "nobody").Output.Trim() == c.Item2);
                 Files.Remove(Spaced);
+                Files.Remove(SpacedFile);
                 return told;
             case RhcsaCatalog.PathUsage:
                 return Runnable("/usr/local/bin/pathinfo") && RunAs("/usr/local/bin/pathinfo", "root") is { Code: 2 } usage

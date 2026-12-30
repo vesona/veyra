@@ -11,7 +11,7 @@ public static partial class RhcsaCatalog
 
     private static string? FirstCheck(string type, IReadOnlyDictionary<string, string> args) => type switch
     {
-        FirstScript => $"test -x {args["path"]} && out=$(runuser -u student -- {args["path"]} {args["arg"]}) && test \"$out\" = \"{args["says"].Replace('+', ' ')}\"",
+        FirstScript => $"test -x {args["path"]} && out=$(runuser -u nobody -- {args["path"]} {args["arg"]}) && test \"$out\" = \"{args["says"].Replace('+', ' ')}\"",
         FirstShebang => $"head -n 1 {args["path"]} | grep -Eqx \"#! ?((/usr)?/bin/bash|/usr/bin/env bash)( .*)?\"",
         _ => null,
     };

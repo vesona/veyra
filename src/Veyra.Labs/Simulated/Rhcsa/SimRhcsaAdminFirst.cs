@@ -8,7 +8,7 @@ public sealed partial class SimMachine
 {
     private bool? FirstHolds(string type, IReadOnlyDictionary<string, string> args) => type switch
     {
-        RhcsaCatalog.FirstScript => Runnable(args["path"]) && RunAs($"{args["path"]} {args["arg"]}", Learner) is { Code: 0 } said
+        RhcsaCatalog.FirstScript => Runnable(args["path"]) && RunAs($"{args["path"]} {args["arg"]}", "nobody") is { Code: 0 } said
             && said.Output.TrimEnd('\n') == args["says"].Replace('+', ' '),
         RhcsaCatalog.FirstShebang => NamesBash().IsMatch(Text(args["path"]).Split('\n')[0]),
         _ => null,

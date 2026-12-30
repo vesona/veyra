@@ -118,7 +118,8 @@ public sealed partial class SimMachine
             case "rhcsa_cover_peer_no_password":
                 return Peers[PeerName].RunAs($"passwd -S {A("user")}", "root").Output.Split(' ') is [_, "L" or "LK", ..];
             case "rhcsa_cover_mode":
-                return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
+                return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode")
+                    && (!args.ContainsKey("reach") || RunAs("test -r " + A("path"), A("owner")).Code == 0);
             default: return null;
         }
     }
