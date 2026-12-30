@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
@@ -103,5 +104,53 @@ public sealed class SimRhcsaRescueTests
         Assert.Contains("fd00:50::20/64", shell.Run("ip -br address show enp2s0").Output);
         Assert.Contains("via fd00:50::1 ", shell.Run("ip -6 route").Output);
         Assert.Contains("nameserver fd00:50::1\n", shell.Run("cat /etc/resolv.conf").Output);
+    }
+
+    private static SimMachine Prepared(params (string Op, string[] Args)[] steps)
+    {
+        SimMachine machine = new SimulatedLab().Machine;
+        foreach ((string op, string[] args) in steps)
+        {
+            machine.Apply(new StepSpec { Op = op, Args = args.Chunk(2).ToDictionary(pair => pair[0], pair => pair[1]) });
+        }
+
+        return machine;
+    }
+
+    [Fact]
+    public void A_new_shutdown_plan_replaces_the_old_one()
+    {
+        SimCommands shell = new(Prepared(("rhcsa_cover_power_off_plan", [])));
+        Assert.StartsWith("Shutdown scheduled for ", shell.Run("shutdown --show").Error);
+        shell.Run("sudo shutdown -r 03:30 'Kernel update'");
+        SimCommands.Result plan = shell.Run("shutdown --show");
+        Assert.StartsWith("Reboot scheduled for ", plan.Error);
+        Assert.Contains(" 03:30:00 UTC, use", plan.Error);
+        shell.Run("sh -c 'shutdown --show > plan.txt 2>&1'");
+        Assert.Equal(plan.Error, shell.Run("cat plan.txt").Output);
+        shell.Run("sudo shutdown -c");
+        Assert.Equal("No scheduled shutdown.", shell.Run("shutdown --show").Error.Trim());
+    }
+
+    [Fact]
+    public void An_info_page_can_be_saved_with_an_option()
+    {
+        SimCommands shell = new(Prepared(("rhcsa_cover_info", [])));
+        shell.Run("info -o du.txt coreutils 'du invocation'");
+        Assert.StartsWith("File: coreutils.info,  Node: du invocation,", shell.Run("head -n 1 du.txt").Output);
+        Assert.Contains("--summarize", shell.Run("grep -e --summarize du.txt").Output);
+    }
+
+    [Fact]
+    public void The_top_of_an_NFS_server_shows_the_way_to_its_shares()
+    {
+        SimCommands shell = new(Prepared(("rhcsa_network_export", ["path", "/exports/2030/sales", "listed", "yes"])));
+        Assert.Contains("/exports/2030/sales", shell.Run("showmount -e serverb").Output);
+        Assert.Equal(0, shell.Run("sudo mount serverb:/ /mnt").Code);
+        Assert.Equal("exports\n", shell.Run("ls /mnt").Output);
+        Assert.Equal("sales\n", shell.Run("ls /mnt/exports/2030").Output);
+        Assert.Equal(0, shell.Run("sudo umount /mnt").Code);
+        Assert.Equal(0, shell.Run("sudo mount -o noexec serverb:/exports/2030/sales /mnt").Code);
+        Assert.Contains("noexec", shell.Run("findmnt -no OPTIONS /mnt").Output);
     }
 }

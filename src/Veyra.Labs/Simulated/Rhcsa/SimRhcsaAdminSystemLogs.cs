@@ -11,6 +11,7 @@ public sealed partial class SimMachine
     private const string JournalMeta = "/var/lib/veyralab/journal-meta";
     private const string SyslogAt = "/var/lib/veyralab/syslog-at";
     internal const string BootLine = " kernel: Linux version ";
+    internal const string CommandLine = " kernel: Command line: ";
     private const string KernelStart = "Linux version 6.12.0-124.el10.x86_64";
 
     // The settings are those of Rocky Linux 10.3; the comments are ours.
@@ -79,6 +80,19 @@ public sealed partial class SimMachine
             Put(JournalMeta, Text(JournalMeta) + $"{level}\t{unit}\t{facility}\t{Journal[^1]}\n", "root", "root", "600");
     }
 
+    /// <summary>What sudo writes about each command, also one that it refuses. A search in /var/log/secure can find its own line.</summary>
+    internal void NoteSudo(string user, string target, string folder, IEnumerable<string> command, string refusal = "")
+    {
+        Log($"sudo[{NextPid()}]", $"{user,8} : {refusal}TTY=pts/0 ; PWD={folder} ; USER={target} ; COMMAND={string.Join(' ', command.Select(Quoted))}");
+        Syslog();
+
+        static string Quoted(string word)
+        {
+            var safe = word.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
+            return word.Any(char.IsWhiteSpace) ? $"'{safe}'" : safe;
+        }
+    }
+
     /// <summary>Puts older lines in front of what the journal holds.</summary>
     private void NoteEarlier(string source, IReadOnlyList<(DateTime At, int Level, string Message)> lines)
     {
@@ -112,7 +126,7 @@ public sealed partial class SimMachine
             var section = "";
             foreach (var line in Text(path).Split('\n').Select(l => l.Trim()))
                 if (line.StartsWith('[')) section = line;
-                else if (section == "[Journal]" && line.StartsWith(name + "=", StringComparison.Ordinal)) value = line[(name.Length + 1)..].Trim();
+                else if (section == "[Journal]" && line.Split('=', 2) is [var key, var given] && key.TrimEnd() == name) value = given.Trim();
         }
         return value;
     }
@@ -213,7 +227,8 @@ public sealed partial class SimMachine
             {
                 if (!Selects(selector, facility, level)) continue;
                 if (!added.TryGetValue(path, out var text)) added[path] = text = new StringBuilder();
-                text.Append(line).Append('\n');
+                // rsyslog puts no blank of its own in front of a message that starts with one.
+                text.Append(parts is [.., var said] && said.StartsWith(' ') ? line[..^said.Length] + said[1..] : line).Append('\n');
             }
         }
         foreach (var (path, text) in added)
@@ -275,7 +290,7 @@ public sealed partial class SimCommands
     {
         var units = new List<string>();
         var matches = new List<Func<string, (int Level, string Unit, string Facility), bool>>();
-        int? count = null, boot = null;
+        int? count = null, boot = null, invocation = null;
         var (low, high) = (0, 7);
         bool reverse = false, iso = false, plain = false, follow = false, quiet = false;
         DateTime? since = null, until = null;
@@ -325,6 +340,7 @@ public sealed partial class SimCommands
                     case "--follow": follow = true; break;
                     case "--dmesg": matches.Add((l, _) => Source(l) == "kernel"); boot ??= 0; break;
                     case "--boot": boot = Boot(equals < 0 ? "" : a[(equals + 1)..]); break;
+                    case "--invocation": invocation = int.TryParse(Next(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var asked) ? asked : 0; break;
                     case "--output": var format = Next(); if (format is not ("cat" or "short" or "short-precise" or "short-iso")) return Fail($"journalctl: the simulated server does not have the output format {format}"); plain = format == "cat"; iso = format == "short-iso"; break;
                     case "--quiet": quiet = true; break;
                     case "--list-boots": return ListBoots();
@@ -355,6 +371,7 @@ public sealed partial class SimCommands
                     if (letter == 'f') { follow = true; continue; }
                     if (letter == 'k') { matches.Add((l, _) => Source(l) == "kernel"); boot ??= 0; continue; }
                     if (letter == 'b') { boot = Boot(rest); break; }
+                    if (letter == 'I') { invocation = 0; continue; }
                     if (letter == 'n') { count = Count(rest); break; }
                     if (letter == 'u') { if (Value() is not { } unit) return Fail("journalctl: option requires an argument -- 'u'"); units.Add(unit); break; }
                     if (letter == 't') { if (Value() is not { } tag) return Fail("journalctl: option requires an argument -- 't'"); matches.Add((l, _) => Source(l).Split('[')[0] == tag); break; }
@@ -372,6 +389,14 @@ public sealed partial class SimCommands
             else if (a.StartsWith("_SYSTEMD_UNIT=", StringComparison.Ordinal)) units.Add(a[14..]);
             else if (a.StartsWith("_PID=", StringComparison.Ordinal)) { var pid = a[5..]; matches.Add((l, _) => Source(l).Contains($"[{pid}]", StringComparison.Ordinal)); }
             else if (a == "_UID=0") continue;
+            else if (a.StartsWith("PRIORITY=", StringComparison.Ordinal))
+            {
+                // This one level only, where -p takes the worse ones along.
+                var level = int.TryParse(a[9..], NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
+                matches.Add((_, fact) => fact.Level == level);
+            }
+            // Any other field is a fair question, with nothing to find here.
+            else if (Regex.IsMatch(a, @"\A[A-Z_][A-Z0-9_]*=")) matches.Add((_, _) => false);
             else if (a.StartsWith('/'))
             {
                 var name = a[(a.LastIndexOf('/') + 1)..];
@@ -403,6 +428,9 @@ public sealed partial class SimCommands
             var mentioned = units.SelectMany(UnitLines).ToHashSet(StringComparer.Ordinal);
             lines = lines.Where(l => mentioned.Contains(l) || names.Contains(Fact(l).Unit));
         }
+        if (invocation is not null && units.Count == 0)
+            return Fail("Using -I/--invocation= with an offset requires a unit. Please specify a unit name with -u/--unit=/--user-unit=.");
+        if (invocation is { } which) lines = OneStart([.. lines], which);
         lines = lines.Where(l => Fact(l).Level is var level && level >= low && level <= high && Between(l, since, until) && matches.All(m => m(l, Fact(l))));
         if (follow && count is null) count = 10;
         if (count is { } last) lines = lines.TakeLast(last);
@@ -410,6 +438,24 @@ public sealed partial class SimCommands
         var text = Join(plain ? lines.Select(Message) : iso ? lines.Select(IsoStamped) : lines);
         var note = follow ? "journalctl: the simulated server does not follow the log; this is what is in it now.\n" : "";
         return new Result(text.Length == 0 ? "-- No entries --\n" : text, 0, note);
+    }
+
+    // One start of a unit with all that follows, up to its next start: 0 is the last one, -1 the one before.
+    private static List<string> OneStart(List<string> lines, int offset)
+    {
+        var starts = new List<int>();
+        var starting = false;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var said = Source(lines[i]).StartsWith("systemd[", StringComparison.Ordinal) ? Message(lines[i]).Split(' ')[0] : "";
+            // A service that takes a while to start says "Starting" first and "Started" later.
+            if (said == "Starting" || said == "Started" && !starting) starts.Add(i);
+            if (said is "Starting" or "Started" or "Finished" or "Failed") starting = said == "Starting";
+        }
+        var index = offset > 0 ? offset - 1 : starts.Count - 1 + offset;
+        if (index < 0 || index >= starts.Count) return [];
+        var end = index + 1 < starts.Count ? starts[index + 1] : lines.Count;
+        return lines[starts[index]..end];
     }
 
     // 2026-12-29T21:18:17+00:00 in front, in place of the month and day.

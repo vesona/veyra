@@ -213,6 +213,8 @@ public sealed partial class SimCommands
     private Result RhcsaCrontab(List<string> args, string stdin, string user)
     {
         var owner = user;
+        // "-lu NAME" is "-l -u NAME".
+        args = [.. args.SelectMany<string, string>(a => a.Length == 3 && a[0] == '-' && a[2] == 'u' && "leri".Contains(a[1]) ? [a[..2], "-u"] : [a])];
         if (args.IndexOf("-u") is var at and >= 0 && at + 1 < args.Count)
         {
             var other = args[at + 1];

@@ -8,8 +8,13 @@ namespace Veyra.Labs.Simulated;
 internal sealed class Proc
 {
     public int Pid, Parent = 1, Nice, Job;
+    /// <summary>The scheduling policy, and its priority from 1 to 99 when it is a real-time one.</summary>
+    public string Policy = "OTHER";
+    public int RealTime;
     public string User = "root", Comm = "", Args = "", Tty = "?", Unit = "", State = "S", Script = "";
     public double Cpu;
+    /// <summary>Whether it runs in the foreground of the terminal, which only ps and what it is piped to do here.</summary>
+    public bool Front;
     public int Kib = 3200;
     public DateTime Started, Ends = DateTime.MaxValue;
 }
@@ -31,7 +36,7 @@ public sealed partial class SimMachine
             DateTime When(string key, DateTime other) => DateTime.TryParse(Get(key), CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : other;
             var process = new Proc
             {
-                Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
+                Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Policy = Get("policy"), RealTime = Number("realtime"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
                 Args = Get("args"), Tty = Get("tty"), Unit = Get("unit"), State = Get("state"), Script = Get("script"), Kib = Number("kib"),
                 Cpu = double.Parse(Get("cpu"), CultureInfo.InvariantCulture), Started = When("started", now), Ends = When("ends", DateTime.MaxValue),
             };
@@ -44,7 +49,7 @@ public sealed partial class SimMachine
 
     // One line for each value, so a command typed over several lines is written on one.
     internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
-        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\npolicy={p.Policy}\nrealtime={p.RealTime}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
 
     private int NextPid()
     {
@@ -76,22 +81,25 @@ public sealed partial class SimMachine
         var path = name is "bash" or "sh" && words.Count > 1 && !words[1].StartsWith('-') ? words[1] : program;
         if (!path.StartsWith('/') && path.Contains('/')) path = directory.TrimEnd('/') + "/" + (path.StartsWith("./", StringComparison.Ordinal) ? path[2..] : path);
         else if (!path.StartsWith('/') && Files.ContainsKey("/usr/local/bin/" + path)) path = "/usr/local/bin/" + path;
-        var script = Files.TryGetValue(path, out var file) && !file.IsDirectory ? path : "";
+        var script = Files.TryGetValue(path, out var file) && !file.IsDirectory && file.Link is null && !file.Content.StartsWith(ProgramStart, StringComparison.Ordinal) ? path : "";
         var args = string.Join(' ', words);
         var content = script.Length > 0 ? Text(script) : args;
         var comm = (script.Length > 0 ? script[(script.LastIndexOf('/') + 1)..] : name);
         if (comm.Length > 15) comm = comm[..15];
-        if (script.Length > 0 && name is not ("bash" or "sh")) args = "/bin/bash " + script + string.Concat(words.Skip(1).Select(w => " " + w));
+        var reader = content.StartsWith("#!/", StringComparison.Ordinal) ? content[2..].Split('\n')[0].Trim() : "/bin/bash";
+        if (script.Length > 0 && name is not ("bash" or "sh")) args = reader + " " + script + string.Concat(words.Skip(1).Select(w => " " + w));
         var busy = BusyLoop().IsMatch(content) || content.Contains("if=/dev/zero of=/dev/null", StringComparison.Ordinal) || name == "yes"
             || name.EndsWith("sum", StringComparison.Ordinal) && words.Contains("/dev/zero");
         var kib = 3200;
         var hoard = Hoard().Match(content);
         if (hoard.Success)
             kib = int.Parse(hoard.Groups[1].Value, CultureInfo.InvariantCulture) * (hoard.Groups[2].Value switch { "G" => 1048576, "M" => 1024, _ => 1 });
+        var held = HoardInPython().Match(content);
+        if (held.Success) kib = int.Parse(held.Groups[1].Value, CultureInfo.InvariantCulture) * 1024;
         var ends = DateTime.MaxValue;
         if (name == "sleep" && words.Count > 1 && words[1] != "infinity" && double.TryParse(words[1].TrimEnd('s'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds))
             ends = Now.AddSeconds(Math.Min(seconds, 1e8));
-        var stays = busy || hoard.Success || name is "sleep" or "yes" || program.StartsWith("/usr/sbin/", StringComparison.Ordinal)
+        var stays = busy || hoard.Success || held.Success || name is "sleep" or "yes" || program.StartsWith("/usr/sbin/", StringComparison.Ordinal)
             || name == "tail" && words.Contains("-f") || LongLoop().IsMatch(content);
         return (comm, args, script, busy ? 99.3 : 0, kib, stays, ends);
     }
@@ -114,7 +122,10 @@ public sealed partial class SimMachine
     internal Dictionary<string, string> UnitSettingsOf(string unit)
     {
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (key, value) in UnitLinesOf(unit)) settings[key] = value;
+        // systemd ignores a setting under the wrong heading, such as Nice= under [Unit].
+        foreach (var section in SimCommands.UnitSections)
+            foreach (var (key, value) in UnitLinesOf(unit, $"[{section}]"))
+                if (SimCommands.BelongsIn(section, key)) settings[key] = value;
         return settings;
     }
 
@@ -164,12 +175,23 @@ public sealed partial class SimMachine
             return null;
         }
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // "nice -n 10 PROGRAM" makes way for the program itself, which then has that niceness.
+        if (words is ["nice" or "/usr/bin/nice" or "/bin/nice", "-n", var added, _, ..] && int.TryParse(added, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var more))
+            (nice, words) = (nice + more, words[3..]);
         if (!oneshot && Shape(words, "/").Stays)
         {
-            Spawn(words, user, nice, unit);
+            var started = Spawn(words, user, nice, unit);
+            if (StartNote().Match(Text(started.Script)) is { Success: true } note)
+                Put(note.Groups[1].Value, Text(note.Groups[1].Value) + $"start-{Boots} {started.Pid}\n");
             return null;
         }
         // A program that does its work and ends.
+        if (OwnTimers.Any(t => t.Name + ".service" == unit) && !Files.ContainsKey(UnitFolder + unit))
+        {
+            Note("systemd[1]", $"{unit}: Deactivated successfully.", 6, unit);
+            ServiceEnded(unit, "success", LastPid, command, "0/SUCCESS");
+            return null;
+        }
         if (!Files.ContainsKey(UnitFolder + unit)) return null;
         foreach (var each in CommandsOf(unit))
         {
@@ -194,7 +216,8 @@ public sealed partial class SimMachine
         var words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var (before, running) = (RunningUnit, Scheduling);
         (RunningUnit, Scheduling) = (unit, true);
-        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath);
+        var mask = UnitSettingsOf(unit).GetValueOrDefault("UMask") is { } set ? ParseUmask(set, Octal("022")) : null;
+        var shell = new SimCommands(this).Unattended(user, SimCommands.ServicePath, mask);
         // /usr/bin/echo and echo are the same program here.
         var result = shell.Run(SystemPath().Replace(command, ""), user);
         var label = $"{words[0][(words[0].LastIndexOf('/') + 1)..]}[{NextPid()}]";
@@ -210,6 +233,8 @@ public sealed partial class SimMachine
 
     [GeneratedRegex(@"while\s+(:|true)\s*;?\s*do\s*(:|true)?\s*;?\s*done")] private static partial Regex BusyLoop();
     [GeneratedRegex(@"head\s+-c\s*(\d{1,4})([KMG])\s+/dev/zero")] private static partial Regex Hoard();
+    [GeneratedRegex(@"b""x"" \* \((\d{1,4}) \* 1024 \* 1024\)")] private static partial Regex HoardInPython();
+    [GeneratedRegex(@"boot_id\) \$\$"" >> (\S+)")] private static partial Regex StartNote();
     [GeneratedRegex(@"(?m)(^|;)\s*(while|until)\s|sleep\s+infinity")] private static partial Regex LongLoop();
     [GeneratedRegex(@"\A/(usr/)?s?bin/(?=(echo|bash|sh|date|logger|touch|cp|cat|tee|printf|mkdir|rm|mv|tar|find)\b)")] private static partial Regex SystemPath();
 }
@@ -286,35 +311,45 @@ public sealed partial class SimCommands
         return null;
     }
 
-    private Result RhcsaKill(List<string> args, string user)
+    // Bash has its own kill, which knows jobs. "sudo kill", xargs and /usr/bin/kill run the program, which knows names of programs.
+    private Result RhcsaKill(List<string> args, string user, bool program)
     {
         if (args is ["-l" or "-L", .. var names]) return SignalList(names);
+        Result NoSignal(string name) => Fail(program ? $"kill: invalid signal name or number: {name}" : $"bash: kill: {name}: invalid signal specification");
         var signal = 15;
         if (args.Count > 1 && args[0] is "-s" or "-n" or "--signal")
         {
-            if (SignalNumber(args[1]) is not { } named) return Fail($"bash: kill: {args[1]}: invalid signal specification");
+            if (SignalNumber(args[1]) is not { } named) return NoSignal(args[1]);
             (signal, args) = (named, args[2..]);
         }
         else if (args.Count > 0 && args[0].Length > 1 && args[0][0] == '-' && args[0] != "--")
         {
-            if (SignalNumber(args[0][1..]) is not { } named) return Fail($"bash: kill: {args[0][1..]}: invalid signal specification");
+            if (SignalNumber(args[0][1..]) is not { } named) return NoSignal(args[0][1..]);
             (signal, args) = (named, args[1..]);
         }
         if (args is ["--", ..]) args = args[1..];
-        if (args.Count == 0) return Fail("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", 2);
+        if (args.Count == 0) return program ? Fail("kill: not enough arguments") : Fail("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", 2);
         var errors = new StringBuilder();
         var notices = new StringBuilder();
+        void Say(string text) => errors.Append(program ? "kill: " : "bash: kill: ").Append(text).Append('\n');
         foreach (var target in args)
         {
-            Proc? process;
-            if (target.StartsWith('%'))
+            List<Proc> chosen;
+            if (int.TryParse(target, out var pid))
             {
-                process = FindJob(target);
-                if (process is null) { errors.Append($"bash: kill: {target}: no such job\n"); continue; }
+                chosen = machine.Procs().Where(p => p.Pid == pid).ToList();
+                if (chosen.Count == 0) { Say(program ? $"sending signal to {pid} failed: No such process" : $"({pid}) - No such process"); continue; }
             }
-            else if (!int.TryParse(target, out var pid)) { errors.Append($"bash: kill: {target}: arguments must be process or job IDs\n"); continue; }
-            else if ((process = machine.Procs().FirstOrDefault(p => p.Pid == pid)) is null) { errors.Append($"bash: kill: ({pid}) - No such process\n"); continue; }
-            if (Deliver(process, signal, user, notices) is { } why) errors.Append($"bash: kill: ({process.Pid}) - {why}\n");
+            else if (program)
+            {
+                chosen = machine.Procs().Where(p => p.Comm == target).ToList();
+                if (chosen.Count == 0) { Say($"cannot find process \"{target}\""); continue; }
+            }
+            else if (!target.StartsWith('%')) { Say($"{target}: arguments must be process or job IDs"); continue; }
+            else if (FindJob(target) is { } job) chosen = [job];
+            else { Say($"{target}: no such job"); continue; }
+            foreach (var process in chosen)
+                if (Deliver(process, signal, user, notices) is { } why) Say(program ? $"sending signal to {process.Pid} failed: {why}" : $"({process.Pid}) - {why}");
         }
         return new Result(notices.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }

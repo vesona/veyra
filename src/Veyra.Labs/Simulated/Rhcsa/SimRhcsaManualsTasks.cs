@@ -16,8 +16,9 @@ public sealed partial class SimMachine
             case "rhcsa_docs_login_default":
                 return Words(Text(LoginDefsPath)).FirstOrDefault(w => w[0] == a["key"]) is [_, var value, ..] && value == a["value"];
             case "rhcsa_docs_journal_size":
-                // The ticket asks for exactly this size.
-                return Bytes(JournalSetting("SystemMaxUse")) == long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
+                // Exactly this size, or no more than it where the ticket sets only a limit ("most").
+                var asked = long.Parse(a["mib"], CultureInfo.InvariantCulture) << 20;
+                return Bytes(JournalSetting("SystemMaxUse")) is var most && (a.ContainsKey("most") ? most > 0 && most <= asked : most == asked);
             case "rhcsa_docs_time_source":
                 var sources = ChronyLines().Where(l => l[2] is "server" or "pool").ToList();
                 return sources.Count == 1 && sources[0][3] == a["server"] && sources[0].Skip(4).Contains("iburst")
@@ -31,6 +32,7 @@ public sealed partial class SimMachine
     private static long Bytes(string? size)
     {
         if (size is not { Length: > 0 }) return 0;
+        size = size.Replace(" ", "", StringComparison.Ordinal);
         var step = "KMGT".IndexOf(size[^1]);
         return long.TryParse(step < 0 ? size : size[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n < 1 << 20
             ? n << (10 * (step + 1)) : 0;

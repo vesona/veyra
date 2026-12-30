@@ -19,7 +19,7 @@ public sealed partial class SimMachine
     internal const string RootPasswordFile = "/var/lib/veyralab/root-password";
 
     internal const string Kernel = "6.12.0-124.el10.x86_64";
-    private const string RootDevice = "root=/dev/mapper/rocky-root ro";
+    private const string RootDevice = $"root=UUID={RootUuid} ro";
 
     private void SetUpBoot()
     {
@@ -29,7 +29,24 @@ public sealed partial class SimMachine
         Put(KernelCmdline, $"{RootDevice} {Args}\n");
         Put($"{BootEntries}veyra-{Kernel}.conf", $"title Rocky Linux ({Kernel}) 10.3 (Red Quartz)\nversion {Kernel}\nlinux /vmlinuz-{Kernel}\ninitrd /initramfs-{Kernel}.img\noptions {RootDevice} {Args}\n", mode: "600");
         Put($"{BootEntries}veyra-0-rescue.conf", $"title Rocky Linux (0-rescue) 10.3 (Red Quartz)\nversion 0-rescue\nlinux /vmlinuz-0-rescue\ninitrd /initramfs-0-rescue.img\noptions {RootDevice} {Args}\n", mode: "600");
+        foreach (var name in (string[])[Kernel, "0-rescue"])
+        {
+            BootFile($"vmlinuz-{name}", 16_579_400, "755");
+            BootFile($"initramfs-{name}.img", 73_444_006, "600");
+        }
+        BootFile($"System.map-{Kernel}", 9_386_231, "644");
+        BootFile($"config-{Kernel}", 263_719, "644");
+        BootFile($"symvers-{Kernel}.xz", 294_092, "644");
+        Files["/boot/efi"] = new SimFile { IsDirectory = true, Mode = Octal("700"), Modified = Now };
         WriteGrubConfig(updateEntries: false);
+        Files["/boot/grub2"].Mode = Octal("700");
+    }
+
+    // The files the boot loader reads. Only their length is known here.
+    private void BootFile(string name, long size, string mode)
+    {
+        Put("/boot/" + name, "", mode: mode);
+        Files["/boot/" + name].Size = size;
     }
 
     private void BootRecovery()
@@ -54,7 +71,12 @@ public sealed partial class SimMachine
 
     internal IEnumerable<string> EntryPaths() => Files.Keys.Where(p => p.StartsWith(BootEntries, StringComparison.Ordinal) && p.EndsWith(".conf", StringComparison.Ordinal)).Order(StringComparer.Ordinal);
 
-    internal string GrubValue(string key) => Regex.Match(Files.GetValueOrDefault(GrubDefault)?.Content ?? "", $"^{key}=\"?([^\"\n]*)\"?", RegexOptions.Multiline).Groups[1].Value;
+    /// <summary>A setting of /etc/default/grub as a shell reads it: with either kind of quotes or none, and the last line wins.</summary>
+    internal string GrubValue(string key)
+    {
+        var found = Regex.Matches(Files.GetValueOrDefault(GrubDefault)?.Content ?? "", $"^{key}=(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\\s#]*))", RegexOptions.Multiline);
+        return found.Count == 0 ? "" : string.Concat(found[^1].Groups.Values.Skip(1).Select(g => g.Value));
+    }
 
     /// <summary>What grub2-mkconfig does: the menu from /etc/default/grub, and with the flag the entries' kernel lines too.</summary>
     internal void WriteGrubConfig(bool updateEntries)
@@ -99,6 +121,7 @@ public sealed partial class SimMachine
                 return true;
             case "rhcsa_systems_kernel_arg":
                 SetKernelArgs(EntryPaths().ToList(), had => $"{had} {step.Args["arg"]}");
+                Put(KernelCmdline, $"{Text(KernelCmdline).Trim()} {step.Args["arg"]}\n");
                 return true;
             default:
                 return false;
@@ -112,7 +135,7 @@ public sealed partial class SimMachine
         "rhcsa_systems_grub_timeout" => Regex.IsMatch(Files.GetValueOrDefault(GrubConfig)?.Content ?? "", $"^set timeout={args["seconds"]}$", RegexOptions.Multiline)
             && GrubValue("GRUB_TIMEOUT") == args["seconds"],
         "rhcsa_systems_kernel_arg" => EntryPaths().Where(p => !p.Contains("rescue", StringComparison.Ordinal)).All(p => HasArg(p, args["arg"])),
-        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])),
+        "rhcsa_systems_no_kernel_arg" => EntryPaths().All(p => !HasArg(p, args["arg"])) && (!args.ContainsKey("later") || !Text(KernelCmdline).Trim().Split(' ').Contains(args["arg"])),
         "rhcsa_systems_root_password" => !Files.ContainsKey(RootLockedFile) && TypeOf("/etc/shadow") == "shadow_t"
             && Regex.IsMatch(Files.GetValueOrDefault("/etc/selinux/config")?.Content ?? "", "^SELINUX=enforcing", RegexOptions.Multiline) && PasswordMatches("root", args["password"]),
         _ => null,
@@ -197,8 +220,10 @@ public sealed partial class SimCommands
         if (values.ContainsKey("--default-index")) return new Result($"{machine.DefaultEntry}\n");
         var named = values.GetValueOrDefault("--info") ?? values.GetValueOrDefault("--update-kernel");
         if (named is null) return Fail("grubby: use --info, --update-kernel or --default-kernel");
-        var entries = machine.EntryPaths().Where(p => named == "ALL"
-            || (named is "DEFAULT" || named.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) && !p.Contains("rescue", StringComparison.Ordinal)).ToList();
+        // The first entry is the kernel, the second the rescue one.
+        var entries = machine.EntryPaths().OrderBy(p => p.Contains("rescue", StringComparison.Ordinal) ? 1 : 0).Where(p => named == "ALL"
+            || named == "1" && p.Contains("rescue", StringComparison.Ordinal)
+            || (named is "DEFAULT" or "0" || named.EndsWith(SimMachine.Kernel, StringComparison.Ordinal)) && !p.Contains("rescue", StringComparison.Ordinal)).ToList();
         if (entries.Count == 0) return Fail($"grubby: no kernel found for {named}");
         if (values.ContainsKey("--info"))
         {
@@ -209,7 +234,7 @@ public sealed partial class SimCommands
                 string Field(string key) => lines.FirstOrDefault(l => l.StartsWith(key + " ", StringComparison.Ordinal))?[(key.Length + 1)..] ?? "";
                 var options = Field("options").Split(' ').Where(o => !o.StartsWith("root=", StringComparison.Ordinal) && o != "ro");
                 said.Append($"index={(path.Contains("rescue", StringComparison.Ordinal) ? 1 : 0)}\nkernel=\"/boot{Field("linux")}\"\nargs=\"ro {string.Join(' ', options)}\"\n"
-                    + $"root=\"/dev/mapper/rocky-root\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\n");
+                    + $"root=\"UUID={SimMachine.RootUuid}\"\ninitrd=\"/boot{Field("initrd")}\"\ntitle=\"{Field("title")}\"\nid=\"{path[(path.LastIndexOf('/') + 1)..^5]}\"\n");
             }
             return new Result(said.ToString());
         }
@@ -221,14 +246,9 @@ public sealed partial class SimCommands
         {
             var now = had.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
             now.RemoveAll(o => remove.Any(r => r == o || !r.Contains('=') && Key(o) == r));
-            foreach (var arg in add)
-            {
-                // A setting given again replaces its old value, except for consoles, of which there can be several.
-                if (Key(arg) != "console") now.RemoveAll(o => Key(o) == Key(arg));
-                else now.Remove(arg);
-                now.Add(arg);
-            }
-            return string.Join(' ', now);
+            // A setting given again replaces every old value of it, those of several consoles too.
+            now.RemoveAll(o => add.Any(a => Key(a) == Key(o)));
+            return string.Join(' ', now.Concat(add));
         });
         if (named == "ALL") machine.Put("/etc/kernel/cmdline", machine.Files[entries[^1]].Content.Split("options ")[1].Trim() + "\n");
         return new Result("");
@@ -307,7 +327,7 @@ public sealed partial class SimCommands
                 if (words.Any(w => w is "init=/bin/bash" or "init=/bin/sh" or "init=/usr/bin/bash" or "init=/usr/bin/sh"))
                     return To(words.Contains("rw") ? "init rw" : "init", $"... starting Linux ...\nbash-5.2# \n");
                 // The last target named is the one that counts.
-                var target = words.LastOrDefault(w => w is "rescue" or "single" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
+                var target = words.LastOrDefault(w => w is "rescue" or "single" or "s" or "S" or "emergency" or "1" or "3" or "5" || w.StartsWith("systemd.unit=", StringComparison.Ordinal)) switch
                 {
                     null => null, "3" => "multi-user.target", "5" => "graphical.target", "emergency" => "emergency.target",
                     var unit when unit.StartsWith("systemd.unit=", StringComparison.Ordinal) => unit["systemd.unit=".Length..],
@@ -325,73 +345,157 @@ public sealed partial class SimCommands
             case "rescue-ask": return RescuePassword(line);
             case "rd-ask":
                 return To("rd", "sh-5.2# \n");
-            case "rd":
+            case "rd" when !Has("chroot"):
                 switch (command)
                 {
-                    case "mount" when args is ["-o", var o, "/sysroot"] && o.Split(',').Contains("remount") && o.Split(',').Contains("rw"): return At("", "rw");
+                    case "mount" when args is ["-o", var o, "/sysroot"] && IsRemountForWriting(o): return At("", "rw");
                     case "mount" when args is ["-o", var o, "/"] && o.Contains("rw", StringComparison.Ordinal):
                         return new Result("", 32, "mount: /: mount point not mounted or bad option.\n");
-                    case "mount": return new Result($"/dev/mapper/rocky-root on /sysroot type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
-                    case "chroot" when args is ["/sysroot", ..]: return At("", "chroot");
-                    case "passwd":
-                        if (!Has("chroot")) return new Result("", 1, "sh: passwd: command not found\n");
-                        return !Has("rw") ? new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1)
-                            : At("New password: \n", "pw1");
-                    case "cd":
-                        if (args is ["/"] or ["/sysroot"]) stage.Remove("away");
-                        else if (!stage.Contains("away")) stage.Add("away");
-                        return At("");
-                    case "touch" when args is ["/.autorelabel"] && Has("chroot") || args is [".autorelabel"] && Has("chroot") && !Has("away")
-                        || args is ["/sysroot/.autorelabel"]:
-                        return Has("rw") ? At("", "relabel") : new Result("", 1, "touch: cannot touch '/.autorelabel': Read-only file system\n");
-                    case "getenforce": return new Result("", 127, "sh: getenforce: command not found\n");
-                    case "exit" or "logout":
-                        if (Has("chroot"))
-                        {
-                            stage.Remove("chroot");
-                            return At("exit\n");
-                        }
-                        return Continue(stage);
-                    case "reboot": return Continue(stage);
-                    case "ls": return new Result(Has("chroot") ? "bin  boot  dev  etc  home  proc  root  run  sys  tmp  usr  var\n" : "bin  dev  etc  proc  run  sys  sysroot  tmp  usr  var\n");
+                    case "mount" when args.Count == 0: return new Result(RootMountLine("/sysroot"));
+                    case "chroot" when args is ["/sysroot", ..]:
+                        _recoveryShell = null;
+                        return At("", "chroot");
+                    case "exit" or "logout" or "reboot": return Continue();
+                    case "ls" when args.Count == 0: return new Result("bin  dev  etc  proc  run  sys  sysroot  tmp  usr  var\n");
                 }
-                return new Result("", 127, $"sh: {command}: command not found\n");
-            case "init":
+                if (command == "vi") return new Result("", 1, "(In practice, edit after \"chroot /sysroot\", where the server's own files are.)\n");
+                // The start-up image has few programs, and the server's own files are under /sysroot in it.
+                if (command.Length > 0 && command != ">" && !StartupImagePrograms.Contains(command)) return new Result("", 127, $"sh: {command}: command not found\n");
+                return InRecoveryShell(SysrootPath().Replace(typed, "$1/"));
+            case "init" or "rd":
+                // "remount && passwd && exec init" on one line: what comes before the end of the shell runs first.
+                if (LeavesRecovery().Match(typed) is { Success: true } leaves && leaves.Groups[1].Value.Trim() is { Length: > 0 } first)
+                {
+                    var before = InRecoveryShell(first);
+                    if (TypingRecoveryPassword || before.Code != 0 && leaves.Groups[2].Value == "&&") return before;
+                    var then = RecoveryLine(leaves.Groups[3].Value);
+                    return then with { Output = before.Output + before.Error + then.Output };
+                }
+                if (_logins.Count > 0) return InRecoveryShell(typed);
                 switch (command)
                 {
-                    case "mount" when args is ["-o", var o, "/"] && o.Split(',').Contains("remount") && o.Split(',').Contains("rw"): return At("", "rw");
-                    case "mount": return new Result($"/dev/mapper/rocky-root on / type xfs ({(Has("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n");
-                    case "passwd":
-                        return !Has("rw") ? new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1)
-                            : At("New password: \n", "pw1");
-                    // This shell starts in /, so the file can be named without its slash until it goes elsewhere.
-                    case "cd":
-                        stage.Remove("away");
-                        return args is [] or ["/"] ? At("", "") : At("", "away");
-                    case "touch" when args is ["/.autorelabel"] || args is [".autorelabel"] && !Has("away"):
-                        return Has("rw") ? At("", "relabel") : new Result("", 1, "touch: cannot touch '/.autorelabel': Read-only file system\n");
-                    case "exec" when args is ["/sbin/init"] or ["/usr/sbin/init"] or ["/usr/lib/systemd/systemd"]: return Continue(stage);
-                    case "reboot" or "/usr/sbin/reboot" or "/sbin/reboot" when args.Contains("-f"): return Continue(stage);
-                    case "reboot": return new Result("", 1, "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to system scope bus via local transport: Host is down\n");
+                    case "exec" when stage[0] == "init" && args is ["/sbin/init"] or ["/usr/sbin/init"] or ["/usr/lib/systemd/systemd"]: return Continue();
+                    case "/usr/sbin/reboot" or "/sbin/reboot" when stage[0] == "init" && args.Contains("-f"): return Continue();
+                    case "exit" or "logout" when stage[0] == "rd":
+                        stage.Remove("chroot");
+                        return At("exit\n");
                     case "exit":
                         machine.SetBootStage("");
                         return Restarted("Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000\n(The practice server is switched off and on again.)\n");
-                    case "getenforce": return new Result("", 127, "bash: getenforce: command not found\n");
-                    // Which target starts is only a link, so it can be set before anything runs.
-                    case "systemctl" when args is ["get-default"]: return new Result(machine.DefaultTargetName + "\n");
-                    case "systemctl" when args is ["set-default", var wanted] && BootLab.Targets.Contains(wanted.Contains('.') ? wanted : wanted + ".target"):
-                        if (!Has("rw")) return new Result("", 1, "Failed to set default target: Read-only file system\n");
-                        return TargetVerb(["set-default", wanted], "root");
-                    case "ln" when args is ["-sf" or "-sfn" or "-snf" or "-fs", var to, BootLab.DefaultTarget] && BootLab.Targets.Contains(to[(to.LastIndexOf('/') + 1)..]):
-                        if (!Has("rw")) return new Result("", 1, "ln: cannot remove '/etc/systemd/system/default.target': Read-only file system\n");
-                        TargetVerb(["set-default", to[(to.LastIndexOf('/') + 1)..]], "root");
-                        return new Result("");
                 }
-                return new Result("", 127, $"bash: {command}: command not found\n");
+                return InRecoveryShell(typed);
             default:
                 return To("grub", GrubMenu());
         }
     }
+
+    // The programs of the start-up image that rd.break stops in, apart from those of bash itself.
+    private static readonly HashSet<string> StartupImagePrograms = new(StringComparer.Ordinal)
+        { "awk", "cat", "cd", "chmod", "chown", "cp", "cut", "echo", "find", "findmnt", "grep", "journalctl", "less", "ln", "ls", "mkdir", "mount", "mv", "pwd", "readlink", "rm", "sed", "sort", "stat", "tail", "tr", "umount", "uname" };
+
+    // The shell that was set up last: the start it belongs to, and whether it is the one inside the chroot.
+    private (int Boots, bool Chroot)? _recoveryShell;
+
+    private static bool IsRemountForWriting(string options) => options.Split(',') is var o && o.Contains("remount") && o.Contains("rw");
+
+    private string RootMountLine(string folder) => $"/dev/vda4 on {folder} type xfs ({(machine.BootStage.Split(' ').Contains("rw") ? "rw" : "ro")},relatime,attr2,inode64)\n";
+
+    [GeneratedRegex(@"^(.*?)(;|&&)\s*(exec\s+/\S+|/(?:usr/)?sbin/reboot\s+-f|exit)\s*$")]
+    private static partial Regex LeavesRecovery();
+
+    [GeneratedRegex(@"(^|[\s'""=>])/sysroot(?:/|(?=\s|$))")]
+    private static partial Regex SysrootPath();
+
+    /// <summary>
+    /// A line in a recovery shell, run by root on the server's own files. The shell of init=/bin/bash has read no login file:
+    /// its path has no sbin folder and its umask is 0, as on a real Rocky Linux 10.3.
+    /// </summary>
+    private Result InRecoveryShell(string line)
+    {
+        var inChroot = machine.BootStage.StartsWith("rd", StringComparison.Ordinal);
+        if (_recoveryShell != (machine.Boots, inChroot))
+        {
+            _recoveryShell = (machine.Boots, inChroot);
+            StartShell("root", "su");
+            _aliases.Clear();
+            SetVariables(new Dictionary<string, string>
+            {
+                ["PATH"] = inChroot ? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin" : "/usr/local/bin:/usr/bin",
+                ["HOME"] = inChroot ? "/root" : "/", ["TERM"] = "linux",
+            }, ["PATH", "HOME", "TERM"]);
+            KeepMask("root", inChroot ? SimMachine.Octal("022") : 0);
+            Cwd = "/";
+        }
+        if (line.Length == 0) return new Result("");
+
+        var known = machine.Files.Keys.ToHashSet(StringComparer.Ordinal);
+        var accounts = AccountFiles.ToDictionary(f => f, f => machine.Files.GetValueOrDefault(f)?.Content);
+        SyncAccountFiles();
+        var result = Interpret(line, User);
+        // No policy is loaded yet, so a file made here gets no label until the server relabels itself.
+        foreach (var (path, file) in machine.Files)
+            if (!known.Contains(path) && !path.StartsWith("/var/lib/veyralab/", StringComparison.Ordinal)
+                || accounts.TryGetValue(path, out var content) && content != file.Content) file.Label = "unlabeled_t";
+        return result;
+    }
+
+    private static readonly string[] AccountFiles = ["/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow"];
+
+    /// <summary>What differs in a recovery shell, where neither systemd nor SELinux runs. Null leaves it to the server's usual answer.</summary>
+    private Result? RhcsaRecovery(string command, List<string> args, string stdin, string user)
+    {
+        if (!AtRecoveryShell) return null;
+        var stage = machine.BootStage.Split(' ').ToList();
+        switch (command)
+        {
+            case "mount" when args is ["-o", var o, "/"] && IsRemountForWriting(o):
+                if (!stage.Contains("rw")) machine.SetBootStage(machine.BootStage + " rw");
+                return new Result("");
+            case "mount" when args is ["-o", var back, "/"] && back.Split(',') is var words && words.Contains("remount") && words.Contains("ro"):
+                machine.SetBootStage(string.Join(' ', stage.Where(s => s != "rw")));
+                return new Result("");
+            case "mount" when args.Count == 0 && stage[0] == "init":
+                return new Result(RootMountLine("/"));
+            case "passwd" when user == "root" && args is [] or ["root"]:
+                if (machine.RootIsReadOnly) return new Result("New password: \npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 1);
+                machine.SetBootStage(machine.BootStage + " pw1");
+                return new Result("New password: \n");
+            // The same change without the two questions.
+            case "passwd" when args.Contains("--stdin") && args.All(a => a is "--stdin" or "root"):
+            case "chpasswd" when stdin.StartsWith("root:", StringComparison.Ordinal) && stdin.TrimEnd('\n').IndexOf('\n') < 0:
+                if (machine.RootIsReadOnly) return Fail($"{command}: cannot lock /etc/passwd; try again later.");
+                ChooseRootPassword(stage, command == "passwd" ? stdin.TrimEnd('\n') : stdin.TrimEnd('\n')["root:".Length..]);
+                return new Result("");
+            case "getenforce": return new Result("Disabled\n");
+            case "sestatus": return new Result("SELinux status:                 disabled\n");
+            case "restorecon": return new Result("");
+            // -t alone changes one part of a label, and a file written in this shell has none.
+            case "chcon" when args is ["-t", _, "/etc/shadow"] && machine.TypeOf("/etc/shadow") == "unlabeled_t":
+                return Fail("chcon: can't apply partial context to unlabeled file '/etc/shadow'");
+            case "nmcli": return Fail("Error: Could not create NMClient object: Could not connect: No such file or directory.");
+            case "reboot" or "poweroff" or "halt" or "shutdown":
+                return stage[0] == "rd" ? new Result("Running in chroot, ignoring request.\n") : Fail(NoSystemd);
+            case "systemctl" when !args.Any(a => a is "enable" or "disable" or "mask" or "unmask" or "is-enabled" or "get-default" or "set-default" or "cat" or "list-unit-files"):
+                return stage[0] == "rd" ? new Result("Running in chroot, ignoring request.\n") : Fail(NoSystemd);
+            default: return null;
+        }
+    }
+
+    private const string NoSystemd = "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to system scope bus via local transport: Host is down";
+
+    private void ChooseRootPassword(List<string> stage, string password)
+    {
+        stage.RemoveAll(s => s.StartsWith("set=", StringComparison.Ordinal));
+        machine.SetBootStage(string.Join(' ', stage.Append("set=" + Convert.ToHexString(Encoding.UTF8.GetBytes(password)))));
+        // The kernel's own shell runs without a policy, so a file it writes gets no label.
+        machine.Files["/etc/shadow"].Label = "unlabeled_t";
+    }
+
+    /// <summary>Whether a root shell of the recovery is reading, which edits and runs what the server has.</summary>
+    internal bool AtRecoveryShell => InRecovery && machine.BootStage.Split(' ')[0] is "init" or "rd" && !TypingRecoveryPassword;
+
+    /// <summary>Whether that shell has the server's own files at /, so that an editor can open them.</summary>
+    internal bool EditsInRecovery => AtRecoveryShell && machine.BootStage.Split(' ') is var stage && (stage[0] == "init" || stage.Contains("chroot"));
 
     // The two lines that answer passwd's two questions, or nothing when it has not asked. The password is remembered until the second one matches.
     private Result? PasswordLine(List<string> stage, string typed)
@@ -409,8 +513,7 @@ public sealed partial class SimCommands
             machine.SetBootStage(string.Join(' ', stage));
             return new Result("Sorry, passwords do not match.\npasswd: Authentication token manipulation error\npasswd: password unchanged\n", 10);
         }
-        stage.RemoveAll(s => s.StartsWith("set=", StringComparison.Ordinal));
-        machine.SetBootStage(string.Join(' ', stage.Append("set=" + Convert.ToHexString(Encoding.UTF8.GetBytes(typed)))));
+        ChooseRootPassword(stage, typed);
         return new Result("passwd: password updated successfully\n");
     }
 
@@ -419,17 +522,18 @@ public sealed partial class SimCommands
         && (stage[0] is "rd-locked" or "rescue-ask" || stage.Any(s => s == "pw1" || s.StartsWith("pw2=", StringComparison.Ordinal)));
 
     // Leaving the recovery shell: the start goes on, and what was done there now counts, or does not.
-    private Result Continue(List<string> stage)
+    private Result Continue()
     {
-        var password = stage.FirstOrDefault(s => s.StartsWith("set=", StringComparison.Ordinal));
-        var relabel = stage.Contains("relabel");
+        var password = machine.BootStage.Split(' ').FirstOrDefault(s => s.StartsWith("set=", StringComparison.Ordinal));
+        var relabel = machine.Files.ContainsKey(SimMachine.AutoRelabel);
         machine.SetBootStage("");
         var said = new StringBuilder("... the start goes on ...\n");
         var locked = machine.Files.ContainsKey(SimMachine.RootLockedFile);
-        // The kernel's own shell runs without a policy, so a file it writes gets no label.
-        if (password is not null && !locked) machine.Files["/etc/shadow"].Label = "unlabeled_t";
-        if (relabel) machine.Put(SimMachine.AutoRelabel, "");
-        if (password is not null && (relabel || !locked))
+        // A full relabel puts the label back at the start. So does chcon in the recovery shell, for this one file.
+        var labelled = relabel || machine.TypeOf("/etc/shadow") == "shadow_t";
+        LeaveAll();
+        Cwd = $"/home/{SimMachine.Learner}";
+        if (password is not null && (labelled || !locked))
         {
             var chosen = Encoding.UTF8.GetString(Convert.FromHexString(password[4..]));
             machine.Put(SimMachine.RootPasswordFile, chosen + "\n", mode: "600");
@@ -440,8 +544,8 @@ public sealed partial class SimCommands
         }
         else if (password is not null)
             machine.Log("kernel", "SELinux: /etc/shadow was written without a label. Logins cannot read it.");
-        // A password written without a relabel is one the started system cannot read, so it refuses it at the login.
-        if (password is not null && !relabel && machine.Files.ContainsKey(SimMachine.RootLockedFile))
+        // A password file without its label is one the started system cannot read, so it refuses it at the login.
+        if (password is not null && !labelled && machine.Files.ContainsKey(SimMachine.RootLockedFile))
             said.Append($"\n{machine.Name} login: root\nPassword: \nLogin incorrect\n\n(Nobody can sign in, so the practice server is restarted.)\n");
         return Restarted(said.ToString());
     }

@@ -77,7 +77,7 @@ public class SimDeepInputTests
 
             SimCommands shell = new(machine) { Interactive = false };
             shell.Run($"w='{word} {word} {word} {word}'").Code.Should().Be(0);
-            for (int i = 0; i < 11; i++)
+            for (int i = 0; i < 13; i++)
             {
                 shell.Run("w=\"$w $w\"").Code.Should().Be(0);
             }

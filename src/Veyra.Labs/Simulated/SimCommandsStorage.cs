@@ -10,11 +10,12 @@ public sealed partial class SimCommands
 {
     // ---- df ----------------------------------------------------------------------------------
 
-    private sealed record Filesystem(string Source, string Type, string Target, long Kib, long UsedKib, long Inodes, long UsedInodes);
+    private sealed record Filesystem(string Source, string Type, string Target, long Kib, long UsedKib, long Inodes, long UsedInodes, long? FreeKib = null);
 
     /// <summary>The filesystems on this machine, the root one first. Its figures are fixed; the small ones add up their files.</summary>
     private List<Filesystem> Filesystems()
     {
+        if (machine.IsRhcsa) return ExamFilesystems();
         var list = new List<Filesystem> { new("/dev/sda2", "ext4", "/", 25_600_000, 6_350_000, 1_638_400, 100_000) };
         long Inodes(string target) => machine.Files.Keys.Count(p => p == target || p.StartsWith(target + "/", StringComparison.Ordinal));
         long Used(string target) => machine.Files.Where(f => f.Key == target || f.Key.StartsWith(target + "/", StringComparison.Ordinal))
@@ -32,10 +33,12 @@ public sealed partial class SimCommands
         return list;
     }
 
-    /// <summary>df with -h, -i, -T, -k, -t TYPE, -x TYPE, --output=FIELDS and paths.</summary>
+    /// <summary>df with -h, -i, -T, -k, -m, -B SIZE, -l, -t TYPE, -x TYPE, --output=FIELDS and paths.</summary>
     private Result Df(List<string> args)
     {
         bool human = false, inodes = false, types = false;
+        // The size of a block in KiB, and what -B wrote behind each number.
+        var (block, suffix, blockName) = (1L, "", "1K");
         string[]? fields = null;
         var only = new List<string>();
         var without = new List<string>();
@@ -49,6 +52,12 @@ public sealed partial class SimCommands
                 if (a == "--human-readable") human = true;
                 else if (a == "--inodes") inodes = true;
                 else if (a == "--print-type") types = true;
+                else if (a == "--local") { }
+                else if (a.StartsWith("--block-size=", StringComparison.Ordinal))
+                {
+                    if (!BlockAsked(a["--block-size=".Length..])) return Fail($"df: invalid --block-size argument '{a["--block-size=".Length..]}'");
+                }
+                else if (a == "--output") fields = ["source", "fstype", "itotal", "iused", "iavail", "ipcent", "size", "used", "avail", "pcent", "file", "target"];
                 else if (a.StartsWith("--output=", StringComparison.Ordinal)) fields = a["--output=".Length..].Split(',');
                 else if (a.StartsWith("--type=", StringComparison.Ordinal)) only.Add(a["--type=".Length..]);
                 else if (a.StartsWith("--exclude-type=", StringComparison.Ordinal)) without.Add(a["--exclude-type=".Length..]);
@@ -62,22 +71,39 @@ public sealed partial class SimCommands
                 else if (letter == 'i') inodes = true;
                 else if (letter == 'T') types = true;
                 else if (letter is 'k' or 'P') human = false;
-                else if (letter is 't' or 'x')
+                else if (letter == 'l') { }
+                else if (letter == 'm') (human, block, suffix, blockName) = (false, 1024, "", "1M");
+                else if (letter is 't' or 'x' or 'B')
                 {
                     var value = j + 1 < a.Length ? a[(j + 1)..] : i + 1 < args.Count ? args[++i] : null;
                     if (value is null) return Missing("df", $"option requires an argument -- '{letter}'");
-                    (letter == 't' ? only : without).Add(value);
+                    if (letter != 'B') (letter == 't' ? only : without).Add(value);
+                    else if (!BlockAsked(value)) return Fail($"df: invalid -B argument '{value}'");
                     break;
                 }
                 else return Missing("df", $"invalid option -- '{letter}'");
             }
         }
-        if (fields is not null && fields.FirstOrDefault(f => f is not ("source" or "fstype" or "size" or "used" or "avail" or "pcent"
+        // "M" and "1M" count in MiB. A letter alone is written behind the numbers too.
+        bool BlockAsked(string size)
+        {
+            var asked = BlockSizeAsked().Match(size);
+            if (!asked.Success) return false;
+            var unit = asked.Groups[2].Value;
+            var kib = unit switch { "K" => 1L, "M" => 1024, _ => 1024 * 1024 };
+            var count = asked.Groups[1].Length > 0 ? long.Parse(asked.Groups[1].Value, CultureInfo.InvariantCulture) : 1;
+            (human, block, suffix, blockName) = (false, kib * count, asked.Groups[1].Length > 0 ? "" : unit, $"{count}{unit}");
+            return count > 0;
+        }
+
+        if (fields is not null && fields.FirstOrDefault(f => f is not ("source" or "fstype" or "size" or "used" or "avail" or "pcent" or "file"
             or "itotal" or "iused" or "iavail" or "ipcent" or "target")) is { } unknown)
             return Fail($"df: option --output: field ‘{unknown}’ unknown\nTry 'df --help' for more information.");
         fields ??= inodes ? ["source", "itotal", "iused", "iavail", "ipcent", "target"] : ["source", "size", "used", "avail", "pcent", "target"];
         if (types) fields = [fields[0], "fstype", .. fields[1..]];
 
+        // Looking at a folder that autofs watches mounts it.
+        if (machine.IsRhcsa) foreach (var name in names) machine.Automount(Full(name) + "/.");
         var all = Filesystems();
         var errors = new StringBuilder();
         var shown = new List<Filesystem>();
@@ -85,6 +111,8 @@ public sealed partial class SimCommands
         {
             var path = Full(name);
             if (!machine.Files.ContainsKey(path)) errors.Append($"df: {name}: No such file or directory\n");
+            else if (machine.IsRhcsa)
+                shown.Add(all.Where(f => Follow(path) == f.Target || Follow(path).StartsWith(f.Target.TrimEnd('/') + "/", StringComparison.Ordinal)).MaxBy(f => f.Target.Length)!);
             else shown.Add(all.First(f => f.Target == Mount(Follow(path))));
         }
         if (names.Count == 0) shown = all;
@@ -92,23 +120,23 @@ public sealed partial class SimCommands
         if (shown.Count == 0)
             return new Result("", 1, errors.Length > 0 ? errors.ToString() : "df: no file systems processed\n");
 
-        // Sizes are in KiB unless -h; counts of files are plain numbers unless -h.
-        string Size(long kib) => human ? DuHuman(kib * 1024) : kib.ToString(CultureInfo.InvariantCulture);
+        // Sizes are in blocks, rounded up, unless -h; counts of files are plain numbers unless -h.
+        string Size(long kib) => human ? DuHuman(kib * 1024) : ((kib + block - 1) / block).ToString(CultureInfo.InvariantCulture) + suffix;
         string Count(long n) => !human || n < 1024 ? n.ToString(CultureInfo.InvariantCulture) : DuHuman(n);
         static string Percent(long used, long total) => total == 0 ? "-" : $"{(used * 100 + total - 1) / total}%";
         string Title(string field) => field switch
         {
-            "source" => "Filesystem", "fstype" => "Type", "size" => human ? "Size" : "1K-blocks", "used" => "Used",
+            "source" => "Filesystem", "fstype" => "Type", "size" => human ? "Size" : blockName + "-blocks", "used" => "Used",
             "avail" => human ? "Avail" : "Available", "pcent" => "Use%", "itotal" => "Inodes", "iused" => "IUsed",
-            "iavail" => "IFree", "ipcent" => "IUse%", _ => "Mounted on",
+            "iavail" => "IFree", "ipcent" => "IUse%", "file" => "File", _ => "Mounted on",
         };
         // Some of the root filesystem is kept back, so what is used and what is left do not add up to its size.
-        long Available(Filesystem f) => f.Target == "/" ? 18_100_000 : f.Kib - f.UsedKib;
+        long Available(Filesystem f) => f.FreeKib ?? (f.Target == "/" ? 18_100_000 : f.Kib - f.UsedKib);
         string Value(Filesystem f, string field) => field switch
         {
             "source" => f.Source, "fstype" => f.Type, "size" => Size(f.Kib), "used" => Size(f.UsedKib), "avail" => Size(Available(f)),
             "pcent" => Percent(f.UsedKib, f.UsedKib + Available(f)), "itotal" => Count(f.Inodes), "iused" => Count(f.UsedInodes),
-            "iavail" => Count(f.Inodes - f.UsedInodes), "ipcent" => Percent(f.UsedInodes, f.Inodes), _ => f.Target,
+            "iavail" => Count(f.Inodes - f.UsedInodes), "ipcent" => Percent(f.UsedInodes, f.Inodes), "file" => names.Count == 0 ? "-" : names[Math.Min(shown.IndexOf(f), names.Count - 1)], _ => f.Target,
         };
         var rows = shown.Select(f => fields.Select(field => Value(f, field)).ToArray()).Prepend(fields.Select(Title).ToArray()).ToList();
         var widths = fields.Select((field, c) => Math.Max(field is "source" ? 14 : field is "fstype" ? 4 : field is "pcent" or "ipcent" ? 4 : 5,
@@ -278,4 +306,7 @@ public sealed partial class SimCommands
         }
         return new Result("");
     }
+
+    [GeneratedRegex(@"^(\d*)([KMG])(?:iB)?$")]
+    private static partial Regex BlockSizeAsked();
 }

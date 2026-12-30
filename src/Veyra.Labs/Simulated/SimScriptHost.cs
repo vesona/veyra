@@ -305,7 +305,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private bool TakesInput(List<string> words, string directory)
     {
         var at = 0;
-        while (at < words.Count && words[at] is "sudo" or "command" || at < words.Count && at > 0 && words[at].StartsWith('-')) at++;
+        while (at < words.Count && (words[at] is "sudo" or "command" || at > 0 && (words[at].StartsWith('-') || SimCommands.Assigned(words[at]) is not null))) at++;
         // tar reads the input only when the archive comes through a pipe.
         if (at < words.Count && words[at] == "tar")
             return !words.Skip(at + 1).Where((a, i) => i == 0 || a.StartsWith('-')).Any(a => a.Contains('f', StringComparison.Ordinal))
@@ -313,6 +313,8 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         // "sudo -u NAME command": the name belongs to the option.
         if (at > 1 && words[at - 1] == "-u" && at + 1 < words.Count) at++;
         if (at < words.Count && AsksForInput(words[at], words.Skip(at + 1).ToList())) return true;
+        // Passwords: "sudo -S" reads one, and so does su, unless root asks.
+        if (words.Take(at).Contains("-S") || words[0] == "su" && _user != "root") return true;
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
         // "-" is the input wherever it stands, and "bash -c" hands it to what it runs.
@@ -324,11 +326,14 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     }
 
     // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
-    private static bool AsksForInput(string name, List<string> args) => args.Any(a => a is "-" or "--stdin") || name switch
+    private static bool AsksForInput(string name, List<string> args) => name switch
     {
-        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "passwd" or "sfdisk" or "su" => true,
+        "su" => false, // its "-" is a login, and it asks for a password only when root does not run it
+        _ when args.Any(a => a is "-" or "--stdin") => true,
+        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
         "crontab" => args.Count == 0,
         "fdisk" => !args.Contains("-l"),
+        "chage" or "passwd" => args.All(a => !a.StartsWith('-')),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
         "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
         _ => false,
@@ -544,7 +549,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     {
         var (resolved, _) = path.ResolveWithoutSymbolicLinks();
         if (resolved.Path == "/dev/null") return FileOpenResult.Opened(FileDescriptor.ForWritableDevNull(mode), 0);
-        var exists = _machine.Files.ContainsKey(_commands.Follow(resolved.Path));
+        var exists = _machine.Files.ContainsKey(Place(resolved.Path));
         if (exists && creationMode == FileCreationMode.CreateNew) return Refused("File exists", OperationErrorKind.AlreadyExists);
         // Writing nothing makes the file, or empties it, and says why it may not be written.
         var keep = mode != WritableFileOpenMode.WriteTruncate;
@@ -578,15 +583,18 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     }
 
     private bool ReadsAnother(FilePathLookup lookup) =>
-        _machine.Files.TryGetValue(_commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path), out var file) && Reads().IsMatch(file.Content);
+        _machine.Files.TryGetValue(Place(lookup.ResolveWithoutSymbolicLinks().Path.Path), out var file) && Reads().IsMatch(file.Content);
 
     [GeneratedRegex(@"(?:^|[;&|{(\s])(?:\.|source)\s", RegexOptions.Multiline)]
     private static partial Regex Reads();
 
+    // Where a path leads once every link in it is followed.
+    private string Place(string path) => _commands.Follow(_commands.Full(path));
+
     private FilePathResolutionResult Describe(FilePathLookup lookup, bool capture)
     {
         var (resolved, _) = lookup.ResolveWithoutSymbolicLinks();
-        var path = _commands.Follow(resolved.Path);
+        var path = Place(resolved.Path);
         if (path == "/dev/null")
             return FilePathResolutionResult.Success(new FilePathInfo(FilePathKind.CharacterDevice, Metadata(0, _machine.Now, 4 | 2))) with
             {
@@ -600,7 +608,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         var bits = new[] { 4, 2, 1 }.Where(bit => _machine.Allows(file, _user, bit)).Sum();
         var kind = file.IsDirectory ? FilePathKind.Directory : FilePathKind.File;
         var result = FilePathResolutionResult.Success(new FilePathInfo(kind,
-            Metadata(file.IsDirectory ? 4096 : Encoding.UTF8.GetByteCount(file.Content), file.Modified, bits)));
+            Metadata(file.IsDirectory ? 4096 : Math.Max(file.Size, Encoding.UTF8.GetByteCount(file.Content)), file.Modified, bits)));
         if (!capture) return result;
         var (content, why) = _commands.Read(path, _user);
         return result with
@@ -627,7 +635,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
 
     private DirectoryListingResult List(FilePathLookup lookup)
     {
-        var path = _commands.Follow(lookup.ResolveWithoutSymbolicLinks().Path.Path);
+        var path = Place(lookup.ResolveWithoutSymbolicLinks().Path.Path);
         if (!_machine.Files.TryGetValue(path, out var folder))
             return DirectoryListingResult.Failure(Error("No such file or directory", OperationErrorKind.NotFound));
         if (!folder.IsDirectory) return DirectoryListingResult.Failure(Error("Not a directory", OperationErrorKind.NotDirectory));

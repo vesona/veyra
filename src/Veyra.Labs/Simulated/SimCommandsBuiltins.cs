@@ -24,21 +24,36 @@ public sealed partial class SimCommands
         return new Result(output.ToString(), found ? 0 : 1);
     }
 
+    private static readonly string[] ShellKeywords = ["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "select", "time", "{", "}", "[[", "]]", "!"];
+
+    /// <summary>"type": what each name is. -a names everything of that name, -P only the program's file, -t only the kind.</summary>
     private Result TypeOf(List<string> args, string user)
     {
-        var terse = args.Remove("-t");
+        var letters = string.Concat(args.TakeWhile(a => a.StartsWith('-') && a.Length > 1).Select(a => a[1..]));
+        if (letters.FirstOrDefault(c => !"afptP".Contains(c)) is var wrong and not '\0') return new Result("", 2, $"bash: type: -{wrong}: invalid option\ntype: usage: type [-afptP] name [name ...]\n");
+        var (terse, all, files) = (letters.Contains('t'), letters.Contains('a'), letters.Contains('P'));
         var output = new StringBuilder();
         var errors = new StringBuilder();
-        foreach (var name in args)
+        var missing = false;
+        foreach (var name in args.SkipWhile(a => a.StartsWith('-') && a.Length > 1))
         {
-            if (machine.IsRhcsa && Nesting == 0 && _aliases.TryGetValue(name, out var alias))
-                output.Append(terse ? "alias\n" : $"{name} is aliased to `{alias}'\n");
-            else if (ShellBuiltins.Contains(name)) output.Append(terse ? "builtin\n" : $"{name} is a shell builtin\n");
-            else if (Program(name, user) is { } path) output.Append(terse ? "file\n" : $"{name} is {path}\n");
-            else if (!terse) errors.Append($"bash: type: {name}: not found\n");
+            var said = new List<string>();
+            if (!files)
+            {
+                if (machine.IsRhcsa && Nesting == 0 && _aliases.TryGetValue(name, out var alias)) said.Add(terse ? "alias" : $"{name} is aliased to `{alias}'");
+                if (ShellKeywords.Contains(name)) said.Add(terse ? "keyword" : $"{name} is a shell keyword");
+                if (ShellBuiltins.Contains(name) || machine.IsRhcsa && PartOfBash.Contains(name)) said.Add(terse ? "builtin" : $"{name} is a shell builtin");
+            }
+            // Many builtins have a program of the same name beside them.
+            if ((said.Count == 0 || all) && (Program(name, user) ?? (machine.IsRhcsa && machine.Files.ContainsKey("/usr/bin/" + name) ? "/usr/bin/" + name : null)) is { } path)
+                said.Add(terse ? "file" : files || letters.Contains('p') ? path : $"{name} is {path}");
+            if (letters.Contains('p') && !all && said is [var only] && !only.StartsWith('/')) continue;
+            foreach (var line in said.Take(all ? said.Count : 1)) output.Append(line).Append('\n');
+            if (said.Count > 0) continue;
+            missing = true;
+            if (!terse && !files) errors.Append($"bash: type: {name}: not found\n");
         }
-        var missing = args.Count(a => !ShellBuiltins.Contains(a) && !(machine.IsRhcsa && _aliases.ContainsKey(a)) && Program(a, user) is null);
-        return new Result(output.ToString(), args.Count > 0 && missing == 0 ? 0 : 1, errors.ToString());
+        return new Result(output.ToString(), missing ? 1 : 0, errors.ToString());
     }
 
     // ---- echo and printf ---------------------------------------------------------------------

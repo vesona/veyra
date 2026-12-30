@@ -99,7 +99,7 @@ public sealed partial class SimCommands
         return new Result(said.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
-    private Result Chown(string command, List<string> operands, string user, bool recursive)
+    private Result Chown(string command, List<string> operands, string user, bool recursive, bool verbose, bool changes)
     {
         if (operands.Count < 2) return Missing(command, operands.Count == 0 ? "missing operand" : $"missing operand after '{operands[0]}'");
         var spec = operands[0].Split(':', 2);
@@ -112,6 +112,7 @@ public sealed partial class SimCommands
         else if (owner != "" && !machine.UserExists(owner)) return Fail($"{command}: invalid user: ‘{operands[0]}’");
         if (machine.IsRhcsa && int.TryParse(group, out var gid)) group = machine.RhcsaGroups().FirstOrDefault(g => g.Gid == gid)?.Name ?? group;
         else if (group != "" && !machine.GroupExists(group)) return Fail($"{command}: invalid group: ‘{operands[0]}’");
+        var said = new StringBuilder();
         var errors = new StringBuilder();
         foreach (var (name, file) in Targets(operands.Skip(1), recursive))
         {
@@ -124,10 +125,16 @@ public sealed partial class SimCommands
                 errors.Append($"{command}: changing {(command == "chgrp" ? "group" : "ownership")} of '{name}': Operation not permitted\n");
                 continue;
             }
+            // Only what was asked for is named: "chown bram" says nothing about the group.
+            string Named() => owner == "" ? file.Group : group == "" ? file.Owner : $"{file.Owner}:{file.Group}";
+            var before = Named();
             if (owner != "") file.Owner = owner;
             if (group != "") file.Group = group;
+            var what = owner == "" ? "group" : "ownership";
+            if (before != Named() && (verbose || changes)) said.Append($"changed {what} of '{name}' from {before} to {Named()}\n");
+            else if (verbose) said.Append($"{what} of '{name}' retained as {before}\n");
         }
-        return new Result("", errors.Length > 0 ? 1 : 0, errors.ToString());
+        return new Result(said.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
     /// <summary>The permission bits "u+s", "o+w" or "go=r" name, or null when it is not written that way.</summary>

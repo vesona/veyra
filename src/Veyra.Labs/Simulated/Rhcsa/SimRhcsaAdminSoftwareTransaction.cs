@@ -143,7 +143,7 @@ public sealed partial class SimCommands
         groups ??= [];
         removedGroups ??= [];
         if (steps.Count == 0 && groups.Count == 0 && removedGroups.Count == 0)
-            return new Result(head + "Dependencies resolved.\nNothing to do.\nComplete!\n", 0, errors);
+            return new Result(o.Quiet ? "" : head + "Dependencies resolved.\nNothing to do.\nComplete!\n", 0, errors);
         var text = new StringBuilder(head).Append("Dependencies resolved.\n").Append(Table(steps, groups, removedGroups));
         text.Append("\nTransaction Summary\n").Append(new string('=', 80)).Append('\n');
         foreach (var (act, label) in new[] { (Act.Install, "Install"), (Act.Upgrade, "Upgrade"), (Act.Remove, "Remove"), (Act.Reinstall, "Reinstall"), (Act.Downgrade, "Downgrade") })
@@ -158,6 +158,8 @@ public sealed partial class SimCommands
         }
         else text.Append($"Freed space: {SizeText(steps.Sum(s => SizeOf(s.Name)))}\n");
 
+        // Quiet leaves only the question, and at the end the list of what was done.
+        if (o.Quiet) text.Clear();
         Result Aborted() => new("Operation aborted.\n", 1, errors);
         if (o.No) return new Result(text.ToString() + "Operation aborted.\n", 1, errors);
         if (o.Yes) return Before(text.ToString(), Fetch(o, steps, errors, repos, groups, removedGroups, ""));
@@ -171,7 +173,7 @@ public sealed partial class SimCommands
         var text = new StringBuilder();
         var coming = steps.Where(s => s.Act != Act.Remove).ToList();
         var remote = coming.Where(s => s.Repo != "@commandline").ToList();
-        if (remote.Count > 0)
+        if (remote.Count > 0 && !o.Quiet)
         {
             text.Append("Downloading Packages:\n");
             foreach (var s in remote)
@@ -226,7 +228,7 @@ public sealed partial class SimCommands
             return new Result("The downloaded packages were saved in cache until the next successful transaction.\nComplete!\n", 0, errors);
         }
         var text = new StringBuilder();
-        if (steps.Count > 0)
+        if (steps.Count > 0 && !o.Quiet)
         {
             text.Append("Running transaction check\nTransaction check succeeded.\nRunning transaction test\nTransaction test succeeded.\nRunning transaction\n");
             text.Append($"  {"Preparing",-17}: {"",-50} 1/1 \n");
@@ -244,7 +246,7 @@ public sealed partial class SimCommands
         foreach (var (act, label) in new[] { (Act.Upgrade, "Upgraded"), (Act.Install, "Installed"), (Act.Remove, "Removed"), (Act.Reinstall, "Reinstalled"), (Act.Downgrade, "Downgraded") })
             if (steps.Any(s => s.Act == act))
                 text.Append($"{label}:\n").Append(string.Concat(steps.Where(s => s.Act == act).OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => $"  {s.Name}-{s.Evr}.{s.Arch}\n"))).Append('\n');
-        text.Append("Complete!\n");
+        if (!o.Quiet) text.Append("Complete!\n");
         return new Result(text.ToString(), 0, errors);
     }
 
@@ -300,7 +302,7 @@ public sealed partial class SimCommands
             asked.AddRange(found);
         }
         if (errors.Length > 0 && asked.Count == 0 && groups.Count == 0)
-            return new Result("Dependencies resolved.\nNothing to do.\nComplete!\n", 0, errors + "No packages marked for removal.\n");
+            return new Result(o.Quiet ? "" : "Dependencies resolved.\nNothing to do.\nComplete!\n", 0, o.Quiet ? "" : errors + "No packages marked for removal.\n");
 
         var gone = asked.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         var dependents = new List<string>();

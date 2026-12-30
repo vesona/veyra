@@ -205,6 +205,28 @@ public sealed partial class SimMachine
             [Install]
             WantedBy=multi-user.target
             """,
+        ["rescue.service"] = """
+            [Unit]
+            Description=Rescue Shell
+            Documentation=man:sulogin(8)
+            DefaultDependencies=no
+            Conflicts=shutdown.target
+            After=sysinit.target plymouth-start.service
+            Before=shutdown.target
+
+            [Service]
+            Environment=HOME=/root
+            WorkingDirectory=-/root
+            ExecStartPre=-plymouth --wait quit
+            ExecStart=-/usr/lib/systemd/systemd-sulogin-shell rescue
+            Type=idle
+            StandardInput=tty-force
+            StandardOutput=inherit
+            StandardError=inherit
+            KillMode=process
+            IgnoreSIGPIPE=no
+            SendSIGHUP=yes
+            """,
         ["systemd-journald.service"] = """
             [Unit]
             Description=Journal Service

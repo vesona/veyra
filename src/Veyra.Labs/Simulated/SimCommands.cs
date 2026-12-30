@@ -44,6 +44,12 @@ public sealed partial class SimCommands(SimMachine start)
 
     public string Cwd { get; private set; } = $"/home/{SimMachine.Learner}";
 
+    // The current folder as "cd" was told, where that leads through a link.
+    private string _cwdAsWritten = "";
+
+    /// <summary>The current folder as pwd and the prompt name it: through the links it was reached by.</summary>
+    internal string NamedCwd => _cwdAsWritten.Length > 0 && Follow(Full(_cwdAsWritten)) == Cwd ? _cwdAsWritten : Cwd;
+
     /// <summary>Whether what a command prints lands on a terminal, as it does for a learner, and not in a check's capture.</summary>
     public bool Interactive { get; init; } = true;
 
@@ -79,7 +85,7 @@ public sealed partial class SimCommands(SimMachine start)
             _exiting = false;
             try
             {
-                if (InRecovery) return RecoveryLine(line);
+                if (InRecovery && Nesting == 0 && _program is null) return RecoveryLine(line);
                 // After "sudo -i", "su -" or ssh, what is typed is run by that user.
                 if (Nesting == 0 && user == SimMachine.Learner) user = User;
                 if (Nesting == 0 && _program is { } waiting) return waiting(line);
@@ -169,6 +175,9 @@ public sealed partial class SimCommands(SimMachine start)
             or "install" or "ln" or "mkdir" or "printf" or "restorecon" or "rm" or "set" or "sleep" or "test" or "touch" or "true" or "umask"
         && !command.Any(t => t is { Operator: true, Text: "|" });
 
+    // What stands behind the command that is running now. A real shell has started it too, so ps lists it.
+    private IEnumerable<Token> _downThePipe = [];
+
     private Result Pipeline(List<Token> tokens, string user, string stdin = "")
     {
         var errors = "";
@@ -177,6 +186,7 @@ public sealed partial class SimCommands(SimMachine start)
         for (var i = 0; i <= tokens.Count; i++)
         {
             if (i < tokens.Count && tokens[i] is not { Operator: true, Text: "|" }) continue;
+            _downThePipe = tokens.Skip(i + 1);
             result = Stage(tokens.GetRange(start, i - start), stdin, user, piped: i < tokens.Count);
             if (result.Mixed is { } mixed) result = result with { Mixed = errors + mixed };
             errors += result.Error;
@@ -188,6 +198,12 @@ public sealed partial class SimCommands(SimMachine start)
 
     // How many commands are running one another just now.
     private int _inside;
+
+    // Whether the command being run was named with its folder. That runs the program where the shell has one of its own.
+    private bool _byPath;
+
+    // What sudo and xargs start is never part of the shell.
+    private List<string> AsProgram(List<string> words) => machine.IsRhcsa && words[0] == "kill" ? ["/usr/bin/kill", .. words.Skip(1)] : words;
 
     /// <summary>
     /// Runs one command, its words already filled in. sudo, command, nohup, nice, find -exec and others run the rest of
@@ -206,6 +222,7 @@ public sealed partial class SimCommands(SimMachine start)
     {
         if (args.Count == 0) return new Result("");
         var command = machine.IsRhcsa ? WithoutFolder(args[0]) : args[0];
+        _byPath = command != args[0];
         var rest = args.Skip(1).ToList();
         if (command is "cp" or "mv" or "install" && rest is not ["--help"] && TakePlacing(command, rest, user) is { } misplaced) return misplaced;
         var flags = rest.Where(a => a.StartsWith('-') && a.Length > 1).ToList();
@@ -229,7 +246,15 @@ public sealed partial class SimCommands(SimMachine start)
             // The practice server runs it as a real shell does: with its arguments, its input and what was exported.
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
                 return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count == 0 && stdin.Length > 0:
+                return ShellCommand(command, "", stdin, [], "", user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is ["-c", var inner]:
+                // With something in the pipe, the interpreter hands it to the first command inside that reads.
+                if (machine.IsRhcsa && stdin.Length > 0)
+                {
+                    var piped = new SimScriptHost(machine, Child(user), user, stdin, Spent).Run(inner);
+                    return new Result(piped.Output, piped.Code, piped.Error);
+                }
                 return Child(user).RunScript(inner, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest is [var file, ..] && !file.StartsWith('-'):
                 return RunScriptFile(command, file, rest[1..], stdin, user);
@@ -270,8 +295,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "getent": return Getent(operands);
 
             // ---- files and folders ----
-            case "pwd": return new Result(Cwd + "\n");
-            case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? "~", user);
+            case "pwd": return new Result((flags.Contains("-P") ? Cwd : NamedCwd) + "\n");
+            case "cd": return ChangeDirectory(operands.FirstOrDefault() ?? (rest.Contains("-") ? "-" : "~"), user, physical: flags.Contains("-P"));
             case "ls": return ListAll(operands, flags, user);
             case "find": return Find(rest, user, stdin);
             case "touch":
@@ -292,7 +317,8 @@ public sealed partial class SimCommands(SimMachine start)
                 bool Has(string letters, params string[] names) =>
                     flags.Any(f => names.Contains(f) || (!f.StartsWith("--") && f.AsSpan().IndexOfAny(letters) >= 0));
                 var links = Has("L", "--dereference") ? false : Has("rRadP", "--recursive", "--archive", "--no-dereference");
-                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin));
+                char? link = Has("l", "--link") ? 'l' : Has("s", "--symbolic-link") ? 's' : null;
+                var how = new CopyHow(Has("rRa", "--recursive", "--archive"), Has("pa", "--preserve", "--archive"), links, MayReplace(flags, stdin), link, Has("f", "--force"));
                 var copied = Told(command, flags, operands, () => Copy(operands, user, how));
                 // cp -a takes the SELinux label along; a plain copy gets the one of where it lands.
                 if (machine.IsRhcsa && copied.Code == 0 && Has("a", "--archive", "--preserve=all", "--preserve=context")) KeepCopiedLabels(operands);
@@ -307,7 +333,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "chmod": return Chmod(rest, user);
             case "chown" or "chgrp":
                 var deep = flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R')));
-                return Chown(command, operands, user, deep);
+                return Chown(command, operands, user, deep, Has("v", "--verbose"), Has("c", "--changes"));
             case "stat": return StatAll(rest, user);
             case "file": return FileKind(operands, user);
             case "basename": return BaseName(rest);
@@ -382,7 +408,7 @@ public sealed partial class SimCommands(SimMachine start)
         if (!machine.UserExists(runAs)) return Fail($"sudo: unknown user {runAs}");
         // Only the learner is in the sudo group.
         if (user is not ("root" or SimMachine.Learner)) return Fail($"{user} is not in the sudoers file.");
-        return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(rest, stdin, runAs);
+        return rest.Count == 0 ? Fail("usage: sudo [-u USER] command") : Execute(AsProgram(rest), stdin, runAs);
     }
 
     private static Result Sleep(List<string> rest)
@@ -551,17 +577,30 @@ public sealed partial class SimCommands(SimMachine start)
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
-    private Result ChangeDirectory(string target, string user)
+    private Result ChangeDirectory(string target, string user, bool physical = false)
     {
         var back = target == "-";
         if (back) target = _previous;
-        var path = Follow(Full(target));
+        // ".." takes away the last name of the folder as it was written, also behind a link.
+        var written = WithoutDots(target.StartsWith('/') || target.StartsWith('~') ? target : NamedCwd.TrimEnd('/') + "/" + target);
+        var path = Follow(Full(written));
+        if (physical || !machine.Files.ContainsKey(path)) (written, path) = ("", Follow(Full(target)));
         if (!machine.Files.TryGetValue(path, out var dir)) return Fail($"bash: cd: {target}: No such file or directory");
         if (!dir.IsDirectory) return Fail($"bash: cd: {target}: Not a directory");
         if (!Reachable(path, user) || !machine.Allows(dir, user, 1)) return Fail($"bash: cd: {target}: Permission denied");
-        _previous = Cwd;
-        Cwd = path;
-        return new Result(back ? path + "\n" : "");
+        _previous = NamedCwd;
+        (Cwd, _cwdAsWritten) = (path, written.StartsWith('/') ? written : "");
+        return new Result(back ? NamedCwd + "\n" : "");
+    }
+
+    private static string WithoutDots(string path)
+    {
+        if (!path.StartsWith('/')) return path;
+        var names = new List<string>();
+        foreach (var name in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            if (name != "..") { if (name != ".") names.Add(name); }
+            else if (names.Count > 0) names.RemoveAt(names.Count - 1);
+        return "/" + string.Join('/', names);
     }
 
     /// <summary>The names in a folder, if this user could list it.</summary>
@@ -574,12 +613,14 @@ public sealed partial class SimCommands(SimMachine start)
         return Children(path).Select(p => (p[(p.LastIndexOf('/') + 1)..], IsFolder(p)));
     }
 
+    // Keys without a slash at the start hold what stands on disks that are not mounted, which nobody can see.
     public IEnumerable<string> Children(string directory)
     {
         // Every command that walks folders asks this at each level, from inside the level above. Very deep ones would use up
         // the stack, which ends the whole app. This stops first, with an error that is caught.
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        return machine.Files.Keys.Where(k => k != directory && Parent(k) == directory)
+        var within = directory == "/" ? "/" : directory + "/";
+        return machine.Files.Keys.Where(k => k.Length > within.Length && k.StartsWith(within, StringComparison.Ordinal) && k.IndexOf('/', within.Length) < 0)
             .Order(machine.IsRhcsa ? SimNameOrder.Instance : StringComparer.Ordinal);
     }
 

@@ -178,7 +178,10 @@ internal sealed partial class DiskSet
     public static string PathOf(string name) => name.Split('/') is [var vg, var lv] ? $"/dev/mapper/{Mapper(vg, lv)}" : "/dev/" + name;
 
     public IEnumerable<string> Devices() => All.SelectMany(d => d.Parts.OrderBy(p => p.Number).Select(p => d.Name + p.Number).Prepend(d.Name))
-        .Concat(Groups.SelectMany(g => g.Lvs.Select(l => $"{g.Name}/{l.Name}")));
+        .Concat(Volumes());
+
+    /// <summary>The path the kernel gives a device. It knows a volume by its number: /dev/dm-0, /dev/dm-1 and on.</summary>
+    public string KernelPath(string path) => Short(path) is var name && Volumes().IndexOf(name) is var number and >= 0 ? $"/dev/dm-{number}" : path;
 
     public Part? FindPart(string name) => All.SelectMany(d => d.Parts.Select(p => (Name: d.Name + p.Number, Part: p))).FirstOrDefault(p => p.Name == name).Part;
 

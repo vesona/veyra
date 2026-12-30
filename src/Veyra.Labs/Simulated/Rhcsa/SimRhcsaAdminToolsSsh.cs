@@ -12,6 +12,7 @@ public sealed partial class SimCommands
         public string? User;
         public int Port;
         public bool Batch;
+        public bool Keys = true, Passwords = true;
         public string Strict = "ask";
 
         /// <summary>One "-o Name=value". False when it is one this server does not have.</summary>
@@ -25,7 +26,10 @@ public sealed partial class SimCommands
             else if (name == "port" && int.TryParse(value, out var port)) Port = port;
             else if (name == "user") User ??= value;
             else if (name == "identityfile") Identities.Add(value);
-            else return name is "connecttimeout" or "userknownhostsfile" or "loglevel" or "passwordauthentication" or "pubkeyauthentication" or "preferredauthentications";
+            else if (name == "pubkeyauthentication") Keys = value != "no";
+            else if (name == "passwordauthentication") Passwords = value != "no";
+            else if (name == "preferredauthentications") (Keys, Passwords) = (value.Split(',').Contains("publickey"), value.Split(',').Contains("password"));
+            else return name is "connecttimeout" or "userknownhostsfile" or "loglevel";
             return true;
         }
     }
@@ -34,9 +38,15 @@ public sealed partial class SimCommands
     private readonly Dictionary<int, string> _sshLogins = [];
     private string _left = "";
 
-    private void NoteLeaving() => _left = _sshLogins.Remove(_logins.Count, out var host) ? $"Connection to {host} closed.\n" : "";
+    // How deep the shells are that are no login shells, such as those of "su NAME" and "bash".
+    private readonly HashSet<int> _plainShells = [];
 
-    /// <summary>What ssh says once its session has ended, to show after "logout".</summary>
+    internal bool InLoginShell => !_plainShells.Contains(_logins.Count);
+
+    private void NoteLeaving() => _left = (_plainShells.Remove(_logins.Count) ? "exit\n" : "logout\n")
+        + (_sshLogins.Remove(_logins.Count, out var host) ? $"Connection to {host} closed.\n" : "");
+
+    /// <summary>What a shell says as it ends, and then ssh about its session.</summary>
     internal string LeftNote()
     {
         var note = _left;
@@ -184,6 +194,9 @@ public sealed partial class SimCommands
             var path = listed.Replace("%h", home, StringComparison.Ordinal).Replace("%u", name, StringComparison.Ordinal);
             if (!path.StartsWith('/')) path = home + "/" + path;
             if (!target.Files.TryGetValue(path, out var file) || !file.Content.Split('\n').Any(l => !l.TrimStart().StartsWith('#') && l.Split(' ').Contains(blob))) continue;
+            // sshd reads the file as the person who signs in, so one that only root may open is no use.
+            var closed = target.Files.TryGetValue(path[..path.LastIndexOf('/')], out var folder) && !target.Allows(folder, name, 1);
+            if (closed || !target.Allows(file, name, 4)) continue;
             if (target.Sshd("strictmodes", name, "yes") == "yes")
             {
                 var loose = new[] { home, path[..path.LastIndexOf('/')], path }.FirstOrDefault(p =>
@@ -205,11 +218,16 @@ public sealed partial class SimCommands
         new SimCommands(target).SyncAccountFiles();
         var root = target.Sshd("permitrootlogin", remoteUser, "prohibit-password");
         var allowed = AllowedIn(target, remoteUser) && !(remoteUser == "root" && root == "no");
-        var keys = target.Sshd("pubkeyauthentication", remoteUser, "yes") == "yes";
-        var passwords = target.Sshd("passwordauthentication", remoteUser, "yes") == "yes";
-        var methods = "publickey,gssapi-keyex,gssapi-with-mic" + (passwords ? ",password" : "");
+        var (keys, passwords, both) = (target.SshTakes("publickey", remoteUser), target.SshTakes("password", remoteUser), target.SshTakes("publickey,password", remoteUser));
+        // A server that wants a key and a password asks for the password once it has the key.
+        var hasKey = false;
         var warnings = new StringBuilder();
-        Result Denied() => new("", 255, $"{warnings}{remoteUser}@{host}: Permission denied ({methods}).\n{closing}");
+        Result Denied()
+        {
+            var ways = target.Sshd("authenticationmethods", remoteUser, "any") == "any" ? "publickey,gssapi-keyex,gssapi-with-mic" + (passwords ? ",password" : "")
+                : hasKey ? "password" : string.Join(',', new[] { keys || both ? "publickey" : "", passwords ? "password" : "" }.Where(w => w.Length > 0));
+            return new("", 255, $"{warnings}{remoteUser}@{host}: Permission denied ({ways}).\n{closing}");
+        }
 
         Result In()
         {
@@ -223,6 +241,13 @@ public sealed partial class SimCommands
                 return new Result("This account is currently not available.\n", 1, warnings.ToString());
             var result = then(target, remoteUser);
             return result with { Error = warnings + result.Error };
+        }
+
+        Result KeyFits()
+        {
+            if (keys) return In();
+            hasKey = true;
+            return Password();
         }
 
         var offered = options.Identities.Count > 0 ? options.Identities.ToList()
@@ -242,11 +267,11 @@ public sealed partial class SimCommands
                 continue;
             }
             if (Read(path, user).Content is not { } content || ReadKey(content) is not { } key) continue;
-            if (!allowed || !keys || !Trusts(target, remoteUser, key.Blob)) continue;
-            if (key.Pass.Length == 0) return In();
+            if (!allowed || !options.Keys || !(keys || both) || !Trusts(target, remoteUser, key.Blob)) continue;
+            if (key.Pass.Length == 0) return KeyFits();
             if (!CanAsk || options.Batch) continue;
             var tries = 0;
-            Result Phrase(string typed) => Hash(typed) == key.Pass ? In()
+            Result Phrase(string typed) => Hash(typed) == key.Pass ? KeyFits()
                 : ++tries < 3 ? Ask($"Enter passphrase for key '{path}': ", true, Phrase) : Password();
             return Ask($"Enter passphrase for key '{path}': ", true, Phrase, errors: warnings.ToString());
         }
@@ -254,7 +279,7 @@ public sealed partial class SimCommands
 
         Result Password()
         {
-            if (!passwords || !CanAsk || options.Batch) return Denied();
+            if (!(passwords || hasKey) || !options.Passwords || !CanAsk || options.Batch) return Denied();
             var prompt = $"{remoteUser}@{host}'s password: ";
             var tries = 0;
             Result Typed(string typed)

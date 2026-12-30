@@ -131,6 +131,18 @@ public sealed partial class SimMachine
         return otherwise;
     }
 
+    /// <summary>
+    /// Whether the running server lets this user in this way: "publickey", "password", or "publickey,password" for both together.
+    /// AuthenticationMethods, when it is set, names every way that is enough.
+    /// </summary>
+    internal bool SshTakes(string way, string user)
+    {
+        if (way.Contains("publickey", StringComparison.Ordinal) && Sshd("pubkeyauthentication", user, "yes") != "yes") return false;
+        if (way.Contains("password", StringComparison.Ordinal) && Sshd("passwordauthentication", user, "yes") != "yes") return false;
+        var enough = Sshd("authenticationmethods", user, "any");
+        return enough == "any" ? !way.Contains(',') : enough.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(way);
+    }
+
     /// <summary>Whether the running server takes connections on this port.</summary>
     internal bool SshListens(int port) => IsUnitActive("sshd.service")
         && Sshd("port", "", "22").Split(' ').Contains(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -154,6 +166,7 @@ public sealed partial class SimCommands
             if (key == "port") foreach (var port in value.Split(' ')) shown.Append($"port {port}\n");
             else shown.Append($"{key} {(value == "prohibit-password" ? "without-password" : value)}\n");
         }
+        shown.Append($"authenticationmethods {settings.GetValueOrDefault("authenticationmethods", "any")}\n");
         foreach (var key in new[] { "allowusers", "denyusers", "allowgroups", "denygroups" })
             if (settings.TryGetValue(key, out var names))
                 foreach (var name in names.Split(' ')) shown.Append($"{key} {name}\n");

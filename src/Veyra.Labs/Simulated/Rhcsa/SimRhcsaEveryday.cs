@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 /// <summary>Everyday commands a Rocky learner types that no other practice area owns.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "history", "md5sum", "sha1sum", "sha384sum", "sha512sum", "unalias", "whereis"];
+    internal static readonly string[] RhcsaEverydayNames = ["alias", "cal", "clear", "history", "md5sum", "sha1sum", "sha384sum", "sha512sum", "sync", "unalias", "whereis"];
 
     // What a fresh Rocky account has, from /etc/profile.d and its .bashrc.
     private static readonly Dictionary<string, string> CommonAliases = new(StringComparer.Ordinal)
@@ -58,6 +58,10 @@ public sealed partial class SimCommands
         "sha384sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA384.HashData(bytes))),
         "sha512sum" => Checksums(command, args, stdin, user, bytes => Convert.ToHexStringLower(SHA512.HashData(bytes))),
         "whereis" => WhereIs(args),
+        "clear" => new Result("\x1b[H\x1b[2J\x1b[3J"),
+        // What is written is on the disk at once here.
+        "sync" => args.FirstOrDefault(a => !a.StartsWith('-') && !machine.Files.ContainsKey(Full(a))) is { } missing
+            ? Fail($"sync: error opening '{missing}': No such file or directory") : new Result(""),
         "touch" when args is ["-t" or "-d", _, _, ..] => TouchAt(args, user),
         _ => null,
     };

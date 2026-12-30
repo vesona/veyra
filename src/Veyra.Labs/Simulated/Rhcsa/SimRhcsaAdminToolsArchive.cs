@@ -132,7 +132,15 @@ public sealed partial class SimCommands
             var packed = made.Output;
             if (excluded.Count > 0)
             {
-                bool Left(string name) => !excluded.Any(e => name.TrimEnd('/').Split('/').Any(e.IsMatch) || e.IsMatch(name.TrimEnd('/')));
+                // A pattern may begin at any part of the path. With a folder, all that is in it is left out.
+                bool Left(string name)
+                {
+                    var parts = name.TrimEnd('/').Split('/');
+                    for (var end = 1; end <= parts.Length; end++)
+                        for (var from = 0; from < end; from++)
+                            if (excluded.Any(e => e.IsMatch(string.Join('/', parts[from..end])) || from == 0 && names.Any(n => n.StartsWith('/')) && e.IsMatch('/' + string.Join('/', parts[..end])))) return false;
+                    return true;
+                }
                 packed = Packed(Members(packed)!.Where(m => Left(m.Name)));
                 shown = shown.Where(Left).ToList();
             }

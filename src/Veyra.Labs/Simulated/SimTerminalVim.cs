@@ -31,10 +31,10 @@ public sealed partial class SimTerminal
         return true;
     }
 
-    // The editor visudo, vipw and crontab -e open: vi, as on Rocky Linux, or nano when EDITOR asks for it. "save" keeps the text.
-    private void OpenEditor(string path, string user, string? content, Func<string, string?> save, bool nano = false)
+    // The editor visudo, vipw and crontab -e open: vi, as on Rocky Linux, or nano when it was asked for. "save" keeps the text.
+    private void OpenEditor(string path, string user, string? content, Func<string, string?> save, bool nano)
     {
-        if (nano || _commands.PrefersNano)
+        if (nano)
         {
             _editor = new Editor(this, path, user, content ?? "", save);
             _editor.Draw();

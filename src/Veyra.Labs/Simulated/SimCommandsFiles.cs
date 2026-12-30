@@ -67,6 +67,7 @@ public sealed partial class SimCommands
             var path = Full(name);
             // -f needs every folder on the way to exist, -e the name too, -m nothing.
             var target = Follow(path);
+            if (machine.IsRhcsa && target.StartsWith("/dev/", StringComparison.Ordinal)) target = machine.ReadDisks().KernelPath(target);
             if (canonical && (args.Contains("-m") || (args.Contains("-e") ? machine.Files.ContainsKey(target)
                 : machine.Files.TryGetValue(Parent(target), out var above) && above.IsDirectory))) output.Append(target).Append('\n');
             else if (canonical) code = 1;

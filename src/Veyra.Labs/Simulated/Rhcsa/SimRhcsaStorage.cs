@@ -10,8 +10,8 @@ public sealed partial class SimMachine
     internal const string Mounts = "/run/veyra/mounts";
     internal const string Swaps = "/run/veyra/swaps";
     private const string SystemSwap = "/dev/vda3";
-    private const string RootUuid = "726bc781-b6f1-49ed-b938-17929071430d";
-    private const string BootUuid = "082dff6e-a303-460a-908d-5164f02c17ab";
+    internal const string RootUuid = "726bc781-b6f1-49ed-b938-17929071430d";
+    private const string FirmwareUuid = "07AF-A9AC";
     private const string SwapUuid = "5b9e1c3a-6f0e-4d0a-9a51-2f4f7a1d8c22";
 
     internal DiskSet ReadDisks() => DiskSet.Load(Files.GetValueOrDefault(DiskSet.Store)?.Content ?? "");
@@ -67,7 +67,7 @@ public sealed partial class SimMachine
     {
         Put("/etc/fstab", "\n#\n# /etc/fstab\n#\n# Accessible filesystems, by reference, are maintained under '/dev/disk/'.\n# See man pages fstab(5), findfs(8), mount(8) and/or blkid(8) for more info.\n#\n"
             + $"UUID={RootUuid} /                       xfs     defaults        0 0\n"
-            + $"UUID={BootUuid} /boot                   xfs     defaults        0 0\n"
+            + $"UUID={FirmwareUuid}          /boot/efi               vfat    defaults,umask=0077,shortname=winnt 0 2\n"
             + $"UUID={SwapUuid} none                    swap    defaults        0 0\n");
         WriteDisks(new DiskSet());
     }
@@ -106,7 +106,7 @@ public sealed partial class SimMachine
         // A filesystem may be mounted in two places. The second one shows the same files.
         if (mounts.LastOrDefault(m => m.Device == device).Folder is { } first) ShareTree(first, folder);
         else MoveTree($"vol:{uuid}", folder);
-        if (!Files.ContainsKey(folder)) Files[folder] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
+        if (!Files.ContainsKey(folder)) Files[folder] = NewRoot(type);
         mounts.Add((device, folder, type, options));
         SaveMounts(mounts);
         NoteMountUnit(folder, true);
@@ -116,6 +116,18 @@ public sealed partial class SimMachine
             sig.Unchecked = true;
             WriteDisks(disks);
         }
+    }
+
+    // The top folder of a new filesystem has no SELinux label until restorecon gives it one, wherever it is mounted.
+    private SimFile NewRoot(string type = "") =>
+        new() { IsDirectory = true, Mode = Octal("755"), Modified = Now, Label = type is "vfat" or "msdos" ? "dosfs_t" : "unlabeled_t" };
+
+    // Takes a filesystem out of its folder. Labels are kept on the disk, so it has them wherever it is mounted next.
+    private void PutAway(string folder, string uuid)
+    {
+        KeepLabels(folder);
+        MoveTree(folder, $"vol:{uuid}");
+        MoveTree($"under:{folder}", folder);
     }
 
     internal void Detach(string folder)
@@ -129,9 +141,9 @@ public sealed partial class SimMachine
             // It stays mounted in the other place, which gets what is new here.
             ShareTree(folder, other);
             foreach (var path in Files.Keys.Where(p => p == folder || p.StartsWith(folder + "/", StringComparison.Ordinal)).ToList()) Files.Remove(path);
+            MoveTree($"under:{folder}", folder);
         }
-        else MoveTree(folder, $"vol:{uuid}");
-        MoveTree($"under:{folder}", folder);
+        else PutAway(folder, uuid);
         mounts.RemoveAt(at);
         SaveMounts(mounts);
         NoteMountUnit(folder, false);
@@ -160,7 +172,7 @@ public sealed partial class SimMachine
     /// <summary>Puts a file into a filesystem that is not mounted, for a task that starts with data on a disk.</summary>
     internal void PutOnVolume(string uuid, string name, string content)
     {
-        if (!Files.ContainsKey($"vol:{uuid}")) Files[$"vol:{uuid}"] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };
+        if (!Files.ContainsKey($"vol:{uuid}")) Files[$"vol:{uuid}"] = NewRoot();
         if (name.EndsWith('/')) Files[$"vol:{uuid}/{name.TrimEnd('/')}"] = new SimFile { IsDirectory = true, Mode = Octal("700"), Modified = Now };
         else if (name.Length > 0) Files[$"vol:{uuid}/{name}"] = new SimFile { Content = content, Modified = Now };
     }
@@ -186,7 +198,7 @@ public sealed partial class SimMachine
             .Select(f => new FstabEntry(f[0], f[1], f[2], f.Length > 3 ? f[3] : "defaults"))];
 
     /// <summary>Whether an entry is for the system disk, which the simulation never takes apart.</summary>
-    internal static bool SystemEntry(FstabEntry e) => e.Folder is "/" or "/boot" || e.Spec is $"UUID={SwapUuid}" or SystemSwap;
+    internal static bool SystemEntry(FstabEntry e) => e.Folder is "/" or "/boot" or "/boot/efi" || e.Spec is $"UUID={SwapUuid}" or SystemSwap;
 
     // What mount takes in the options column. A real server stops at boot on a misspelt one, so this one does too.
     private static readonly HashSet<string> MountOptions = new(StringComparer.Ordinal)
@@ -234,31 +246,39 @@ public sealed partial class SimMachine
 
     internal List<string> ActiveSwap() => [.. (Files.GetValueOrDefault(Swaps)?.Content ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)];
 
-    internal void SaveSwap(IEnumerable<string> devices) => Put(Swaps, string.Concat(devices.Select(d => d + "\n")));
+    internal void SaveSwap(IEnumerable<string> devices)
+    {
+        Put(Swaps, string.Concat(devices.Select(d => d + "\n")));
+        NoteSwapUnits(byHand: true);
+    }
 
     private void BootStorage()
     {
         // /run is already gone, so the table of mounts is empty. Files left in mounted places go back to their volumes first.
         foreach (var (folder, uuid) in MountedBeforeRestart())
         {
-            MoveTree(folder, $"vol:{uuid}");
-            MoveTree($"under:{folder}", folder);
+            PutAway(folder, uuid);
         }
         SaveMounts([]);
         NameDevices(ReadDisks());
         SystemdReadFstab();
+        NoteSystemMounts();
         // The system's own swap comes back only while fstab still names it.
         SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
         {
             var error = entry.Type != "swap" ? MountEntry(entry, starting: true) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec, entry.Priority) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
-            if (error is null || entry.Has("nofail")) continue;
-            Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
-            Log("mount", error);
-            Log("systemd[1]", $"Dependency failed for {(entry.Type == "swap" ? "Swaps" : entry.Folder)}.");
-            // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
-            if (entry.Type == "swap") continue;
-            Log("systemd[1]", "Dependency failed for Local File Systems.");
+            if (error is null) continue;
+            if (entry.Type == "swap")
+            {
+                // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
+                NoteFailedMount(UnitPath(DevicePath(entry.Spec)) + ".swap", entry, error);
+                if (!entry.Has("nofail")) Log("systemd[1]", "Dependency failed for swap.target - Swaps.");
+                continue;
+            }
+            NoteFailedMount(MountUnitName(entry.Folder), entry, error);
+            if (entry.Has("nofail")) continue;
+            Log("systemd[1]", "Dependency failed for local-fs.target - Local File Systems.");
             SetBootStage("emergency");
         }
     }
@@ -298,45 +318,6 @@ public sealed partial class SimMachine
         if (!active.Contains(DiskSet.PathOf(device))) SaveSwap([.. active, DiskSet.PathOf(device)]);
         SetSwapPriority(DiskSet.PathOf(device), priority);
         return null;
-    }
-
-    // ---- mount units ---------------------------------------------------------------------------
-
-    /// <summary>What a mount unit asks for, or null when it is none, or one for a share on another server.</summary>
-    private FstabEntry? MountUnit(string unit)
-    {
-        if (!unit.EndsWith(".mount", StringComparison.Ordinal)) return null;
-        var lines = (Files.GetValueOrDefault(UnitFileOf(unit) ?? "")?.Content ?? "").Split('\n').Select(l => l.Trim().Split('=', 2))
-            .Where(w => w.Length == 2).GroupBy(w => w[0].Trim()).ToDictionary(g => g.Key, g => g.Last()[1].Trim());
-        if (lines.GetValueOrDefault("Type") is "nfs" or "nfs4" || lines.GetValueOrDefault("What", "").Contains(":/")) return null;
-        return new(lines.GetValueOrDefault("What", ""), lines.GetValueOrDefault("Where", ""), lines.GetValueOrDefault("Type") is { Length: > 0 } type ? type : "auto", lines.GetValueOrDefault("Options") is { Length: > 0 } options ? options : "defaults");
-    }
-
-    // A unit is called after the folder it mounts: /srv/files is srv-files.mount, and a "-" in a name becomes \x2d.
-    private static string MountUnitName(string folder) => folder.Trim('/').Replace("-", "\\x2d").Replace('/', '-') + ".mount";
-
-    private string? StartingStorage(string unit)
-    {
-        if (MountUnit(unit) is not { } asked) return null;
-        var folder = asked.Folder.TrimEnd('/');
-        if (asked.Spec.Length == 0 || folder.Length == 0 || MountUnitName(folder) != unit)
-            return $"Failed to start {unit}: Unit {unit} has a bad unit file setting.\nSee system logs and 'systemctl status {unit}' for details.";
-        if (MountEntry(asked with { Folder = folder }, starting: true) is not { } why) return null;
-        Log("mount", why);
-        return "Job failed. See \"journalctl -xe\" for details.";
-    }
-
-    private void StoppedStorage(string unit)
-    {
-        if (MountUnit(unit) is { } asked) Detach(asked.Folder.TrimEnd('/'));
-    }
-
-    // systemd notices what mount and umount do by hand, so the unit's state always says whether the folder is mounted.
-    private void NoteMountUnit(string folder, bool mounted)
-    {
-        var unit = MountUnitName(folder);
-        if (!mounted) Files.Remove(ActiveUnits + unit);
-        else if (UnitFileOf(unit) is not null) Put(ActiveUnits + unit, "");
     }
 
     // ---- tasks ---------------------------------------------------------------------------------

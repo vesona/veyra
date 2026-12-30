@@ -27,7 +27,6 @@ public sealed partial class SimCommands
         "semodule" => Semodule(args, user),
         "ausearch" => AuSearch(args, user),
         "id" when args is ["-Z"] => new Result("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n"),
-        "ps" when args.Any(a => a.Contains('Z')) => PsContexts(),
         _ => null,
     };
 
@@ -92,15 +91,19 @@ public sealed partial class SimCommands
             foreach (var path in Tree(root, deep))
             {
                 var had = machine.TypeOf(path);
-                var wanted = machine.ExpectedType(path);
+                if (machine.ExpectedType(path) is not { } wanted)
+                {
+                    if (path == root) errors.Append($"Warning no default label for {path}\n");
+                    continue;
+                }
                 // Files on a share have no labels to restore.
                 if (had == wanted || had == "nfs_t") continue;
                 if (user != "root" && machine.Files[path].Owner != user) { errors.Append($"restorecon: set context {path} failed: 'Operation not permitted'\n"); continue; }
                 if (!dry) machine.SetType(path, wanted);
-                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {SimMachine.Context(path, had)} to {SimMachine.Context(path, wanted)}\n");
+                if (verbose) said.Append($"{(dry ? "Would relabel" : "Relabeled")} {path} from {machine.Context(path, had)} to {machine.Context(path, wanted)}\n");
             }
         }
-        return new Result(said.ToString(), errors.Length > 0 ? 255 : 0, errors.ToString());
+        return new Result(said.ToString(), errors.ToString().Contains("failed", StringComparison.Ordinal) ? 255 : 0, errors.ToString());
     }
 
     // Labels for the whole system: now, or at the next start.
@@ -188,7 +191,7 @@ public sealed partial class SimCommands
         foreach (var name in names)
         {
             var path = Full(name);
-            var want = $"system_u:object_r:{machine.ExpectedType(path)}:s0";
+            var want = machine.ExpectedType(path) is { } type ? $"{(path.StartsWith("/home/", StringComparison.Ordinal) ? "unconfined_u" : "system_u")}:object_r:{type}:s0" : "<<none>>";
             wrong |= args.Contains("-V") && machine.Files.ContainsKey(path) && machine.TypeOf(path) != machine.ExpectedType(path);
             said.Append(args.Contains("-V") && machine.Files.ContainsKey(path)
                 ? machine.TypeOf(path) == machine.ExpectedType(path) ? $"{path} verified.\n" : $"{path} has context {machine.ContextOf(path)}, should be {want}\n"
@@ -381,18 +384,5 @@ public sealed partial class SimCommands
             found.Append($"----\ntime->{time}\n{(interpret ? line.Replace("\"", "", StringComparison.Ordinal) : line)}\n");
         }
         return found.Length > 0 ? new Result(found.ToString()) : new Result("", 1, "<no matches>\n");
-    }
-
-    private Result PsContexts()
-    {
-        var rows = new StringBuilder($"{"LABEL",-46} {"PID",7} TTY          TIME CMD\n");
-        void Row(string label, int pid, string name, string tty = "?") => rows.Append($"{label,-46} {pid,7} {tty,-8} 00:00:00 {name}\n");
-        Row("system_u:system_r:init_t:s0", 1, "systemd");
-        Row("system_u:system_r:auditd_t:s0", 640, "auditd");
-        if (machine.IsUnitActive("sshd.service")) Row("system_u:system_r:sshd_t:s0-s0:c0.c1023", 812, "sshd");
-        if (machine.IsUnitActive("crond.service")) Row("system_u:system_r:crond_t:s0-s0:c0.c1023", 830, "crond");
-        if (machine.IsUnitActive("httpd.service")) Row("system_u:system_r:httpd_t:s0", 1530, "httpd");
-        Row("unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023", 2001, "bash", "pts/0");
-        return new Result(rows.ToString());
     }
 }

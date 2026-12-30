@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
@@ -71,8 +72,25 @@ public sealed partial class SimMachine
                 Note(A("name"), "starting a run");
                 Note(A("name"), $"the run failed with error {A("last")}", 3);
                 return true;
+            case "rhcsa_cover_power_off_plan":
+                PlanShutdown(Now.AddMinutes(300), "poweroff", "");
+                return true;
+            case "rhcsa_cover_info": return true;
+            case "rhcsa_cover_peer_account":
+                Peers[PeerName].AddNetworkUser(A("user"));
+                return true;
             default: return false;
         }
+    }
+
+    internal const string PlannedShutdownFile = "/run/systemd/shutdown/scheduled";
+
+    /// <summary>Plans a restart or power-off, which systemd keeps in a file under /run. The time is the server's own.</summary>
+    internal void PlanShutdown(DateTime at, string mode, string message)
+    {
+        var utc = at - AheadOfUtc;
+        var microseconds = (utc - DateTime.UnixEpoch).Ticks / TimeSpan.TicksPerMicrosecond;
+        Put(PlannedShutdownFile, $"USEC={microseconds}\nWARN_WALL=1\nMODE={mode}\n" + (message.Length > 0 ? $"WALL_MESSAGE={message.Replace(" ", "\\x20", StringComparison.Ordinal)}\n" : ""));
     }
 
     private bool? CoverHolds(string type, IReadOnlyDictionary<string, string> args)
@@ -85,15 +103,29 @@ public sealed partial class SimMachine
                     .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w == "●").ToArray())
                     .Where(w => w is [_, "loaded", "active", ..]).Select(w => w[0]).ToList();
                 return listed.Contains("rescue.target") && !listed.Contains("multi-user.target") && !listed.Contains("graphical.target");
+            case "rhcsa_cover_rescue_start":
+                return Journal.Exists(l => l.Contains(CommandLine, StringComparison.Ordinal)
+                    && l.Split(' ').Intersect(["systemd.unit=rescue.target", "rescue", "single", "s", "S", "1"]).Any());
             case "rhcsa_cover_script":
-                return Runnable(A("path")) && RunAs($"{A("path")} {A("args").Replace('+', ' ')}", Learner) is { Code: 0 } said
-                    && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace(',', '\n');
+                return Runnable(A("path")) && RunAs($"{A("path")} {string.Join(' ', A("args").Split('+').Select(w => w.Contains('%') ? $"'{w.Replace('%', ' ')}'" : w))}", Learner) is { Code: 0 } said
+                    && said.Output.TrimEnd('\n') == A("says").Replace('+', ' ').Replace('%', ' ').Replace(',', '\n');
+            case "rhcsa_cover_first_line":
+                return Regex.IsMatch(Text(A("path")).Split('\n')[0], "^#! */(usr/)?bin/(env +)?(ba)?sh( |$)");
             case "rhcsa_cover_sshd":
                 return IsUnitActive("sshd.service") && Sshd(A("setting"), Learner, "yes") == A("value");
             case "rhcsa_cover_answer":
                 return Files.TryGetValue(A("path"), out var answer) && answer.Content.Trim() == A("text");
+            case "rhcsa_cover_restart_plan":
+                return Text(A("path")).Split('\n').Any(l => l.StartsWith("Reboot scheduled for ", StringComparison.Ordinal) && l.Contains($" {A("time")}:00 ", StringComparison.Ordinal));
+            case "rhcsa_cover_info_page":
+                return Text(A("path")).Split('\n').Take(3).Any(l => l.Contains($"Node: {A("name")} invocation", StringComparison.Ordinal));
+            case "rhcsa_cover_one_of":
+                return A("texts").Split(',').Contains(Text(A("path")).Trim());
+            case "rhcsa_cover_peer_no_password":
+                return Peers[PeerName].RunAs($"passwd -S {A("user")}", "root").Output.Split(' ') is [_, "L" or "LK", ..];
             case "rhcsa_cover_mode":
-                return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode");
+                return Files.TryGetValue(A("path"), out var file) && file.Owner == A("owner") && file.Group == A("group") && Convert.ToString(file.Mode, 8) == A("mode")
+                    && (!args.ContainsKey("reach") || RunAs("test -r " + A("path"), A("owner")).Code == 0);
             default: return null;
         }
     }
@@ -116,6 +148,8 @@ public sealed partial class SimCommands
     {
         var started = Restarted("... starting Linux ...\n", BootLab.Targets.Contains(target) ? target : "rescue.target");
         machine.Files["/proc/cmdline"].Content = $"{machine.Files["/proc/cmdline"].Content.TrimEnd()} {words}\n";
+        var at = machine.Journal.FindLastIndex(l => l.Contains(SimMachine.CommandLine, StringComparison.Ordinal));
+        machine.Journal[at] += " " + words;
         return started;
     }
 
@@ -152,7 +186,7 @@ public sealed partial class SimCommands
             _ => "",
         };
         if (words is ["is-active", var asked] && asked.EndsWith(".target", StringComparison.Ordinal))
-            return machine.IsTargetActive(asked) || !machine.InRescue && TargetList().Output.Contains($" {asked} ", StringComparison.Ordinal) ? new Result("active\n") : new Result("inactive\n", 3);
+            return machine.IsOtherUnitActive(asked) ? new Result("active\n") : new Result("inactive\n", 3);
         if (user != "root" || target.Length == 0) return null;
         if (machine.InRescue && BootLab.Targets.Contains(target)) return LeaveRescue(target);
         if (!machine.AtConsole || target is not ("rescue.target" or "emergency.target")) return null;
@@ -161,11 +195,7 @@ public sealed partial class SimCommands
         return new Result(Welcome(target));
     }
 
-    private string RescueTargets()
-    {
-        (string Name, string Description)[] targets = machine.IsTargetActive("emergency.target") ? [("emergency.target", "Emergency Mode")]
-            : [("local-fs-pre.target", "Preparation for Local File Systems"), ("local-fs.target", "Local File Systems"), ("rescue.target", "Rescue Mode"),
-                ("swap.target", "Swaps"), ("sysinit.target", "System Initialization")];
-        return "  UNIT                LOAD   ACTIVE SUB    DESCRIPTION\n" + string.Concat(targets.Select(t => $"  {t.Name,-19} loaded active active {t.Description}\n"));
-    }
+    // The shell of a repair target is a service of its own.
+    private (string Unit, string Description)? RescueShell() => !machine.InRescue ? null
+        : machine.IsTargetActive("emergency.target") ? ("emergency.service", "Emergency Shell") : ("rescue.service", "Rescue Shell");
 }

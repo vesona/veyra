@@ -102,7 +102,7 @@ public sealed partial class SimCommands
 
     /// <summary>Whether ssh gets in with a key alone, asking nothing.</summary>
     internal static bool KeyLogsIn(SimMachine here, string user, SimMachine there, string remoteUser) =>
-        there.IsUnitActive("sshd.service") && there.Sshd("pubkeyauthentication", remoteUser, "yes") == "yes"
+        there.IsUnitActive("sshd.service") && there.SshTakes("publickey", remoteUser)
         && !(remoteUser == "root" && there.Sshd("permitrootlogin", remoteUser, "prohibit-password") == "no")
         && new SimCommands(here).AllowedIn(there, remoteUser)
         && new[] { "id_rsa", "id_ecdsa", "id_ed25519" }.Any(name =>

@@ -34,7 +34,7 @@ public sealed partial class SimMachine
     {
         var lines = Files[file].Content.Split('\n');
         // A file whose text this server does not have stands for the one the package brings, which is right.
-        if (lines[0].Contains(Stub, StringComparison.Ordinal)) yield break;
+        if (lines[0].StartsWith(UnusedSettings, StringComparison.Ordinal)) yield break;
         for (var i = 0; i < lines.Length; i++)
         {
             var (start, text) = (i + 1, lines[i].Trim());

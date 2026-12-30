@@ -284,8 +284,9 @@ public static partial class RhcsaCatalog
         ["rhcsa_exam4_only_says"] = """
             test "$(tr -d "[:space:]" < {path})" = {text}
             """,
-        ["rhcsa_exam4_two_sources"] = """
-            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | grep -E "^[[:space:]]*(server|pool)[[:space:]]") && test "$(echo "$l" | awk "{print \$2}" | sort)" = "$(printf "%s\n" {first} {second} | sort)" && test "$(echo "$l" | grep -w prefer | awk "{print \$2}")" = {first}
+        // One source of time: this pool, with no more than so many of its servers.
+        ["rhcsa_exam4_time_pool"] = """
+            systemctl is-active --quiet chronyd && systemctl is-enabled --quiet chronyd && l=$(cat /etc/chrony.conf /etc/chrony.d/*.conf /etc/chrony.d/*.sources 2>/dev/null | grep -E "^[[:space:]]*(server|pool|peer|refclock)[[:space:]]") && test "$(echo "$l" | awk "{print \$1, \$2}")" = "pool {pool}" && echo "$l" | grep -qwE "maxsources +{most}"
             """,
         // Both members read the file, nobody else does, and members cannot change it.
         ["rhcsa_exam4_results_read"] = """

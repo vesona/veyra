@@ -27,10 +27,22 @@ public sealed partial class SimMachine
     /// <summary>Other machines this one can reach over the network, by name. Saved and restored with it.</summary>
     internal Dictionary<string, SimMachine> Peers { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>On the second server: the one the learner works on. It is not saved with the state, only set again.</summary>
+    internal SimMachine? FirstServer { get; private set; }
+
+    private void AddPeer(string name, SimMachine peer)
+    {
+        peer.FirstServer = this;
+        Peers[name] = peer;
+    }
+
     /// <summary>Whether the server is at its boot menu or in a recovery shell, where typed lines are not ordinary commands.</summary>
     public bool Recovering => BootStage.Length > 0;
 
     internal string BootStage => Files.GetValueOrDefault(BootStageFile)?.Content.Trim() ?? "";
+
+    /// <summary>Whether a recovery shell still has the root file system the way the kernel mounted it.</summary>
+    internal bool RootIsReadOnly => BootStage.Split(' ') is ["init" or "rd", .. var done] && !done.Contains("rw");
 
     internal void SetBootStage(string stage)
     {
@@ -84,15 +96,7 @@ public sealed partial class SimMachine
             Files.Remove(folder + "/.keep");
             Files[folder].Mode = Octal("1777");
         }
-        // Programs that run as their owner or group, which the permission lessons look at.
-        foreach (var (program, group, mode, size) in ((string, string, string, long)[])
-            [("passwd", "root", "4755", 91424), ("su", "root", "4755", 57344), ("sudo", "root", "4111", 297736), ("crontab", "root", "4755", 57520), ("write", "tty", "2755", 24160)])
-        {
-            var path = "/usr/bin/" + program;
-            if (Files.ContainsKey(path)) continue;
-            Put(path, "\x7f" + "ELF", "root", group, mode);
-            Files[path].Size = size;
-        }
+        SetUpPrograms();
         Reboot();
         Files.Remove("/var/lib/veyralab/boots");
     }
@@ -131,6 +135,7 @@ public sealed partial class SimMachine
             // The kernel's own setting wins over the file.
             || KernelArgs().Split(' ').Contains("enforcing=0")) Put(Permissive, "");
         Log("kernel", KernelStart);
+        Log("kernel", $"Command line: BOOT_IMAGE=(hd0,gpt2)/vmlinuz-{Kernel} {KernelArgs()}");
         // The filesystems come first: nothing else starts on a machine that could not mount them.
         BootStorage();
         BootSelinux();
@@ -143,7 +148,10 @@ public sealed partial class SimMachine
     /// <summary>The last part of a start: what is enabled, the network, and jobs for the start.</summary>
     private void StartServices()
     {
-        foreach (var unit in UnitNamesOnDisk().Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
+        BootTmpfiles();
+        // Shares wait for the network.
+        var shares = NfsUnits().Select(u => u.Unit).ToHashSet();
+        foreach (var unit in UnitNamesOnDisk().Where(u => !shares.Contains(u)).Where(u => IsUnitEnabled(u) || Files.ContainsKey($"{VendorUnits}sysinit.target.wants/{u}")).ToList()) StartUnit(unit);
         ReadUnitsAgain();
         BootNetwork();
         BootAdmin();
@@ -161,22 +169,28 @@ public sealed partial class SimMachine
         Put(VendorUnits + name, text);
         if (!text.Contains("[Install]", StringComparison.Ordinal))
         {
-            // A part of the system itself: it starts at every boot and cannot be switched off with "disable".
-            Put($"{VendorUnits}sysinit.target.wants/{name}", "");
-            Files[$"{VendorUnits}sysinit.target.wants/{name}"].Link = "../" + name;
+            StartWithSystem(name);
         }
         else if (enabled) EnableUnit(name, true);
     }
 
+    // A part of the system itself: it starts at every boot and cannot be switched off with "disable".
+    private void StartWithSystem(string name)
+    {
+        Put($"{VendorUnits}sysinit.target.wants/{name}", "");
+        Files[$"{VendorUnits}sysinit.target.wants/{name}"].Link = "../" + name;
+    }
+
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys
-        .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0)
+        .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0 && !Files[p].IsDirectory)
+            || p.StartsWith(GeneratedUnits, StringComparison.Ordinal)
             || (p.StartsWith(LocalUnits, StringComparison.Ordinal) && p.IndexOf('/', LocalUnits.Length) < 0 && !Files[p].IsDirectory)
             || (p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.IndexOf('/', UnitFolder.Length) < 0 && Files[p].Link is null && !Files[p].IsDirectory))
         .Select(p => p[(p.LastIndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal);
 
     /// <summary>The unit's file, the administrator's own before the system's. Null when there is no such unit.</summary>
     internal string? UnitFileOf(string name) =>
-        new[] { UnitFolder, LocalUnits, VendorUnits }.Select(folder => folder + name).FirstOrDefault(Files.ContainsKey);
+        new[] { UnitFolder, LocalUnits, VendorUnits, GeneratedUnits }.Select(folder => folder + name).FirstOrDefault(Files.ContainsKey);
 
     /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
     internal const string RuntimeUnits = "/run/systemd/system/";
@@ -214,12 +228,13 @@ public sealed partial class SimMachine
         }
         var oneshot = UnitSettingsOf(name).GetValueOrDefault("Type") == "oneshot";
         Files.Remove(EndedUnits + name);
-        if (IsSlowToStart(name)) Note("systemd[1]", $"Starting {NamedUnit(name)}...", 6, name);
+        var (mount, swap) = (name.EndsWith(".mount", StringComparison.Ordinal), IsSwapUnit(name));
+        if (mount || swap ? !LacksDevice(name) : IsSlowToStart(name)) Note("systemd[1]", $"{(mount ? "Mounting" : swap ? "Activating swap" : "Starting")} {NamedUnit(name)}...", 6, name);
         var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
         if (error is null)
         {
             Put(ActiveUnits + name, Now.ToString("s", CultureInfo.InvariantCulture) + "\n");
-            if (!oneshot) Note("systemd[1]", $"Started {NamedUnit(name)}.", 6, name);
+            if (!oneshot) Note("systemd[1]", $"{(mount ? "Mounted" : swap ? "Activated swap" : "Started")} {NamedUnit(name)}.", 6, name);
             error = StartedSystem(name);
             if (error is null)
             {
@@ -247,13 +262,14 @@ public sealed partial class SimMachine
     {
         if (!IsUnitActive(name)) return;
         var (named, pid) = (NamedUnit(name), Procs().FirstOrDefault(p => p.Unit == name)?.Pid ?? 0);
-        if (name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"Stopping {named}...", 6, name);
+        var (mount, swap) = (name.EndsWith(".mount", StringComparison.Ordinal), IsSwapUnit(name));
+        if (mount || swap || name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"{(mount ? "Unmounting" : swap ? "Deactivating swap" : "Stopping")} {named}...", 6, name);
         EndUnit(name, "success", pid);
         StoppedStorage(name);
         StoppedNetwork(name);
         StoppedAdmin(name);
         Note("systemd[1]", $"{name}: Deactivated successfully.", 6, name);
-        Note("systemd[1]", $"Stopped {named}.", 6, name);
+        Note("systemd[1]", $"{(mount ? "Unmounted" : swap ? "Deactivated swap" : "Stopped")} {named}.", 6, name);
     }
 
     // ---- grading -------------------------------------------------------------------------------

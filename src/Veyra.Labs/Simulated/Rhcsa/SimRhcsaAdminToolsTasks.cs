@@ -218,15 +218,16 @@ public sealed partial class SimMachine
             case RhcsaCatalog.Restored:
                 return FilesUnder("/root/restore").Where(f => !f.Value.IsDirectory).ToList() is [var one_] && one_.Key.EndsWith("/settings.ini", StringComparison.Ordinal) && one_.Value.Content == OldSettings;
             case RhcsaCatalog.LinesEnding:
-                return Files.ContainsKey(args["path"]) && TextLines(args["path"]).Order(StringComparer.Ordinal)
-                    .SequenceEqual(TextLines(args["source"]).Where(l => l.EndsWith(args["ending"], StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+                // A line another task may add later, named by how it starts, counts on neither side.
+                IEnumerable<string> Counted(string from) => TextLines(from).Where(l => !args.TryGetValue("later", out var later) || !l.StartsWith(later, StringComparison.Ordinal)).Order(StringComparer.Ordinal);
+                return Files.ContainsKey(args["path"]) && Counted(args["path"]).SequenceEqual(Counted(args["source"]).Where(l => l.EndsWith(args["ending"], StringComparison.Ordinal)));
             case RhcsaCatalog.LinkTo:
                 return Files.TryGetValue(args["path"], out var link) && link.Link is not null
                     && Plain(args["path"]) is { } reached && Files.TryGetValue(args["target"], out var aim) && ReferenceEquals(reached, aim);
             case RhcsaCatalog.HardLink:
                 return Files.TryGetValue(args["path"], out var one) && one.Link is null && Files.TryGetValue(args["of"], out var two) && ReferenceEquals(one, two);
             case RhcsaCatalog.TeamGroup:
-                return new[] { "amira", "bogdan" }.All(u => GroupsOf(u).Contains("editors"));
+                return new[] { "amira", "bogdan" }.All(u => GroupsOf(u).Contains("editors") && PrimaryGroupOf(u) == u);
             case RhcsaCatalog.TeamFolder:
                 return Files.TryGetValue("/srv/editors", out var shared) && shared.IsDirectory && shared is { Owner: "root", Group: "editors" }
                     && (shared.Mode & SetGroupId) != 0 && (shared.Mode & Octal("070")) == Octal("070") && (shared.Mode & 7) == 0;
@@ -238,10 +239,11 @@ public sealed partial class SimMachine
                 RunAs("rm -f /srv/editors/check-b", "bogdan");
                 return Files.ContainsKey("/srv/editors/check-b") && RunAs("rm /srv/editors/check-b", "amira").Code == 0;
             case RhcsaCatalog.ReportRuns:
-                Files.Remove("/var/lib/reports/latest.txt");
+                if (Plain("/var/lib/reports/latest.txt") is { } older) older.Content = "";
                 return RunAs("/opt/reports/collect.sh", "reporter").Code == 0 && TextLines("/var/lib/reports/latest.txt") is ["report for orders"];
             case RhcsaCatalog.ReportSafe:
-                return Plain("/etc/reports/db.conf") is { } secret && (secret.Mode & 7) == 0 && (secret.Mode & Octal("020")) == 0
+                return Plain("/etc/reports/db.conf") is { Owner: "root", Group: "reporter" } secret && (secret.Mode & Octal("067")) == Octal("040") && RunAs("test -w /etc/reports", "reporter").Code != 0
+                    && Plain("/etc/reports") is { } config && ((config.Group == "reporter" ? config.Mode >> 3 : config.Mode) & 1) != 0
                     && new[] { "/opt/reports", "/opt/reports/collect.sh", "/etc/reports", "/var/lib/reports" }.All(p => Plain(p) is { } f && (f.Mode & 2) == 0);
             case RhcsaCatalog.DocConfig:
                 return TextLines("/etc/veyra-backup.conf").Where(l => !l.StartsWith('#')).Select(l => l.Replace(" ", "", StringComparison.Ordinal))
@@ -269,24 +271,32 @@ public sealed partial class SimMachine
                 var allowed = still.Sshd("allowusers", Learner, "");
                 return (allowed.Length == 0 || allowed.Split(' ').Any(n => n.Split('@')[0] == Learner))
                     && !still.Sshd("denyusers", Learner, "").Split(' ').Contains(Learner)
-                    && (still.Sshd("passwordauthentication", Learner, "yes") == "yes" || still.Sshd("pubkeyauthentication", Learner, "yes") == "yes");
+                    && (still.SshTakes("password", Learner) || still.SshTakes("publickey", Learner) || still.SshTakes("publickey,password", Learner));
             case RhcsaCatalog.PathTypes:
-                return Runnable("/usr/local/bin/pathinfo")
-                    && new[] { ("/etc", "directory"), ("/etc/hostname", "file"), ("/no/such/thing", "missing"), ("/var/log", "directory") }
-                        .All(c => RunAs($"/usr/local/bin/pathinfo {c.Item1}", "root") is { Code: 0 } said && said.Output.Trim() == c.Item2);
+                // A name with a space in it, which a script without quotes takes for two words.
+                const string Spaced = "/tmp/path info", SpacedFile = "/tmp/path file";
+                Files[Spaced] = new SimFile { IsDirectory = true, Owner = "root", Group = "root", Mode = Octal("755"), Modified = Now };
+                Files[SpacedFile] = new SimFile { Owner = "root", Group = "root", Mode = Octal("644"), Modified = Now };
+                var told = Runnable("/usr/local/bin/pathinfo")
+                    && new[] { ($"'{Spaced}'", "directory"), ($"'{SpacedFile}'", "file"), ("/etc", "directory"), ("/etc/passwd", "file"), ("/no/such/thing", "missing") }
+                        .All(c => RunAs($"/usr/local/bin/pathinfo {c.Item1}", "nobody").Output.Trim() == c.Item2);
+                Files.Remove(Spaced);
+                Files.Remove(SpacedFile);
+                return told;
             case RhcsaCatalog.PathUsage:
                 return Runnable("/usr/local/bin/pathinfo") && RunAs("/usr/local/bin/pathinfo", "root") is { Code: 2 } usage
-                    && usage.Output.Trim().Length == 0 && usage.Error.Contains("usage: pathinfo PATH", StringComparison.OrdinalIgnoreCase);
+                    && usage.Output.Trim().Length == 0 && usage.Error.Split('\n').Contains("usage: pathinfo PATH", StringComparer.OrdinalIgnoreCase);
             case RhcsaCatalog.UsersChecked:
-                // "studen" is only part of a name, so a loose search in /etc/passwd does not pass.
-                Put("/var/tmp/check-names", "student\nabsent1\nroot\nstuden\nabsent2\n");
-                return Runnable("/usr/local/bin/check-users") && RunAs("/usr/local/bin/check-users /var/tmp/check-names", "root").Output
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim())
-                    .SequenceEqual(["student: present", "absent1: missing", "root: present", "studen: missing", "absent2: missing"]);
+                // "studen" is only part of a name and "home" only of a path, so a loose search in /etc/passwd does not pass.
+                var tried = Scratch();
+                tried.Put("/tmp/vq", "student\nabsent1\nroot\nstuden\nhome\n");
+                return Runnable("/usr/local/bin/check-users") && tried.RunAs("/usr/local/bin/check-users /tmp/vq", "root").Output.TrimEnd('\n')
+                    == "student: present\nabsent1: missing\nroot: present\nstuden: missing\nhome: missing";
             case RhcsaCatalog.SysReport:
                 if (!Runnable("/usr/local/bin/sysreport")) return false;
                 // Numbers that change, so a script with them written in does not pass.
                 RunAs("useradd -s /bin/bash extra1", "root");
+                RunAs("useradd -s /sbin/nologin -c bash extra2", "root");
                 Put("/etc/extra1.conf", "x\n");
                 Put("/etc/hostname", "checkhost\n");
                 Rename("checkhost");

@@ -24,10 +24,12 @@ public sealed partial class SimMachine
         get
         {
             if (_replayed is { } minute) return minute;
-            var utc = Clock.GetUtcNow();
-            return utc.UtcDateTime + ZoneOffset(ZoneName, utc) + SetByHand();
+            return Clock.GetUtcNow().UtcDateTime + AheadOfUtc;
         }
     }
+
+    /// <summary>How far the server's own time is ahead of the real UTC time: its zone, and what was set by hand.</summary>
+    internal TimeSpan AheadOfUtc => ZoneOffset(ZoneName, Clock.GetUtcNow()) + SetByHand();
 
     // What timedatectl set-time moved the clock by, in seconds. It counts while nothing keeps the clock in step.
     private const string ClockMoved = "/var/lib/veyralab/clock-moved";
@@ -84,6 +86,8 @@ public sealed partial class SimMachine
     private void SetUpSystem()
     {
         DefineUnit("systemd-journald.service", "Journal Service", enabled: true);
+        // Packaged like the others, but only the rescue target starts it.
+        Put(VendorUnits + "rescue.service", UnitText("rescue.service", "Rescue Shell", ""));
         DefineUnit("rsyslog.service", "System Logging Service", enabled: true);
         DefineUnit("atd.service", "Deferred execution scheduler", enabled: true);
         DefineUnit("chronyd.service", "NTP client/server", enabled: true);
@@ -91,6 +95,8 @@ public sealed partial class SimMachine
         SetUpTimeAndTuning();
         SetUpLogs();
         SetUpSchedules();
+        SetUpOwnTimers();
+        SetUpTmpfiles();
     }
 
     // Called by Reboot() once the enabled units have started.
@@ -139,7 +145,7 @@ public sealed partial class SimCommands
     internal static string[] RhcsaSystemNames =>
     [
         "at", "atq", "atrm", "bg", "chronyc", "chrt", "crontab", "disown", "fg", "jobs", "journalctl", "killall", "logger", "nice",
-        "nohup", "renice", "systemd-analyze", "timedatectl", "tuned-adm",
+        "nohup", "renice", "systemd-analyze", "systemd-tmpfiles", "timedatectl", "tuned-adm",
     ];
 
     private Result? RhcsaSystem(string command, List<string> args, string stdin, string user) => command switch
@@ -148,11 +154,11 @@ public sealed partial class SimCommands
         "top" => RhcsaTop(args, user),
         "pgrep" or "pkill" => RhcsaPgrep(command, args, user),
         "pidof" => RhcsaPidof(args),
-        "kill" => RhcsaKill(args, user),
+        "kill" => RhcsaKill(args, user, program: _byPath),
         "killall" => RhcsaKillall(args, user),
         "nice" => Nice(args, stdin, user),
         "renice" => Renice(args, user),
-        "chrt" => Chrt(args),
+        "chrt" => Chrt(args, user),
         "nohup" => args.Count == 0 ? Fail("nohup: missing operand", 125) : Execute(args, stdin, user),
         "jobs" => Jobs(args),
         "bg" => Background(args),
@@ -167,10 +173,11 @@ public sealed partial class SimCommands
         "atq" => Atq(user),
         "atrm" => Atrm(args, user),
         "tuned-adm" => Tuned(args, user),
+        "systemd-tmpfiles" => SystemdTmpfiles(args, user),
         "timedatectl" => Timedatectl(args, user),
         "chronyc" => Chronyc(args, user),
         "systemd-analyze" => Analyze(args),
-        "systemctl" => SystemdExtras(args, user),
+        "systemctl" => SystemdExtras(args, stdin, user),
         "date" when args.Count == 0 => new Result(machine.Now.ToString("ddd MMM ", CultureInfo.InvariantCulture) + $"{machine.Now.Day,2} "
             + machine.Now.ToString("HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel() + machine.Now.ToString(" yyyy", CultureInfo.InvariantCulture) + "\n"),
         _ => null,
@@ -179,5 +186,13 @@ public sealed partial class SimCommands
     private string ZoneLabel() => SimMachine.ZoneAbbreviation(machine.ZoneName, machine.Clock.GetUtcNow());
 
     // A shell that runs what the machine itself starts: a job, a timer's service or a signal handler.
-    internal SimCommands Unattended(string user, string? path = null) => new(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };
+    // systemd and cron start with a umask of 022. UMASK in login.defs is only for people who log in.
+    internal SimCommands Unattended(string user, string? path = null, int? mask = null)
+    {
+        var shell = new SimCommands(machine) { Interactive = false, Cwd = HomeOf(user), JobPath = path };
+        if (path is null) return shell;
+        shell._loginUser = user;
+        shell.KeepMask(user, mask ?? SimMachine.Octal("022"));
+        return shell;
+    }
 }

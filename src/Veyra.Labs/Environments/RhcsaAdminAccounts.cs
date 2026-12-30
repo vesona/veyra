@@ -40,6 +40,10 @@ public static partial class RhcsaCatalog
     private static string HasPassword(string user, string password) =>
         $"python3 -W ignore -c \"import crypt,spwd,sys; h=spwd.getspnam(sys.argv[1]).sp_pwdp; sys.exit(crypt.crypt(sys.argv[2],h)!=h)\" {user} {password}";
 
+    // An account without a shell of its own gets /bin/sh. One that is not in /etc/shells, such as nologin, lets nobody work.
+    private static string HasLoginShell(string user) =>
+        $"{{ s=$(getent passwd {user} | cut -d: -f7); grep -qxF -- \"${{s:-/bin/sh}}\" /etc/shells; }}";
+
     private static string? AccountsCheck(string type, IReadOnlyDictionary<string, string> args)
     {
         string A(string key) => args[key];
@@ -57,6 +61,8 @@ public static partial class RhcsaCatalog
                 if (Or("comment") is { } comment) tests.Add($"test {Passwd(A("name"), 5)} = \"{Spaced(comment)}\"");
                 if (Or("home") is { } home) tests.Add($"test {Passwd(A("name"), 6)} = {home} && test \"$(stat -c %U {home})\" = {A("name")}");
                 if (Or("shell") == "nologin") tests.Add($"getent passwd {A("name")} | grep -Eq \":(/usr)?(/sbin/nologin|/bin/false)$\"");
+                // "login": all that a login needs besides a password: a shell and a home folder of its own, wherever that is.
+                else if (Or("shell") == "login") tests.Add($"{HasLoginShell(A("name"))} && test -d {Passwd(A("name"), 6)} && test \"$(stat -c %U {Passwd(A("name"), 6)})\" = {A("name")}");
                 else if (Or("shell") is { } shell) tests.Add($"test {Passwd(A("name"), 7)} = {shell}");
                 return string.Join(" && ", tests);
             }
@@ -69,14 +75,16 @@ public static partial class RhcsaCatalog
             case "rhcsa_accounts_aging":
                 return $"test {Shadow(A("user"), A("field") switch { "min" => 4, "max" => 5, "warn" => 6, _ => 7 })} = {A("value")}";
             case "rhcsa_accounts_expires":
-                return $"test {Shadow(A("user"), 8)} = \"$(( $(date -u -d {A("date")} +%s) / 86400 ))\"";
+                // chage counts from midnight in the server's own time zone, so east of UTC it stores the day before. That is taken too.
+                return $"{{ test {Shadow(A("user"), 8)} = \"$(( $(date -u -d {A("date")} +%s) / 86400 ))\" || test {Shadow(A("user"), 8)} = \"$(( $(date -d {A("date")} +%s) / 86400 ))\" ; }}";
             case "rhcsa_accounts_mustchange":
                 return $"test {Shadow(A("user"), 3)} = 0";
             case "rhcsa_accounts_locked":
                 return $"getent passwd {A("user")} >/dev/null && {{ getent shadow {A("user")} | cut -d: -f2 | grep -q \"^!\" || getent passwd {A("user")} | grep -qE \"(nologin|/false)$\" || "
                     + $"{{ test -n {Shadow(A("user"), 8)} && test {Shadow(A("user"), 8)} -le \"$(( $(date +%s) / 86400 ))\" ; }} ; }}";
             case "rhcsa_accounts_login":
-                return $"{HasPassword(A("user"), A("password"))} && getent passwd {A("user")} | cut -d: -f7 | grep -qxF -f /etc/shells && "
+                // A last change of 0 would make them choose another password first.
+                return $"{HasPassword(A("user"), A("password"))} && {HasLoginShell(A("user"))} && test {Shadow(A("user"), 3)} != 0 && "
                     + $"{{ test -z {Shadow(A("user"), 8)} || test {Shadow(A("user"), 8)} -gt \"$(( $(date +%s) / 86400 ))\" ; }}";
             case "rhcsa_accounts_logindefs":
                 return $"test \"$(awk -v k={A("key")} \"\\$1==k{{print \\$2; exit}}\" /etc/login.defs)\" = {A("value")}";
@@ -102,8 +110,10 @@ public static partial class RhcsaCatalog
             case "rhcsa_accounts_sudoers":
                 // sudo refuses a rules file that others may change. Plain 0644 works, though visudo -c would rather see 0440.
                 return "! visudo -c 2>&1 | grep -v \"bad permissions\" | grep -qv \"parsed OK\" && test -z \"$(find /etc/sudoers /etc/sudoers.d -type f \\( -perm /022 -o ! -user root \\))\"" + (Or("main") == "unchanged" ? " && ! rpm -V sudo 2>/dev/null | grep -Eq \"^..5.* /etc/sudoers$\"" : "");
+            // "plain": a shell that is no login shell, which reads other files. A command or an upload over ssh gets such a one.
             case "rhcsa_accounts_umask":
-                return $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
+                return Or("shell") == "plain" ? $"test \"$(su {A("user")} -c \"bash -ic umask\" 2>/dev/null)\" = {A("value")}"
+                    : $"test \"$(su - {A("user")} -c umask)\" = {A("value")}";
             // An account made after the work was done, so a setting in each existing home does not pass.
             case "rhcsa_accounts_umask_new":
                 return $"useradd -m veyraprobe && u=$(su - veyraprobe -c umask); userdel -r veyraprobe 2>/dev/null; test \"$u\" = {A("value")}";

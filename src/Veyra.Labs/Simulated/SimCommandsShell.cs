@@ -169,15 +169,12 @@ public sealed partial class SimCommands
 
     private string HomeOf(string user) => machine.IsRhcsa ? machine.HomeDirOf(user) : user == "root" ? "/root" : $"/home/{user}";
 
-    /// <summary>Whether EDITOR or VISUAL was set to nano, which visudo and crontab then open in place of vi.</summary>
-    internal bool PrefersNano => (_variables.GetValueOrDefault("VISUAL") ?? _variables.GetValueOrDefault("EDITOR"))?.EndsWith("nano", StringComparison.Ordinal) == true;
-
     /// <summary>The environment of a login shell on the simulated server.</summary>
     private List<(string Name, string Value)> Environment(string user) => machine.IsRhcsa ? PracticeEnvironment(user) :
     [
         .. new[]
         {
-            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
+            ("SHELL", "/bin/bash"), ("PWD", NamedCwd), ("LOGNAME", user), ("HOME", HomeOf(user)), ("LANG", "C.UTF-8"), ("TERM", "xterm-256color"), ("USER", user),
             ("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
         }.Where(v => !(_exported.Contains(v.Item1) && _variables.ContainsKey(v.Item1))),
         .. _exported.Where(_variables.ContainsKey).Order(StringComparer.Ordinal).Select(n => (n, _variables[n])),
@@ -191,10 +188,10 @@ public sealed partial class SimCommands
             : $"{home}/.local/bin:{home}/bin:" + (user == "root" ? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin" : "/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin"));
         List<(string Name, string Value)> login =
         [
-            ("SHELL", "/bin/bash"), ("PWD", Cwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
+            ("SHELL", "/bin/bash"), ("PWD", NamedCwd), ("LOGNAME", user), ("HOME", home), ("LANG", "en_US.UTF-8"), ("TERM", "xterm-256color"), ("USER", user), ("PATH", path),
         ];
         if (_underSudo)
-            return [.. login, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];
+            return [.. login.Where(v => _sudoGiven.All(g => g.Name != v.Name)), .. _sudoGiven, ("SUDO_COMMAND", ""), ("SUDO_USER", User), ("SUDO_UID", Id(User).ToString(CultureInfo.InvariantCulture)), ("SUDO_GID", Id(User).ToString(CultureInfo.InvariantCulture))];
         return
         [
             .. login.Select(v => (v.Name, _variables.GetValueOrDefault(v.Name) ?? v.Value)),
@@ -206,10 +203,11 @@ public sealed partial class SimCommands
     {
         "?" => _status.ToString(CultureInfo.InvariantCulture),
         "$" => "2001",
+        "!" => _lastJob,
         "0" => "-bash",
         "#" => "0",
         "HOSTNAME" => machine.IsRhcsa ? RunningName() : machine.Name,
-        "UID" => Id(user).ToString(CultureInfo.InvariantCulture),
+        "UID" or "EUID" => Id(user).ToString(CultureInfo.InvariantCulture),
         // As in bash, a variable nobody set is empty.
         _ => _variables.GetValueOrDefault(name) ?? Environment(user).FirstOrDefault(v => v.Name == name).Value ?? "",
     };

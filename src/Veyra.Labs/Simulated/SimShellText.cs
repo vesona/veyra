@@ -99,6 +99,26 @@ internal static partial class ShellText
             && !Keyword().IsMatch(mask) ? found.Index : -1;
     }
 
+    /// <summary>Where each command of a list such as "a; b && c" begins and ends. Empty for anything that is more than a list.</summary>
+    public static List<(int From, int To)> ListedCommands(string line)
+    {
+        var mask = Mask(line);
+        if (Keyword().IsMatch(mask) || Background().IsMatch(mask) || BeyondPrompt(line)) return [];
+        var (found, from, open) = (new List<(int From, int To)>(), 0, 0);
+        for (var i = 0; i < mask.Length; i++)
+        {
+            if (mask[i] == '(') open++;
+            else if (mask[i] == ')') open--;
+            var length = open > 0 ? 0 : mask[i] == ';' ? 1 : i + 1 < mask.Length && mask.AsSpan(i, 2) is "&&" or "||" ? 2 : 0;
+            if (length == 0) continue;
+            found.Add((from, i));
+            from = i + length;
+            i = from - 1;
+        }
+        found.Add((from, mask.Length));
+        return found;
+    }
+
     /// <summary>Whether a typed line has something the prompt's own reader does not know, so that the full interpreter reads it.</summary>
     public static bool BeyondPrompt(string line)
     {

@@ -43,6 +43,9 @@ public sealed partial class SimMachine
         }
     }
 
+    // An account without a shell of its own gets /bin/sh.
+    private bool HasLoginShell(RhcsaUser account) => Text("/etc/shells").Split('\n').Contains(account.Shell.Length > 0 ? account.Shell : "/bin/sh");
+
     private bool? AccountsHolds(string type, IReadOnlyDictionary<string, string> args)
     {
         string A(string key) => args[key];
@@ -57,7 +60,13 @@ public sealed partial class SimMachine
                     && (Or("uid") is null || Number(account.Uid) == A("uid"))
                     && (Or("comment") is null || account.Gecos == A("comment").Replace('+', ' '))
                     && (Or("home") is null || account.Home == A("home") && Files.GetValueOrDefault(account.Home) is { IsDirectory: true } home && home.Owner == account.Name)
-                    && (Or("shell") is null || (A("shell") == "nologin" ? IsNoLoginShell(account.Shell) : account.Shell == A("shell")));
+                    && Or("shell") switch
+                    {
+                        null => true,
+                        "nologin" => IsNoLoginShell(account.Shell),
+                        "login" => HasLoginShell(account) && Files.GetValueOrDefault(account.Home) is { IsDirectory: true } place && place.Owner == account.Name,
+                        var shell => account.Shell == shell,
+                    };
             case "rhcsa_accounts_member":
                 return FindUser(A("user")) is not null && RhcsaGroupsOf(A("user")).Contains(A("group")) != (Or("member") == "no");
             case "rhcsa_accounts_password":
@@ -67,15 +76,15 @@ public sealed partial class SimMachine
             case "rhcsa_accounts_aging":
                 return FindShadow(A("user")) is { } aged && Number(A("field") switch { "min" => aged.Min, "max" => aged.Max, "warn" => aged.Warn, _ => aged.Inactive }) == A("value");
             case "rhcsa_accounts_expires":
-                return FindShadow(A("user"))?.Expire == (int)(DateTime.ParseExact(A("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture) - DateTime.UnixEpoch).TotalDays;
+                var ends = DateTime.ParseExact(A("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                return FindShadow(A("user"))?.Expire is { } stored && (stored == (int)(ends - DateTime.UnixEpoch).TotalDays || stored == StoredDay(ends));
             case "rhcsa_accounts_mustchange":
                 return FindShadow(A("user"))?.Changed == 0;
             case "rhcsa_accounts_locked":
                 return FindUser(A("user")) is { } blocked && FindShadow(A("user")) is { } closed && (closed.Hash.StartsWith('!') || closed.Expire <= Today || IsNoLoginShell(blocked.Shell));
             case "rhcsa_accounts_login":
-                return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password"))
-                    && (Files.GetValueOrDefault("/etc/shells")?.Content.Split('\n').Contains(person.Shell) ?? false)
-                    && !(FindShadow(A("user"))?.Expire <= Today);
+                return FindUser(A("user")) is { } person && PasswordMatches(A("user"), A("password")) && HasLoginShell(person)
+                    && FindShadow(A("user")) is { Changed: not 0 } dates && !(dates.Expire <= Today);
             case "rhcsa_accounts_logindefs":
                 return LoginDef(A("key")) == A("value");
             case "rhcsa_accounts_file":
@@ -108,10 +117,17 @@ public sealed partial class SimMachine
                 return SudoFiles().Contains(SudoersPath) && SudoFiles().All(p => SudoMistakes(p, Files[p].Content).Count == 0
                     && (Files[p].Mode & Octal("022")) == 0 && Files[p].Owner == "root");
             case "rhcsa_accounts_umask_new":
-                return Convert.ToString(LoginUmask("", "/etc/skel"), 8).PadLeft(4, '0') == A("value");
+            {
+                // The files may ask who logs in, so the new account has to exist for a moment.
+                const string Newcomer = "veyraprobe";
+                SaveUser(new(Newcomer, 59999, 59999, "", "/home/" + Newcomer, "/bin/bash"));
+                var newcomers = LoginUmask(Newcomer, from: "/etc/skel");
+                RemoveUserLines(Newcomer);
+                return Convert.ToString(newcomers, 8).PadLeft(4, '0') == A("value");
+            }
             case "rhcsa_accounts_umask":
                 return FindUser(A("user")) is { } login && !IsNoLoginShell(login.Shell)
-                    && Convert.ToString(LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");
+                    && Convert.ToString(Or("shell") == "plain" ? PlainUmask(A("user"), PamUmask(A("user"))) : LoginUmask(A("user")), 8).PadLeft(4, '0') == A("value");
             default:
                 return null;
         }

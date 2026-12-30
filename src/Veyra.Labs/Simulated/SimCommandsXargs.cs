@@ -51,7 +51,7 @@ public sealed partial class SimCommands
         {
             List<string> line = place is null ? [.. command, .. batch] : [command[0], .. command.Skip(1).Select(a => a.Replace(place, batch[0], StringComparison.Ordinal))];
             if (options.Has('t')) errors.Append(string.Join(' ', line)).Append('\n');
-            var result = Execute(line, "", user);
+            var result = Execute(AsProgram(line), "", user);
             // The command is started by xargs itself, which has its own words for one that is not there.
             if (result.Code == 127 && result.Error.Contains("command not found", StringComparison.Ordinal))
                 return new Result(output.ToString(), 127, errors + $"xargs: {line[0]}: No such file or directory\n");

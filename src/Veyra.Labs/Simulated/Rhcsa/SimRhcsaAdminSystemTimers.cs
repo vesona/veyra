@@ -121,7 +121,7 @@ public sealed partial class SimMachine
     internal static TimeSpan? Span(string text)
     {
         var total = TimeSpan.Zero;
-        var matches = Regex.Matches(text.Trim(), @"\G\s*(\d{1,6})\s*(ms|seconds?|sec|s|minutes?|min|m|hours?|hr|h|days?|d|weeks?|w)?");
+        var matches = Regex.Matches(text.Trim(), @"\G\s*(\d{1,6})\s*(ms|seconds?|sec|s|minutes?|min|months?|M|m|hours?|hr|h|days?|d|weeks?|w|years?|y)?");
         var used = 0;
         foreach (Match match in matches)
         {
@@ -130,7 +130,8 @@ public sealed partial class SimMachine
             {
                 "ms" => TimeSpan.FromMilliseconds(n), "m" or "min" or "minute" or "minutes" => TimeSpan.FromMinutes(n),
                 "h" or "hr" or "hour" or "hours" => TimeSpan.FromHours(n), "d" or "day" or "days" => TimeSpan.FromDays(n),
-                "w" or "week" or "weeks" => TimeSpan.FromDays(7 * n), _ => TimeSpan.FromSeconds(n),
+                "w" or "week" or "weeks" => TimeSpan.FromDays(7 * n), "M" or "month" or "months" => TimeSpan.FromDays(30.4375 * n),
+                "y" or "year" or "years" => TimeSpan.FromDays(365.25 * n), _ => TimeSpan.FromSeconds(n),
             };
             used += match.Length;
         }
@@ -174,10 +175,12 @@ public sealed partial class SimMachine
         return (Read(0) ?? Now, Read(1));
     }
 
-    private IEnumerable<string> ActiveTimers() => UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && IsUnitActive(u)).ToList();
+    // The server's own timers are left out: nothing they start is run here.
+    private IEnumerable<string> ActiveTimers() => UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && IsUnitActive(u) && OwnTimerOf(u) is null).ToList();
 
     internal DateTime? NextElapse(string timer, DateTime after)
     {
+        if (OwnTimerTimes(timer) is { } own) return own.Next;
         var (calendar, monotonic, _) = Triggers(timer);
         var (activated, last) = TimerTimes(timer);
         var boot = ReadTime(BootTimeFile, activated);
@@ -242,7 +245,7 @@ public sealed partial class SimCommands
     private string SystemdTime(DateTime at) => at.ToString("ddd yyyy-MM-dd HH:mm:ss ", CultureInfo.InvariantCulture) + ZoneLabel();
 
     // "systemctl edit": a drop-in beside the unit, written in nano as systemd does where it is installed.
-    private Result EditUnit(List<string> names, List<string> args, string user)
+    private Result EditUnit(List<string> names, List<string> args, string stdin, string user)
     {
         if (names is not [var name]) return Fail("Too few arguments.");
         var full = args.Contains("--full") || args.Contains("-l");
@@ -250,7 +253,20 @@ public sealed partial class SimCommands
         if (user != "root") return Fail($"Failed to edit {name}: Interactive authentication required.");
         if (machine.UnitFileOf(name) is not { } unit && !(full && args.Contains("--force")))
             return Fail($"No files found for {name}.\nRun 'systemctl edit --force --full {name}' to create a new unit.");
+        var drop = args.FirstOrDefault(a => a.StartsWith("--drop-in=", StringComparison.Ordinal))?["--drop-in=".Length..] ?? "override";
+        var path = $"{SimMachine.UnitFolder}{name}.d/{(drop.EndsWith(".conf", StringComparison.Ordinal) ? drop : drop + ".conf")}";
+        if (args.Contains("--stdin"))
+        {
+            // The text comes from a pipe or a here-document and replaces what the file held.
+            var written = full ? SimMachine.UnitFolder + name : path;
+            if (stdin.Trim().Length == 0) return Fail($"Editing \"{written}\" canceled: temporary file is empty.");
+            machine.Put(written, stdin.Trim('\n') + "\n");
+            machine.ReloadUnits();
+            machine.ReadUnitsAgain();
+            return new Result("", 0, $"Successfully installed edited file '{written}'.\n");
+        }
         if (!Interactive) return Fail("systemctl edit: standard output is not a terminal.");
+        var nano = ProgramOf(EditorIn("SYSTEMD_EDITOR", "EDITOR", "VISUAL")) is not ("vi" or "vim");
         if (full)
         {
             // The whole unit is edited, and the changed copy goes where the administrator's own units are.
@@ -262,13 +278,12 @@ public sealed partial class SimCommands
                 machine.ReloadUnits();
                 machine.ReadUnitsAgain();
                 return null;
-            }) { Nano = true };
+            }) { Nano = nano };
             return new Result("");
         }
         unit = machine.UnitFileOf(name)!;
         const string Start = "### Anything between here and the comment below will become the contents of the drop-in file\n\n";
         const string End = "\n\n### Edits below this comment will be discarded\n";
-        var path = $"{SimMachine.UnitFolder}{name}.d/override.conf";
         var had = machine.Files.GetValueOrDefault(path)?.Content.TrimEnd('\n') ?? "";
         var below = $"\n\n### {unit}\n" + string.Concat(machine.Files[unit].Content.TrimEnd('\n').Split('\n').Select(l => $"# {l}\n"));
         PendingEdit = new(path, $"### Editing {path}\n{Start}{had}{End}{below}", text =>
@@ -282,28 +297,28 @@ public sealed partial class SimCommands
             machine.ReloadUnits();
             machine.ReadUnitsAgain();
             return null;
-        }) { Nano = true };
+        }) { Nano = nano };
         return new Result("");
     }
 
     /// <summary>The parts of systemctl about timers. Null leaves the line to the ordinary systemctl.</summary>
-    private Result? SystemdExtras(List<string> args, string user)
+    private Result? SystemdExtras(List<string> args, string stdin, string user)
     {
         var words = args.Where(a => !a.StartsWith('-')).ToList();
         if (words.Count == 0) return null;
         var names = words.Skip(1).Select(n => n.Contains('.') ? n : n + ".service").ToList();
-        if (words[0] == "edit") return EditUnit(names, args, user);
+        if (words[0] == "edit") return EditUnit(names, args, stdin, user);
         if (words[0] == "list-timers")
         {
             var all = args.Contains("--all");
             var rows = machine.UnitNamesOnDisk().Where(u => u.EndsWith(".timer", StringComparison.Ordinal) && Asked(u, [.. words.Skip(1)], "timer") && (all || machine.IsUnitActive(u)))
                 .Select(u => (Unit: u, Next: machine.IsUnitActive(u) ? machine.NextElapse(u, machine.Now) : null,
-                    Last: machine.Files.TryGetValue("/run/veyra/timer/" + u, out var state) && state.Content.Split('\n') is [_, var ran, ..] && DateTime.TryParse(ran, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? (DateTime?)at : null))
+                    Last: machine.LastRunOf(u)))
                 .OrderBy(r => r.Next ?? DateTime.MaxValue).ToList();
             var cells = rows.Select(r => new[]
             {
                 r.Next is { } next ? SystemdTime(next) : "-", r.Next is { } soon ? Ago(soon - machine.Now) : "-",
-                r.Last is { } last ? SystemdTime(last) : "-", r.Last is { } gone ? Ago(machine.Now - gone) + " ago" : "-", r.Unit, machine.TimerTarget(r.Unit),
+                r.Last is { } last ? SystemdTime(last) : "-", r.Last is { } gone && !machine.BeforeThisStart(gone) ? Ago(machine.Now - gone) + " ago" : "-", r.Unit, machine.TimerTarget(r.Unit),
             }).Prepend(["NEXT", "LEFT", "LAST", "PASSED", "UNIT", "ACTIVATES"]).ToList();
             var widths = Enumerable.Range(0, 5).Select(i => cells.Max(c => c[i].Length)).ToArray();
             var text = new StringBuilder();

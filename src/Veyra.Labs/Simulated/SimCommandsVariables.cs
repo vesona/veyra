@@ -100,7 +100,7 @@ public sealed partial class SimCommands
     }
 
     /// <summary>The name in "NAME=value", or null when the word is no assignment.</summary>
-    private static string? Assigned(string word)
+    internal static string? Assigned(string word)
     {
         var equals = word.IndexOf('=');
         if (equals <= 0 || char.IsAsciiDigit(word[0])) return null;

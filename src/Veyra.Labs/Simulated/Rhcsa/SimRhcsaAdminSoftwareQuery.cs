@@ -35,7 +35,10 @@ public sealed partial class SimCommands
         {
             if (only != "available") Section("Installed Packages", installed.Where(p => Wanted(p.Name, p.Evr, p.Arch))
                 .Select(p => Row($"{p.Name}.{p.Arch}", p.Evr, "@" + p.Repo)));
-            if (only != "installed") Section("Available Packages", sources.Offers.Where(f => Wanted(f.Name, f.Evr, f.Arch) && !installed.Any(p => p.Name == f.Name && p.Evr == f.Evr))
+            // The newest of each package, when it is newer than the installed one; --showduplicates lists every version there is.
+            bool Newer(Offer f) => sources.Offers.All(other => other.Name != f.Name || other.Arch != f.Arch || SimMachine.CompareVersions(other.Evr, f.Evr) <= 0)
+                && installed.All(p => p.Name != f.Name || SimMachine.CompareVersions(p.Evr, f.Evr) < 0);
+            if (only != "installed") Section("Available Packages", sources.Offers.Where(f => Wanted(f.Name, f.Evr, f.Arch) && (o.Flags.Contains("--showduplicates") || Newer(f)))
                 .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => Row($"{f.Name}.{f.Arch}", f.Evr, f.Repo)));
         }
         return any ? new Result(text.ToString(), 0, sources.Warnings) : new Result(text.ToString(), only == "upgrades" && specs.Count == 0 ? 0 : 1,

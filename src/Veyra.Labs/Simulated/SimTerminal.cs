@@ -31,6 +31,8 @@ public sealed class SimulatedLab : ILab
     {
         var copy = Copy();
         copy.Reboot();
+        // The boot menu waits only for a learner who lost the root password. With nobody at the screen it runs out, and the server starts.
+        if (copy.BootStage == "grub") copy.SetBootStage("");
         return copy;
     }
 
@@ -93,7 +95,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private string ShortCwd()
     {
         var home = _commands.Home;
-        return _commands.Cwd.StartsWith(home) ? "~" + _commands.Cwd[home.Length..] : _commands.Cwd;
+        return _commands.NamedCwd is var at && at.StartsWith(home) ? "~" + at[home.Length..] : at;
     }
 
     private int PromptWidth() => _more is not null ? 2 : _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
@@ -270,7 +272,7 @@ public sealed partial class SimTerminal : ITerminalSession
             EditCrontab(sudo ? "root" : _commands.User);
             return;
         }
-        if (!_commands.InRecovery && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
+        if ((!_commands.InRecovery || _commands.EditsInRecovery) && _machine.IsRhcsa && OpenVim(rest, sudo)) return;
         if (!_commands.InRecovery && (rest is ["nano", _] && (!sudo || !_commands.Machine.IsRhcsa || _commands.Machine.MaySudo(_commands.User, "/usr/bin/nano"))
             || (sudo && !_commands.Machine.IsRhcsa && rest is ["visudo", "-f", _])) && rest[^1] is var file)
         {
@@ -284,8 +286,9 @@ public sealed partial class SimTerminal : ITerminalSession
         }
         switch (_commands.InRecovery || line is "exit" or "logout" && _commands.AtRescueShell ? "" : line)
         {
+            case "logout" when !_commands.InLoginShell: break;
             case "exit" or "logout" when _commands.Leave():
-                _output("logout\r\n" + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
+                _output(_commands.LeftNote().Replace("\n", "\r\n") + Prompt());
                 return;
             case "exit" or "logout":
                 _done = true;

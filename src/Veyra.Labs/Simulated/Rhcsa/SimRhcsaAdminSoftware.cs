@@ -99,6 +99,9 @@ public sealed partial class SimMachine
 
     private const string Stub = "veyra-package-file: ";
 
+    // What a settings file says that the simulation does not read. Programs and services read some of these folders, so it is a comment.
+    private const string UnusedSettings = "# This file comes with a package. The practice server does not use it. Package: ";
+
     // What stands in the settings files that the simulation reads. Every other file of a package only names its package.
     private static readonly Dictionary<string, string> PackageTexts = new(StringComparer.Ordinal)
     {
@@ -118,9 +121,7 @@ public sealed partial class SimMachine
             var unit = path[VendorUnits.Length..];
             return UnitText(unit, UnitDescriptions.GetValueOrDefault(unit, unit));
         }
-        // Every login reads the files in this folder, so what only names the package has to be a comment.
-        var mark = path.StartsWith("/etc/profile.d/", StringComparison.Ordinal) ? "# " : "";
-        return PackageTexts.GetValueOrDefault(path) ?? $"{mark}{Stub}{package}\n";
+        return PackageTexts.GetValueOrDefault(path) ?? $"{(path.StartsWith("/etc/", StringComparison.Ordinal) ? UnusedSettings : Stub)}{package}\n";
     }
 
     internal static bool IsProgramPath(string path) => path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal);
@@ -153,7 +154,7 @@ public sealed partial class SimMachine
         foreach (var path in package.Files.Concat(settings).Distinct())
         {
             if (!Files.TryGetValue(path, out var file) || file.IsDirectory) continue;
-            var edited = file.Content != PackagedText(package.Name, path);
+            var edited = file.Content != PackagedText(package.Name, path) && !file.Content.StartsWith(ProgramStart, StringComparison.Ordinal) && file.Link is null;
             // What a fresh server came with is its own setup, which other parts of it may still read.
             if (edited && package.Base) continue;
             if (edited && settings.Contains(path))

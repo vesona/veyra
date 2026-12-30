@@ -31,7 +31,7 @@ public sealed partial class SimCommands
         "getent" => RhGetent(args, user),
         "umask" => RhUmask(args, user),
         "source" or "." => RhSource(args, user),
-        "visudo" => RhVisudo(args, user),
+        "visudo" => RhVisudo(args, stdin, user),
         "vipw" or "vigr" => RhVipw(command, args, user),
         "newgrp" or "pwck" or "grpck" or "chfn" or "lastlog" => Fail($"{command}: the simulated server does not have this command"),
         _ => null,
@@ -94,6 +94,10 @@ public sealed partial class SimCommands
         day = null;
         var text = given.Trim().ToLowerInvariant();
         if (text is "" or "-1" or "never") return true;
+        // A date with "UTC" behind it is that very day. Without it, the day starts in the server's own time zone.
+        var exact = text.EndsWith(" utc", StringComparison.Ordinal);
+        if (exact) text = text[..^4].TrimEnd();
+        int Day(DateTime date) => exact ? (int)(date - DateTime.UnixEpoch).TotalDays : machine.StoredDay(date);
         var today = machine.Today;
         if (text is "today" or "now") day = today;
         else if (text == "tomorrow") day = today + 1;
@@ -105,7 +109,7 @@ public sealed partial class SimCommands
             var (year, month, d) = (int.Parse(iso.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(iso.Groups[2].Value, CultureInfo.InvariantCulture),
                 int.Parse(iso.Groups[3].Value, CultureInfo.InvariantCulture));
             if (year is < 1970 or > 9000 || month > 99 || d > 99) return false;
-            day = (int)(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1) - DateTime.UnixEpoch).TotalDays;
+            day = Day(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1));
         }
         else if (SlashDate().Match(text) is { Success: true } slashes)
         {
@@ -113,10 +117,10 @@ public sealed partial class SimCommands
             var parts = slashes.Groups.Cast<Group>().Skip(1).Select(g => int.Parse(g.Value, CultureInfo.InvariantCulture)).ToArray();
             var (year, month, d) = parts[0] > 999 ? (parts[0], parts[1], parts[2]) : (parts[2], parts[0], parts[1]);
             if (year is < 1970 or > 9000 || month > 99 || d > 99) return false;
-            day = (int)(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1) - DateTime.UnixEpoch).TotalDays;
+            day = Day(new DateTime(year, 1, 1).AddMonths(month - 1).AddDays(d - 1));
         }
         else if (DateTime.TryParseExact(text, ["d MMM yyyy", "MMM d yyyy", "d MMMM yyyy", "MMMM d yyyy", "MMMM d, yyyy", "MMM d, yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var named))
-            day = (int)(named - DateTime.UnixEpoch).TotalDays;
+            day = Day(named);
         else if (RelativeDate().Match(text) is { Success: true } relative && int.TryParse(relative.Groups[1].Value, out var count) && Math.Abs(count) < 10000)
         {
             var date = machine.Now.Date;
@@ -262,7 +266,7 @@ public sealed partial class SimCommands
     private void LeaveFiles(string owner, int uid, string home)
     {
         foreach (var (path, file) in machine.Files)
-            if (file.Owner == owner && path != home && !path.StartsWith(home + "/", StringComparison.Ordinal)) file.Owner = uid.ToString(CultureInfo.InvariantCulture);
+            if (file.Owner == owner && path != home && path != $"/var/spool/mail/{owner}" && !path.StartsWith(home + "/", StringComparison.Ordinal)) file.Owner = uid.ToString(CultureInfo.InvariantCulture);
     }
 
     private void Regroup(string from, string to)
@@ -362,10 +366,12 @@ public sealed partial class SimCommands
             foreach (var group in machine.RhcsaGroups().Where(g => g.Members.Contains(name)).ToList())
                 machine.SaveGroup(group with { Members = [.. group.Members.Select(m => m == name ? next.Name : m)] });
             Reown(name, next.Name);
+            // The mailbox takes the new name too. The home folder does not.
+            if (machine.Files.Remove("/var/spool/mail/" + name, out var box)) machine.Files["/var/spool/mail/" + next.Name] = box;
         }
         if (next.Uid != account.Uid)
         {
-            // Only the home folder follows to the new number. Files elsewhere keep the old one, until chown.
+            // Only the home folder and the mailbox follow to the new number. Files elsewhere keep the old one, until chown.
             LeaveFiles(next.Name, account.Uid, account.Home);
             Reown(next.Uid.ToString(CultureInfo.InvariantCulture), next.Name);
         }

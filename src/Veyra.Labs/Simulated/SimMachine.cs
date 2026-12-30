@@ -176,7 +176,7 @@ public sealed partial class SimMachine
         {
             var peer = new SimMachine(Clock);
             peer.Import(saved);
-            Peers[name] = peer;
+            AddPeer(name, peer);
         }
         if (state.MachineName is { } called) Name = called;
         Files.Clear();

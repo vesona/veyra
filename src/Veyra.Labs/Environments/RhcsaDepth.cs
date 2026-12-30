@@ -77,7 +77,7 @@ public static partial class RhcsaCatalog
           printf "PRIORITY=%s\nSYSLOG_IDENTIFIER=%s\n_SYSTEMD_UNIT=%s\n_PID=812\n_TRANSPORT=stdout\nMESSAGE=%s\n\n" $1 $2 "$3" "$4"
         }
         start() {
-          boot=$(tr -d - < /proc/sys/kernel/random/uuid); at=$(($(date +%s) - $1 * 86400)); up=1
+          boot=$(tr -d - < /proc/sys/kernel/random/uuid); at=$(date -d "$1 days ago 02:00" +%s); up=1
           entry 5 kernel "" "Linux version $(uname -r)" 0
           entry 6 {{job}} {{job}}.service "starting nightly synchronisation" 41
           entry 3 {{job}} {{job}}.service "synchronisation failed with error $2: price list is locked" 9
@@ -86,6 +86,7 @@ public static partial class RhcsaCatalog
         }
         { start 2 {{older}}; start 1 {{last}}; } | /usr/lib/systemd/systemd-journal-remote -o $folder/earlier.journal - 2>/dev/null
         chown root:systemd-journal $folder/earlier.journal; chmod 640 $folder/earlier.journal; restorecon -R $folder
+        systemctl start {{job}}.service
         journalctl -b -1 -q | grep -q {{last}}
         """;
 
@@ -249,27 +250,34 @@ public static partial class RhcsaCatalog
         return Enumerable.Range(ends[0], ends[^1] - ends[0] + 1);
     }
 
-    // A list with a comment, an empty line, a running service and one that is not there.
+    // A list with a comment, an empty line, two running services and one that exists and is stopped. Its state "static" and the other
+    // name of journald's process refuse scripts that ask whether a service is enabled or look for its process.
     private static string ScriptServices(string path) =>
-        $"test -x {path} && f=$(mktemp) && printf \"%s\\n\" \"# core\" crond \"\" vq-none sshd > $f && o=$({path} $f 2>/dev/null); r=$?; "
-        + $"printf \"%s\\n\" crond sshd > $f; p=$({path} $f 2>/dev/null); s=$?; rm -f $f; "
-        + "test \"$o\" = \"$(printf \"%s\\n\" \"crond: up\" \"vq-none: down\" \"sshd: up\")\" && test $r != 0 && test \"$p\" = \"$(printf \"%s\\n\" \"crond: up\" \"sshd: up\")\" && test $s = 0";
+        $"test -x {path} && f=$(mktemp) && printf \"%s\\n\" \"# core\" systemd-journald \"\" rescue sshd > $f && o=$({path} $f 2>/dev/null); r=$?; "
+        + $"printf \"%s\\n\" systemd-journald sshd > $f; p=$({path} $f 2>/dev/null); s=$?; rm -f $f; "
+        + "test \"$o\" = \"$(printf \"%s\\n\" \"systemd-journald: up\" \"rescue: down\" \"sshd: up\")\" && test $r != 0 "
+        + "&& test \"$p\" = \"$(printf \"%s\\n\" \"systemd-journald: up\" \"sshd: up\")\" && test $s = 0";
 
-    // The script is given sizes to judge; what it prints and how it ends are read.
+    // The script is given sizes to judge; what it prints and how it ends without a path are read.
     private static string ScriptArgs(string path) =>
-        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small && head -c 1024 /dev/zero > $d/edge "
-        + $"&& o=$({path} $d/small $d/edge $d/big $d/none 2>/dev/null); r=$?; u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
-        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"edge: small\" \"big: large\" \"none: missing\")\" && test $r = 0 && test $e = 1 && test -z \"$u\"";
+        $"test -x {path} && d=$(mktemp -d) && head -c 2048 /dev/zero > $d/big && head -c 10 /dev/zero > $d/small && head -c 1024 /dev/zero > $d/edge && cp $d/small \"$d/a b\" && ln -s big $d/link "
+        + $"&& o=$({path} $d/small $d/edge $d/big \"$d/a b\" $d/link $d/none 2>/dev/null); u=$({path} 2>/dev/null); e=$?; rm -rf $d; "
+        + "test \"$o\" = \"$(printf \"%s\\n\" \"small: small\" \"edge: small\" \"big: large\" \"a b: small\" \"link: large\" \"none: missing\")\" && test $e = 1 && test -z \"$u\"";
 
-    // A list the script has not seen. The accounts it makes are removed again.
-    private static string ScriptAccounts(string path) =>
-        $"test -x {path} && getent group trainees >/dev/null && printf \"%s\\n\" vqa vqb > /tmp/.vq && userdel -r vqa >/dev/null 2>&1; userdel -r vqb >/dev/null 2>&1; "
-        + $"{path} /tmp/.vq >/dev/null 2>&1; r=$?; {path} /tmp/.vq >/dev/null 2>&1; s=$?; test $r = 0 && test $s = 0 "
-        + "&& id -nG vqa | tr \" \" \"\\n\" | grep -qx trainees && id -nG vqb | tr \" \" \"\\n\" | grep -qx trainees; x=$?; "
-        + $"userdel -r vqa >/dev/null 2>&1; userdel -r vqb >/dev/null 2>&1; {path} >/dev/null 2>&1; y=$?; rm -f /tmp/.vq; test $x = 0 && test $y != 0";
+    // A list the script has not seen: one account that is there, in another group, and one that is not. Both go again, their groups too.
+    private static string ScriptAccounts(string path)
+    {
+        const string Clean = "for u in vqa vqb; do userdel -r $u; groupdel $u; done >/dev/null 2>&1";
+        const string Groups = "tr \" \" \"\\n\" | grep -qx";
+        return $"{Clean}; test -x {path} && getent group trainees >/dev/null && printf \"%s\\n\" vqa vqb > /tmp/.vq && useradd -G users vqa >/dev/null 2>&1; "
+            + $"{path} /tmp/.vq >/dev/null 2>&1; r=$?; {path} /tmp/.vq >/dev/null 2>&1; s=$?; test $r = 0 && test $s = 0 "
+            + $"&& id -nG vqa | {Groups} trainees && id -nG vqa | {Groups} users && id -nG vqa | {Groups} vqa && id -nG vqb | {Groups} trainees; x=$?; "
+            + $"{Clean}; {path} </dev/null >/dev/null 2>&1; y=$?; rm -f /tmp/.vq; test $x = 0 && test $y != 0";
+    }
 
     private static string ScriptCopy(string path) =>
-        $"test -x {path} && d=$(mktemp -d) && mkdir $d/in && echo one > $d/in/a.conf && echo two > $d/in/b.txt && echo three > $d/in/c.conf "
+        $"test -x {path} && d=$(mktemp -d) && mkdir $d/in $d/none && echo one > $d/in/a.conf && echo two > $d/in/b.txt && echo three > $d/in/c.conf "
         + $"&& o=$({path} $d/in $d/out 2>/dev/null); r=$?; test $r = 0 && test \"$o\" = 2 && test \"$(ls $d/out | tr \"\\n\" \" \")\" = \"a.conf c.conf \" "
-        + $"&& test \"$(cat $d/out/c.conf)\" = three && ! {path} $d/nowhere $d/out2 >/dev/null 2>&1; x=$?; rm -rf $d; test $x = 0";
+        + $"&& test \"$(cat $d/out/c.conf)\" = three && test \"$({path} $d/none $d/out 2>/dev/null)\" = 0 "
+        + $"&& ! {path} $d/in/b.txt $d/out2 >/dev/null 2>&1 && ! {path} $d/nowhere $d/out2 >/dev/null 2>&1; x=$?; rm -rf $d; test $x = 0";
 }

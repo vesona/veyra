@@ -605,7 +605,7 @@ public sealed partial class SimCommands
         var questions = new List<(string, Func<string>, string)>();
         if (disks.Traces.GetValueOrDefault(disks.Place(device)) is { } old && o.Values.GetValueOrDefault('W') != "n")
             questions.Add(($"WARNING: {old.Type} signature detected on {path} at offset {(old.Type == "swap" ? 4086 : old.Type == "xfs" ? 0 : old.Type == "vfat" ? 54 : 1080)}. Wipe it? [y/n]: ", () => $"  Wiping {old.Type} signature on {path}.\n",
-                $"  Aborted wiping of {old.Type}.\n  1 existing signature left on the device.\n  Failed to wipe signatures on logical volume {device}.\n  Aborting. Failed to wipe start of new LV."));
+                $"  Aborted wiping of {old.Type}.\n  1 existing signature left on the device.\n  Failed to wipe signatures on logical volume {device}.\n  Aborting. Failed to wipe start of new LV.\n"));
         return AskAll(questions, o.Flags.Contains('y'), stdin, said =>
         {
             if (questions.Count > 0) disks.Overwrite(device, whole: false);

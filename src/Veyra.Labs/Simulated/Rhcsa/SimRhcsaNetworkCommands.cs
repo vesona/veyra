@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaNetworkNames =
     [
         "nmcli", "ip", "ping", "hostnamectl", "hostname", "getent", "firewall-cmd", "curl", "ss",
-        "mount", "umount", "findmnt", "showmount", "automount", "firewall-offline-cmd", "nmtui",
+        "mount", "umount", "findmnt", "showmount", "automount", "firewall-offline-cmd", "nmtui", "nc", "ncat",
     ];
 
     private Result? RhcsaNetwork(string command, List<string> args, string stdin, string user)
@@ -32,8 +32,27 @@ public sealed partial class SimCommands
             "curl" => CurlCommand(args),
             "ss" or "netstat" => Sockets(args, user),
             "showmount" => ShowExports(args),
+            "nc" or "ncat" => TryPort(args),
             _ => null,
         };
+    }
+
+    /// <summary>nc -zv HOST PORT, also with a time limit as in "-zvw 2": whether anything answers there. A refusing firewall says "No route to host".</summary>
+    private Result TryPort(List<string> args)
+    {
+        var letters = string.Concat(args.Where(a => a.StartsWith('-')).Select(a => a[1..]));
+        var words = args.Where((a, i) => !a.StartsWith('-') && (i == 0 || !(args[i - 1].StartsWith('-') && args[i - 1].EndsWith('w')))).ToList();
+        if (!letters.Contains('z') || letters.Any(c => !"zvnw46".Contains(c))) return Fail("The practice server has nc -zv HOST PORT.");
+        if (words is not [var host, var number] || !int.TryParse(number, out var port) || port is < 1 or > 65535) return Fail("The practice server has nc -zv HOST PORT.");
+        var version = letters.Contains('v') ? "Ncat: Version 7.92 ( https://nmap.org/ncat )\n" : "";
+        if (machine.Lookup(host) is not { } found) return new Result("", 2, $"{version}Ncat: Could not resolve hostname \"{host}\": Name or service not known. QUITTING.\n");
+        var self = found.Address is "::1" || found.Address.StartsWith("127.", StringComparison.Ordinal) || machine.OwnAddresses().Contains(found.Address);
+        if (!self && machine.SourceTo(found.Address) is null) return new Result("", 1, version + "Ncat: Network is unreachable.\n");
+        var server = self ? machine : machine.PeerAt(found.Address);
+        if (server is null || !self && !server.FirewallLets(machine.SourceTo(found.Address)!, port)) return new Result("", 1, version + "Ncat: No route to host.\n");
+        var answers = server.Listens("sshd", port) || server.Listens("httpd", port) || port == 2049 && server.IsUnitActive("nfs-server.service");
+        return !answers ? new Result("", 1, version + "Ncat: Connection refused.\n")
+            : new Result("", 0, letters.Contains('v') ? $"{version}Ncat: Connected to {found.Address}:{port}.\nNcat: 0 bytes sent, 0 bytes received in 0.01 seconds.\n" : "");
     }
 
     private Result GetentHosts(string database, List<string> names)
@@ -125,7 +144,7 @@ public sealed partial class SimCommands
         var said = new StringBuilder($"PING {host} ({address}) 56(84) bytes of data.\n");
         for (var seq = 1; seq <= count && answers; seq++) said.Append($"64 bytes from {found.Name} ({address}): icmp_seq={seq} ttl=64 time=0.{3 + seq % 3}41 ms\n");
         if (!answers) said.Append($"From {machine.SourceTo(address)} icmp_seq=1 Destination Host Unreachable\n");
-        said.Append($"\n--- {host} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {count - 1}004ms\n");
+        said.Append($"\n--- {host} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count > 1 ? $"{count - 1}004" : "0")}ms\n");
         if (!counted) said.Append("^C (stopped after three; give -c to choose the number)\n");
         return new Result(said.ToString(), answers ? 0 : 1);
     }
@@ -158,7 +177,7 @@ public sealed partial class SimCommands
             {
                 index++;
                 if (named is not null && named != device) continue;
-                var mac = $"52:54:00:fa:0{index - 2}:0a";
+                var mac = CardAddress(device);
                 var addresses = machine.AddressesOn(device).Where(a => only == "" || (only == "6") == a.Contains(':')).ToList();
                 if (brief)
                 {
@@ -226,18 +245,18 @@ public sealed partial class SimCommands
 
     // ---- nmcli ---------------------------------------------------------------------------------
 
-    private static readonly string[] IpKeys = ["method", "addresses", "gateway", "dns", "dns-search", "ignore-auto-dns", "never-default"];
+    private static readonly string[] IpKeys = ["method", "dns", "dns-search", "addresses", "gateway", "ignore-auto-dns", "never-default"];
 
     private Result NetworkTool(List<string> args, string user)
     {
-        var terse = false;
+        var (terse, valuesOnly) = (false, false);
         string? fields = null;
         var words = new List<string>();
         for (var i = 0; i < args.Count; i++)
             if (words.Count == 0 && args[i] is "-t" or "--terse") terse = true;
             else if (words.Count == 0 && args[i] is "-f" or "--fields" or "-g" or "--get-values" && i + 1 < args.Count)
             {
-                terse |= args[i] is "-g" or "--get-values";
+                valuesOnly |= args[i] is "-g" or "--get-values";
                 fields = args[++i];
             }
             else if (words.Count == 0 && args[i] is "-p" or "--pretty") { }
@@ -249,15 +268,15 @@ public sealed partial class SimCommands
         if (group.Length == 0 || "general".StartsWith(group, StringComparison.Ordinal))
             return rest is ["hostname", ..] ? Hostnamectl(rest.Count > 1 ? ["set-hostname", rest[1]] : ["hostname"], user)
                 : new Result("STATE      CONNECTIVITY  WIFI-HW  WIFI     WWAN-HW  WWAN     METERED      \nconnected  full          missing  enabled  missing  enabled  no (guessed) \n");
-        if ("connection".StartsWith(group, StringComparison.Ordinal)) return NmConnection(rest, fields, terse, user);
-        if ("device".StartsWith(group, StringComparison.Ordinal)) return NmDevice(rest, user, fields, terse);
+        if ("connection".StartsWith(group, StringComparison.Ordinal)) return NmConnection(rest, fields, terse || valuesOnly, valuesOnly, user);
+        if ("device".StartsWith(group, StringComparison.Ordinal)) return NmDevice(rest, user, fields, terse || valuesOnly, valuesOnly);
         if ("networking".StartsWith(group, StringComparison.Ordinal)) return new Result("enabled\n");
         return Fail($"Error: argument '{group}' not understood. Try passing --help instead.", 2);
     }
 
     private static bool Verb(string typed, string full) => typed.Length > 0 && full.StartsWith(typed, StringComparison.Ordinal);
 
-    private Result NmDevice(List<string> args, string user, string? fields = null, bool terse = false)
+    private Result NmDevice(List<string> args, string user, string? fields = null, bool terse = false, bool valuesOnly = false)
     {
         var verb = args.Count > 0 ? args[0] : "status";
         var name = args.Count > 1 ? args[1] : null;
@@ -286,26 +305,13 @@ public sealed partial class SimCommands
         }
         if (Verb(verb, "show"))
         {
-            var said = new StringBuilder();
+            var said = new List<string>();
             foreach (var device in SimMachine.Interfaces.Where(d => name is null || d == name))
             {
-                var active = machine.ActiveOn(device);
-                Line("GENERAL.DEVICE", device);
-                Line("GENERAL.TYPE", "ethernet");
-                Line("GENERAL.STATE", active is null ? "30 (disconnected)" : "100 (connected)");
-                Line("GENERAL.CONNECTION", active?.GetValueOrDefault("connection.id") ?? "--");
-                foreach (var (family, prefix) in new[] { ("ipv4", "IP4"), ("ipv6", "IP6") })
-                {
-                    var n = 0;
-                    foreach (var address in machine.AddressesOn(device).Where(a => a.Contains(':') == (family == "ipv6"))) Line($"{prefix}.ADDRESS[{++n}]", address);
-                    Line($"{prefix}.GATEWAY", active?.GetValueOrDefault($"{family}.gateway") is { Length: > 0 } gateway ? gateway : "--");
-                    n = 0;
-                    foreach (var server in SimMachine.Listed(active?.GetValueOrDefault($"{family}.dns"))) Line($"{prefix}.DNS[{++n}]", server);
-                }
-                said.Append('\n');
+                if (NmFields(DeviceFacts(device), fields, terse, valuesOnly, DeviceFields, "'device show': ", out var text) is { } wrong) return wrong;
+                said.Add(text);
             }
-            return new Result(said.ToString());
-            void Line(string key, string value) => said.Append($"{key + ":",-40}{value}\n");
+            return new Result(string.Join('\n', said));
         }
         if (name is not null && user != "root") return Fail("Error: Insufficient privileges", 4);
         if (Verb(verb, "connect") && name is not null)
@@ -332,13 +338,70 @@ public sealed partial class SimCommands
         return Fail($"Error: argument '{verb}' not understood. Try passing --help instead.", 2);
     }
 
-    private Result NmConnection(List<string> args, string? fields, bool terse, string user)
+    private const string DeviceFields = "GENERAL,CAPABILITIES,INTERFACE-FLAGS,WIFI-PROPERTIES,AP,WIRED-PROPERTIES,WIMAX-PROPERTIES,NSP,IP4,DHCP4,IP6,DHCP6,BOND,TEAM,BRIDGE,VLAN,BLUETOOTH,CONNECTIONS";
+    private const string ConnectionFields = "connection,802-3-ethernet,ipv4,ipv6,match,proxy and GENERAL,IP4,DHCP4,IP6,DHCP6,VPN, or profile,active";
+
+    // What "nmcli device show" knows about a card. "nmcli connection show" adds the part about addresses for a connection in use.
+    private List<(string Key, string Value)> DeviceFacts(string device)
+    {
+        var active = machine.ActiveOn(device);
+        List<(string, string)> facts =
+        [
+            ("GENERAL.DEVICE", device), ("GENERAL.TYPE", "ethernet"), ("GENERAL.HWADDR", CardAddress(device).ToUpperInvariant()), ("GENERAL.MTU", "1500"),
+            ("GENERAL.STATE", active is null ? "30 (disconnected)" : "100 (connected)"), ("GENERAL.CONNECTION", active?.GetValueOrDefault("connection.id") ?? ""),
+            ("WIRED-PROPERTIES.CARRIER", "on"),
+        ];
+        facts.AddRange(AddressFacts(device));
+        return facts;
+    }
+
+    private List<(string Key, string Value)> AddressFacts(string device)
+    {
+        var active = machine.ActiveOn(device);
+        var facts = new List<(string, string)>();
+        foreach (var (family, prefix) in new[] { ("ipv4", "IP4"), ("ipv6", "IP6") })
+        {
+            var n = 0;
+            foreach (var address in machine.AddressesOn(device).Where(a => a.Contains(':') == (family == "ipv6"))) facts.Add(($"{prefix}.ADDRESS[{++n}]", address));
+            facts.Add(($"{prefix}.GATEWAY", active?.GetValueOrDefault($"{family}.gateway") ?? ""));
+            n = 0;
+            foreach (var server in SimMachine.Listed(active?.GetValueOrDefault($"{family}.dns"))) facts.Add(($"{prefix}.DNS[{++n}]", server));
+        }
+        return facts;
+    }
+
+    private static string CardAddress(string device) => $"52:54:00:fa:0{Array.IndexOf(SimMachine.Interfaces, device)}:0a";
+
+    /// <summary>Prints settings as nmcli does: all or the chosen fields, as "-t" with names, or as "-g" the values alone.</summary>
+    private static Result? NmFields(List<(string Key, string Value)> facts, string? fields, bool terse, bool valuesOnly, string known, string about, out string text)
+    {
+        text = "";
+        if (fields is not null)
+        {
+            var chosen = new List<(string, string)>();
+            foreach (var field in fields.Split(','))
+            {
+                var found = facts.Where(f => f.Key.Equals(field, StringComparison.OrdinalIgnoreCase) || f.Key.StartsWith(field + ".", StringComparison.OrdinalIgnoreCase)
+                    || f.Key.StartsWith(field + "[", StringComparison.OrdinalIgnoreCase)).ToList();
+                // A known group without this field is empty, such as the DNS servers of a card that has none.
+                if (found.Count == 0 && !known.Split(',', ' ').Contains(field.Split('.')[0], StringComparer.OrdinalIgnoreCase))
+                    return Fail($"Error: {about}invalid field '{field}'; allowed fields: {known}.", 2);
+                chosen.AddRange(valuesOnly && found.Count > 1 && found[0].Key.EndsWith("[1]", StringComparison.Ordinal) && field.Contains('.')
+                    ? [(field, string.Join(" | ", found.Select(f => f.Value)))] : found);
+            }
+            facts = chosen;
+        }
+        text = string.Concat(facts.Select(f => (valuesOnly ? Escaped(f.Value) : terse ? $"{f.Key}:{f.Value}" : $"{f.Key + ":",-40}{(f.Value.Length > 0 ? f.Value : "--")}") + "\n"));
+        return null;
+    }
+
+    private Result NmConnection(List<string> args, string? fields, bool terse, bool valuesOnly, string user)
     {
         var verb = args.Count > 0 ? args[0] : "show";
         var rest = args.Skip(1).Where(a => a != "--active").ToList();
         var activeOnly = args.Contains("--active");
         if (rest.Count > 1 && rest[0] is "id" or "uuid") rest.RemoveAt(0);
-        if (Verb(verb, "show")) return NmShow(rest, activeOnly, fields, terse);
+        if (Verb(verb, "show")) return NmShow(rest, activeOnly, fields, terse, valuesOnly);
         if (user != "root") return Fail($"Error: Failed to {(verb.StartsWith('m') ? "modify" : "change")} connection: Insufficient privileges", 4);
         if (Verb(verb, "reload")) return new Result("");
         if (Verb(verb, "load")) return new Result("");
@@ -365,6 +428,7 @@ public sealed partial class SimCommands
                 profile.Remove("file");
             }
             machine.SaveProfile(profile);
+            machine.ZoneChanged(profile);
             return new Result("");
         }
         if (Verb(verb, "delete"))
@@ -445,9 +509,7 @@ public sealed partial class SimCommands
             if (parts.Length != 2 || parts[0] is not ("connection" or "ipv4" or "ipv6"))
                 return Fail($"Error: invalid <setting>.<property> '{property}'.", 2);
             var (setting, key) = (parts[0], parts[1]);
-            // An empty zone means the default zone, which every connection here is in anyway.
-            if (property == "connection.zone" && value.Length == 0) continue;
-            var known = setting == "connection" ? ["id", "interface-name", "autoconnect", "autoconnect-priority"] : IpKeys;
+            var known = setting == "connection" ? ["id", "interface-name", "autoconnect", "autoconnect-priority", "zone"] : IpKeys;
             // nmcli takes any beginning of a name that fits one property only.
             if (!known.Contains(key) && known.Where(k => k.StartsWith(key, StringComparison.Ordinal)).ToList() is [var whole])
                 (key, property) = (whole, $"{setting}.{whole}");
@@ -503,42 +565,54 @@ public sealed partial class SimCommands
         && address.AddressFamily == (six ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork)
         && (six || text.Count(c => c == '.') == 3);
 
-    private Result NmShow(List<string> rest, bool activeOnly, string? fields, bool terse)
+    // NetworkManager keeps one for the loopback device since version 1.42, in memory only.
+    private static readonly Dictionary<string, string> Loopback = new(StringComparer.Ordinal)
+    {
+        ["connection.id"] = "lo", ["connection.uuid"] = "3abf28e5-6a75-4d3a-9281-a1eb213c9f72", ["connection.interface-name"] = "lo",
+        ["connection.autoconnect"] = "no", ["file"] = "/run/NetworkManager/system-connections/lo.nmconnection",
+    };
+
+    private Result NmShow(List<string> rest, bool activeOnly, string? fields, bool terse, bool valuesOnly)
     {
         var active = SimMachine.Interfaces.Select(d => (Device: d, Settings: machine.ActiveOn(d))).Where(a => a.Settings is not null)
             .GroupBy(a => a.Settings!.GetValueOrDefault("connection.uuid", ""))
             .ToDictionary(g => g.Key, g => g.First().Device, StringComparer.Ordinal);
         if (rest.Count == 0)
         {
-            var shown = machine.Profiles().Where(p => !activeOnly || active.ContainsKey(p.GetValueOrDefault("connection.uuid", ""))).ToList();
+            // The connections in use come first, with that of lo last among them.
+            bool InUse(Dictionary<string, string> p) => active.ContainsKey(p.GetValueOrDefault("connection.uuid", ""));
+            active[Loopback["connection.uuid"]] = "lo";
+            var shown = machine.Profiles().Where(InUse).Append(Loopback).Concat(machine.Profiles().Where(p => !activeOnly && !InUse(p))).ToList();
             if (fields is not null || terse) return NmList(shown, active, fields ?? "NAME,UUID,TYPE,DEVICE", terse);
-            var rows = shown.Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), "ethernet", active.GetValueOrDefault(p.GetValueOrDefault("connection.uuid", ""), "--") }).ToList();
+            var rows = shown.Select(p => new[] { p["connection.id"], p.GetValueOrDefault("connection.uuid", ""), p == Loopback ? "loopback" : "ethernet", active.GetValueOrDefault(p.GetValueOrDefault("connection.uuid", ""), "--") }).ToList();
             var wide = Math.Max(4, rows.Count == 0 ? 0 : rows.Max(r => r[0].Length)) + 2;
             return new Result($"{"NAME".PadRight(wide)}{"UUID",-38}{"TYPE",-10}DEVICE \n"
                 + string.Concat(rows.Select(r => $"{r[0].PadRight(wide)}{r[1],-38}{r[2],-10}{r[3]}\n")));
         }
-        if (machine.Profile(rest[0]) is not { } profile) return Fail($"Error: {rest[0]} - no such connection profile.", 10);
+        if ((machine.Profile(rest[0]) ?? (rest[0] == "lo" ? Loopback : null)) is not { } profile) return Fail($"Error: {rest[0]} - no such connection profile.", 10);
         var all = new List<(string Key, string Value)>
         {
             ("connection.id", profile["connection.id"]), ("connection.uuid", profile.GetValueOrDefault("connection.uuid", "")),
-            ("connection.type", "802-3-ethernet"), ("connection.interface-name", profile.GetValueOrDefault("connection.interface-name", "--")),
+            ("connection.type", profile == Loopback ? "loopback" : "802-3-ethernet"), ("connection.interface-name", profile.GetValueOrDefault("connection.interface-name", "")),
             ("connection.autoconnect", profile.GetValueOrDefault("connection.autoconnect", "yes")),
             ("connection.autoconnect-priority", profile.GetValueOrDefault("connection.autoconnect-priority", "0")),
+            ("connection.zone", profile.GetValueOrDefault("connection.zone") is { Length: > 0 } zone ? zone : ""),
         };
         foreach (var family in new[] { "ipv4", "ipv6" })
             foreach (var key in IpKeys)
                 all.Add(($"{family}.{key}", profile.GetValueOrDefault($"{family}.{key}") is { Length: > 0 } value ? value
-                    : key == "method" ? "auto" : key is "ignore-auto-dns" or "never-default" ? "no" : "--"));
-        if (fields is not null)
-        {
-            // In the order they were asked for.
-            all = fields.Split(',').SelectMany(w => all.Where(f => f.Key.Equals(w, StringComparison.OrdinalIgnoreCase) || f.Key.StartsWith(w + ".", StringComparison.OrdinalIgnoreCase))).ToList();
-        }
+                    : key == "method" ? "auto" : key is "ignore-auto-dns" or "never-default" ? "no" : ""));
         all = all.Select(f => f.Key.EndsWith(".addresses", StringComparison.Ordinal) ? (f.Key, f.Value.Replace(",", ", ")) : f).ToList();
-        return new Result(string.Concat(all.Select(f => terse ? Escaped(f.Value) + "\n" : $"{f.Key + ":",-40}{f.Value}\n")));
+        if (active.TryGetValue(profile.GetValueOrDefault("connection.uuid", ""), out var on))
+        {
+            all.AddRange([("GENERAL.NAME", profile["connection.id"]), ("GENERAL.UUID", profile.GetValueOrDefault("connection.uuid", "")), ("GENERAL.DEVICES", on), ("GENERAL.IP-IFACE", on),
+                ("GENERAL.STATE", "activated"), ("GENERAL.ZONE", machine.ActiveOn(on)?.GetValueOrDefault("connection.zone", "") ?? "")]);
+            all.AddRange(AddressFacts(on));
+        }
+        return NmFields(all, fields, terse, valuesOnly, ConnectionFields, "", out var text) ?? new Result(text);
     }
 
-    // "nmcli -t" and "-g" put colons between the fields, so a colon inside a value gets a backslash.
+    // "nmcli -g", and "nmcli -t" in a list, put colons between the values, so a colon inside a value gets a backslash.
     private static string Escaped(string value) => value.Replace("\\", "\\\\").Replace(":", "\\:");
 
     // "nmcli -f NAME,AUTOCONNECT connection show": the chosen columns of every profile.
@@ -560,7 +634,7 @@ public sealed partial class SimCommands
             {
                 "NAME" => profile["connection.id"],
                 "UUID" => profile.GetValueOrDefault("connection.uuid", ""),
-                "TYPE" => terse ? "802-3-ethernet" : "ethernet",
+                "TYPE" => profile == Loopback ? "loopback" : terse ? "802-3-ethernet" : "ethernet",
                 "AUTOCONNECT" => profile.GetValueOrDefault("connection.autoconnect", "yes"),
                 "AUTOCONNECT-PRIORITY" => profile.GetValueOrDefault("connection.autoconnect-priority", "0"),
                 "READONLY" => "no",

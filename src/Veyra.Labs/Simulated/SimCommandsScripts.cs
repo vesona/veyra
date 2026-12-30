@@ -71,7 +71,7 @@ public sealed partial class SimCommands
         // Named and given its arguments on the script's own first line, so that line numbers in messages stay right.
         // The practice server's scripts find the whole login environment, with what was exported.
         var environment = machine.IsRhcsa ? ShellEnvironment(user, all: false) : $"export HOME={Quote(HomeOf(user))} USER={Quote(user)}; ";
-        var opening = $"BASH_ARGV0={Quote(file)}; {ShellNumbers()}{environment}set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
+        var opening = $"BASH_ARGV0={Quote(file)}; {ShellNumbers(user)}{environment}set -- {string.Join(' ', arguments.Select(Quote))}; {options}";
         var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (file, body!), Opening = opening };
         var run = host.Run(opening + body);
         return new Result(run.Output, run.Code, Named(run.Error)) { Mixed = run.Error.Length > 0 ? Named(host.InOrder) : null };
@@ -100,8 +100,12 @@ public sealed partial class SimCommands
         if (Nesting > MostNested) return Fail("The simulated server stops scripts that call one another this deep.", 2);
         var set = string.Concat(flags.Where("eux".Contains).Select(f => $"set -{f}; "));
         var name = shell[(shell.LastIndexOf('/') + 1)..];
-        var opening = $"BASH_ARGV0={ShellQuote(given.Count > 0 ? given[0] : name)}; {ShellNumbers()}{ShellEnvironment(user, all: false)}set -- {string.Join(' ', given.Skip(1).Select(ShellQuote))}; {set}";
-        var host = new SimScriptHost(machine, Child(user), user, stdin, Spent) { Script = (name + ": -c", text), Opening = opening };
+        var opening = $"BASH_ARGV0={ShellQuote(given.Count > 0 ? given[0] : name)}; {ShellNumbers(user)}{ShellEnvironment(user, all: false)}set -- {string.Join(' ', given.Skip(1).Select(ShellQuote))}; {set}";
+        var child = Child(user);
+        // With i or l, bash reads the startup files before it runs the text.
+        if (machine.IsRhcsa && flags.Contains('l')) child.KeepMask(user, machine.LoginUmask(user, Umask(user)));
+        else if (machine.IsRhcsa && flags.Contains('i')) child.KeepMask(user, machine.PlainUmask(user, Umask(user)));
+        var host = new SimScriptHost(machine, child, user, stdin, Spent) { Script = (name + ": -c", text), Opening = opening };
         var run = host.Run(opening + text);
         return new Result(run.Output, run.Code, run.Error) { Mixed = run.Error.Length > 0 ? host.InOrder : null };
     }
@@ -126,11 +130,13 @@ public sealed partial class SimCommands
         if (!machine.Files.TryGetValue(path, out var file) || file.IsDirectory) return null;
         // Even root may run only a file that has a right to be run.
         if (!machine.Allows(file, user, 1) || (file.Mode & 0b001_001_001) == 0 || machine.IsRhcsa && machine.MountedWith(Follow(path), "noexec")) return Fail($"bash: {command}: Permission denied", 126);
+        if (file.Content.StartsWith(SimMachine.ProgramStart, StringComparison.Ordinal)) return Execute([file.Content[SimMachine.ProgramStart.Length..], .. arguments], stdin, user);
         // With no "#!" line bash runs the file itself. A first line naming something else is not ours to run.
         var first = file.Content.Split('\n')[0];
-        if (first.StartsWith("#!", StringComparison.Ordinal) && !first.EndsWith("sh", StringComparison.Ordinal)) return null;
+        // That program may be missing: a slip in its name, or the end of a line as Windows writes it, which counts as part of the name.
         if (machine.IsRhcsa && first.StartsWith("#!", StringComparison.Ordinal) && first[2..].Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var interpreter, ..] && !HasProgram(interpreter))
             return Fail($"bash: {command}: cannot execute: required file not found", 127);
+        if (first.StartsWith("#!", StringComparison.Ordinal) && !first.EndsWith("sh", StringComparison.Ordinal)) return null;
         return RunScriptFile("bash", command, arguments, stdin, user);
     }
 

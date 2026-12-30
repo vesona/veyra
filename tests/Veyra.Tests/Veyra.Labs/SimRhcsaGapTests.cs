@@ -84,7 +84,7 @@ public sealed class SimRhcsaGapTests
         string shown = AsRoot(Server(), "dnf -y install httpd", "systemctl start httpd", "echo hi > /root/index.html",
             "mv /root/index.html /var/www/html/", "curl -s -w '%{http_code}' -o /dev/null http://localhost/", "sealert -a /var/log/audit/audit.log",
             "systemctl show -p MainPID --value httpd");
-        shown.Should().Contain("403").And.Contain("# /sbin/restorecon -v /var/www/html/index.html").And.Contain("1300");
+        shown.Should().Contain("403").And.Contain("# /sbin/restorecon -v /var/www/html/index.html").And.MatchRegex(@"--value httpd\r?\n[1-9]\d+\r?\n");
     }
 
     [Fact]

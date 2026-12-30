@@ -13,7 +13,7 @@ public sealed partial class SimCommands
     private string? _loginUser;
 
     /// <summary>Who is typing: the learner, unless they became somebody else.</summary>
-    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue ? "root" : SimMachine.Learner);
+    public string User => _loginUser ?? (machine.BootStage == "emergency" || machine.InRescue || AtRecoveryShell ? "root" : SimMachine.Learner);
 
     /// <summary>The machine the typing goes to, which is another one after ssh.</summary>
     public SimMachine Machine => machine;
@@ -38,6 +38,8 @@ public sealed partial class SimCommands
         _logins.Push((machine, _loginUser, Cwd));
         machine = on;
         _loginUser = user;
+        if (kind == "login") _plainShells.Remove(_logins.Count);
+        else _plainShells.Add(_logins.Count);
         _masks.Remove(_logins.Count);
         Cwd = Home;
         return StartShell(user, kind);
@@ -62,7 +64,8 @@ public sealed partial class SimCommands
     /// <summary>The practice server's own answer to a command. Null leaves it to the rest of the shell.</summary>
     private Result? Rhcsa(string command, List<string> args, string stdin, string user) =>
         LacksPackage(command) ? Fail($"bash: {command}: command not found", 127)
-        : RhcsaHelp(command, args)
+        : RhcsaRecovery(command, args, stdin, user)
+        ?? RhcsaHelp(command, args)
         ?? OnReadOnly(command, args, stdin, user)
         ?? RhcsaMore(command, args, stdin, user)
         ?? RhcsaLogins(command, args, stdin, user)
@@ -79,7 +82,7 @@ public sealed partial class SimCommands
             "systemctl" => RhcsaSystemctl(args, user),
             "service" => Service(args, user),
             "httpd" or "apachectl" => WebServer(command, args, user),
-            "uname" => new Result(args.Contains("-r") ? "6.12.0-124.el10.x86_64\n" : args.Contains("-a") ? $"Linux {machine.Name} 6.12.0-124.el10.x86_64 #1 SMP x86_64 GNU/Linux\n" : "Linux\n"),
+            "uname" => Uname(args, SimMachine.Kernel, "#1 SMP PREEMPT_DYNAMIC Sat Nov 15 13:41:11 UTC 2025", "unknown"),
             _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),
             _ => null,
         };
@@ -89,9 +92,10 @@ public sealed partial class SimCommands
         switch (command)
         {
             case "exit" or "logout" when Nesting == 0 && AtRescueShell: return LeaveRescue(machine.DefaultTargetName);
+            case "logout" when Nesting == 0 && !InLoginShell: return Fail("bash: logout: not login shell: use `exit'");
             case "exit" or "logout" when Nesting == 0 && _logins.Count > 0:
                 Leave();
-                return new Result("logout\n" + LeftNote());
+                return new Result(LeftNote());
             case "reboot" or "poweroff" or "shutdown" or "halt":
                 return Restart(command, user, args);
             case "systemctl" when args is ["reboot"] or ["poweroff"]:

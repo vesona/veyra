@@ -25,6 +25,8 @@ public sealed partial class SimCommands
 
     // While a command given to sudo runs, which gets sudo's own path and none of the caller's variables.
     private bool _underSudo;
+    // What was set in front of that command, as in "sudo NAME=value command".
+    private List<(string Name, string Value)> _sudoGiven = [];
 
     // Not a login: a job of cron or systemd looks for programs here.
     private string? JobPath { get; init; }
@@ -214,6 +216,6 @@ public sealed partial class SimMachine
             && (!login || Text("/etc/profile") == ProfileText && Text(home + "/.bash_profile") == HomeProfileText)
             && Files.All(f => !(f.Key.StartsWith("/etc/profile.d/", StringComparison.Ordinal) || f.Key.StartsWith(home + "/.bashrc.d/", StringComparison.Ordinal))
                 || f.Key == "/etc/profile.d/sh.local" && f.Value.Content == LocalProfileText || f.Value.IsDirectory
-                || f.Value.Content.StartsWith("# " + Stub, StringComparison.Ordinal) && f.Value.Content.Count(c => c == '\n') == 1 || f.Key.EndsWith(".csh", StringComparison.Ordinal));
+                || f.Value.Content.StartsWith(UnusedSettings, StringComparison.Ordinal) && f.Value.Content.Count(c => c == '\n') == 1 || f.Key.EndsWith(".csh", StringComparison.Ordinal));
     }
 }

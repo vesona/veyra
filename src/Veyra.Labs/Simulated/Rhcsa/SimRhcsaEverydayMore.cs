@@ -7,12 +7,9 @@ namespace Veyra.Labs.Simulated;
 /// <summary>More everyday commands: the folder stack, eval, tracing scripts, and what a learner asks a running system.</summary>
 public sealed partial class SimCommands
 {
-    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "sysctl"];
+    internal static readonly string[] RhcsaMoreNames = ["dirs", "eval", "last", "nproc", "popd", "pushd", "shutdown", "sysctl", "yes"];
 
     private readonly Stack<string> _folders = new();
-    // When "shutdown +15" will happen, as it is told back.
-    private string? _shutdownAt;
-
     private Result? RhcsaMore(string command, List<string> args, string stdin, string user) => command switch
     {
         "pushd" => PushDirectory(args, user),
@@ -22,12 +19,13 @@ public sealed partial class SimCommands
         "bash" or "sh" when args is [var option and ("-x" or "-n" or "-v"), var file, .. var rest] => RunScriptFile(command, file, rest, stdin, user, $"set {option}; "),
         "help" when args is [var builtin] && RhcsaManualPages.Entry("builtin/" + builtin) is { } text => new Result(text.TrimEnd('\n') + "\n"),
         "nproc" => new Result("2\n"),
+        // It never ends by itself. Whatever reads it here takes no more than this.
+        "yes" => new Result(string.Concat(Enumerable.Repeat((args.Count > 0 ? string.Join(' ', args) : "y") + "\n", 5000))),
         "last" => new Result(LastLogins()),
         "sysctl" => Sysctl(args, user),
         "shutdown" => Scheduled(args, user),
         "systemctl" when args.Contains("show") => UnitProperties(args),
         "systemctl" when args.Contains("daemon-reload") && user == "root" => ReadFstabAgain(),
-        "systemctl" when args.Contains("list-units") && (args.Contains("--type=target") || args.Contains("target")) => TargetList(),
         _ => null,
     };
 
@@ -109,21 +107,36 @@ public sealed partial class SimCommands
     // "shutdown +15", "--show" and "-c". "now" is left to the restart itself.
     private Result? Scheduled(List<string> args, string user)
     {
-        if (args.Contains("--show")) return _shutdownAt is null ? Fail("No scheduled shutdown.") : new Result("", 0, _shutdownAt);
-        if (args.Contains("-c")) { if (user != "root") return Fail("Failed to cancel scheduled shutdown: Interactive authentication required."); _shutdownAt = null; return new Result(""); }
+        if (args.Contains("--show")) return PlannedShutdown() is { } planned ? new Result("", 0, planned) : Fail("No scheduled shutdown.");
+        if (args.Contains("-c"))
+        {
+            if (user != "root") return Fail("Failed to cancel scheduled shutdown: Interactive authentication required.");
+            machine.Files.Remove(SimMachine.PlannedShutdownFile);
+            return new Result("");
+        }
         var when = args.FirstOrDefault(a => a.Length > 1 && (a[0] == '+' || a.Contains(':') && char.IsAsciiDigit(a[0])));
         if (when is null || when == "+0") return null;
         if (user != "root") return Fail("Failed to schedule shutdown: Interactive authentication required.");
         DateTime at;
         if (when[0] == '+' && int.TryParse(when.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)) at = machine.Now.AddMinutes(minutes);
-        else if (TimeOnly.TryParse(when, CultureInfo.InvariantCulture, out var time)) at = machine.Now.Date + time.ToTimeSpan();
+        else if (TimeOnly.TryParse(when, CultureInfo.InvariantCulture, out var time)) at = machine.Now.Date.AddDays(time.ToTimeSpan() > machine.Now.TimeOfDay ? 0 : 1) + time.ToTimeSpan();
         else return Fail($"Failed to parse time specification: {when}");
-        var kind = args.Contains("-r") ? "Reboot" : "Shutdown";
-        _shutdownAt = string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} UTC, use 'shutdown -c' to cancel.\n");
-        return new Result("", 0, _shutdownAt);
+        machine.PlanShutdown(at, args.Any(a => a is "-r" or "--reboot") ? "reboot" : args.Any(a => a is "-H" or "--halt") ? "halt" : "poweroff", string.Join(' ', args.Skip(args.IndexOf(when) + 1)));
+        return new Result("", 0, PlannedShutdown() ?? "");
     }
 
-    // "systemctl show [-p NAME] [--value] UNIT": anyone may ask.
+    /// <summary>The planned restart or power-off as systemd tells it, or null when there is none.</summary>
+    private string? PlannedShutdown()
+    {
+        if (!machine.Files.TryGetValue(SimMachine.PlannedShutdownFile, out var file)) return null;
+        var plan = SimMachine.KeyValues(file.Content);
+        if (!long.TryParse(plan.GetValueOrDefault("USEC"), NumberStyles.None, CultureInfo.InvariantCulture, out var microseconds)) return null;
+        var at = DateTime.UnixEpoch.AddTicks(microseconds * TimeSpan.TicksPerMicrosecond) + machine.AheadOfUtc;
+        var kind = plan.GetValueOrDefault("MODE") == "reboot" ? "Reboot" : "Shutdown";
+        return string.Create(CultureInfo.InvariantCulture, $"{kind} scheduled for {at:ddd yyyy-MM-dd HH:mm:ss} {ZoneLabel()}, use 'shutdown -c' to cancel.\n");
+    }
+
+    // "systemctl show [-p NAME] [--value] UNIT", or -P NAME for both: anyone may ask.
     private Result UnitProperties(List<string> args)
     {
         var asked = new List<string>();
@@ -131,7 +144,7 @@ public sealed partial class SimCommands
         for (var i = args.IndexOf("show") + 1; i < args.Count; i++)
         {
             var a = args[i];
-            if (a is "-p" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
+            if (a is "-p" or "-P" or "--property" && i + 1 < args.Count) asked.AddRange(args[++i].Split(','));
             else if (a.StartsWith("--property=", StringComparison.Ordinal)) asked.AddRange(a["--property=".Length..].Split(','));
             else if (a.StartsWith("-p", StringComparison.Ordinal) && a.Length > 2) asked.AddRange(a[2..].Split(','));
             else if (!a.StartsWith('-')) units.Add(a);
@@ -159,24 +172,10 @@ public sealed partial class SimCommands
         if (service) known = [.. known, ("Type", settings.GetValueOrDefault("Type", "simple")), ("Restart", settings.GetValueOrDefault("Restart", "no")),
             ("User", settings.GetValueOrDefault("User", "")), ("Group", settings.GetValueOrDefault("Group", "")), ("Nice", settings.GetValueOrDefault("Nice", "0"))];
         known = [.. known, ("WantedBy", string.Join(' ', Wants(name).Select(w => w[SimMachine.UnitFolder.Length..w.IndexOf(".wants/", StringComparison.Ordinal)])))];
-        var pid = !active || target ? 0 : RockyProcesses().FirstOrDefault(p => p.Unit == name || p.Name + ".service" == name)?.Pid
-            ?? (name == "httpd.service" ? 1300 : 900 + name.Aggregate(0, (hash, c) => (hash * 31 + c) % 900));
-        known = [.. known, ("MainPID", pid.ToString(CultureInfo.InvariantCulture))];
-        var value = args.Contains("--value");
+        var main = MainProcessOf(name);
+        known = [.. known, ("MainPID", (main?.Pid ?? 0).ToString(CultureInfo.InvariantCulture))];
+        var value = args.Contains("--value") || args.Contains("-P");
         var shown = asked.Count == 0 ? known : [.. asked.SelectMany(p => known.Where(k => k.Name == p))];
         return new Result(string.Concat(shown.Select(p => (value ? p.Value : $"{p.Name}={p.Value}") + "\n")));
-    }
-
-    private Result TargetList()
-    {
-        if (machine.InRescue) return new Result(RescueTargets());
-        var targets = new List<(string Name, string Description)>
-        {
-            ("basic.target", "Basic System"), ("getty.target", "Login Prompts"), ("local-fs.target", "Local File Systems"),
-            ("multi-user.target", "Multi-User System"), ("network.target", "Network"), ("sysinit.target", "System Initialization"), ("timers.target", "Timer Units"),
-        };
-        if (machine.DefaultTargetName == "graphical.target") targets.Insert(1, ("graphical.target", "Graphical Interface"));
-        return new Result("  UNIT              LOAD   ACTIVE SUB    DESCRIPTION\n"
-            + string.Concat(targets.Select(t => $"  {t.Name,-17} loaded active active {t.Description}\n")));
     }
 }

@@ -73,16 +73,41 @@ public sealed partial class SimCommands
         return new Result(output.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
 
-    private Result Chrt(List<string> args)
+    // "chrt -p PID" shows the policy, "chrt -r -p 10 PID" sets one. Round robin is what chrt takes when none is named.
+    private Result Chrt(List<string> args, string user)
     {
-        if (args is ["-p" or "--pid", var one] && int.TryParse(one, out var pid))
-            return machine.Procs().Any(p => p.Pid == pid)
-                ? new Result($"pid {pid}'s current scheduling policy: SCHED_OTHER\npid {pid}'s current scheduling priority: 0\n")
-                : Fail($"chrt: failed to get pid {pid}'s policy: No such process");
-        return Fail("chrt: the simulated server only shows a policy (chrt -p PID). Change priority with nice and renice.");
+        var policy = "RR";
+        var numbers = new List<int>();
+        var running = false;
+        foreach (var a in args)
+            if (a is "-p" or "--pid") running = true;
+            else if (int.TryParse(a, out var number)) numbers.Add(number);
+            else if (ChrtPolicy(a) is { } named) policy = named;
+            else return Fail("chrt: the simulated server takes a running process: chrt -p PID, or chrt -r -p 10 PID");
+        if (!running || numbers.Count is not (1 or 2)) return Fail("chrt: the simulated server takes a running process: chrt -p PID, or chrt -r -p 10 PID");
+        var pid = numbers[^1];
+        var process = machine.Procs().FirstOrDefault(p => p.Pid == pid);
+        if (numbers.Count == 1)
+            return process is null ? Fail($"chrt: failed to get pid {pid}'s policy: No such process")
+                : new Result($"pid {pid}'s current scheduling policy: SCHED_{process.Policy}\npid {pid}'s current scheduling priority: {process.RealTime}\n");
+        var realTime = policy is "RR" or "FIFO";
+        if (realTime ? numbers[0] is < 1 or > 99 : numbers[0] != 0) return Fail($"chrt: unsupported priority value for the policy: {numbers[0]}: see --max for valid range");
+        if (process is null) return Fail($"chrt: failed to set pid {pid}'s policy: No such process");
+        if (user != "root" && (realTime || process.User != user)) return Fail($"chrt: failed to set pid {pid}'s policy: Operation not permitted");
+        (process.Policy, process.RealTime) = (policy, numbers[0]);
+        machine.Keep(process);
+        return new Result("");
     }
 
+    private static string? ChrtPolicy(string option) => option switch
+    {
+        "-r" or "--rr" => "RR", "-f" or "--fifo" => "FIFO", "-o" or "--other" => "OTHER", "-b" or "--batch" => "BATCH", "-i" or "--idle" => "IDLE", _ => null,
+    };
+
     // ---- jobs of the shell -----------------------------------------------------------------------
+
+    // The process id of the last command started with "&", which is $!.
+    private string _lastJob = "";
 
     /// <summary>"command &amp;": it goes on by itself. Null when the line is not one.</summary>
     private Result? StartJob(string line, string user)
@@ -142,6 +167,7 @@ public sealed partial class SimCommands
         {
             // It is over at once, so the line runs as if the "&" were not there.
             var typed = line.TrimEnd()[..^1].TrimEnd();
+            _lastJob = "2990";
             var result = Pipeline(tokens, user);
             return new Result($"[{jobs}] 2990\n{result.Output}[{jobs}]+  Done                    {typed}\n", 0, note + result.Error);
         }
@@ -151,6 +177,7 @@ public sealed partial class SimCommands
         process.Job = jobs;
         if (shape.Script.Length == 0) process.Args = string.Join(' ', rest);
         machine.Keep(process);
+        _lastJob = $"{process.Pid}";
         return new Result($"[{jobs}] {process.Pid}\n", 0, note + refusedNice);
     }
 

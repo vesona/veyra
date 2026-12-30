@@ -94,6 +94,16 @@ public sealed class SimRhcsaByHandTests
     }
 
     [Fact]
+    public void A_volume_goes_by_the_kernels_own_name_too()
+    {
+        SimulatedLab lab = Server();
+        AsRoot(lab, "vgcreate vgdocs /dev/vdb", "lvcreate -n pages -L 512M vgdocs", "mkswap /dev/vgdocs/pages", "swapon /dev/vgdocs/pages");
+        AsRoot(lab, "readlink -f /dev/vgdocs/pages").Should().Contain("/dev/dm-0");
+        AsRoot(lab, "swapon --show=NAME --noheadings").Should().Contain("/dev/dm-0");
+        AsRoot(lab, "blkid -s TYPE -o value /dev/dm-0").Should().Contain("swap");
+    }
+
+    [Fact]
     public void Partitions_are_made_with_fdisk_from_a_script_and_listed_with_their_paths()
     {
         SimulatedLab lab = Server();

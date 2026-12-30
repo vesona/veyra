@@ -3,15 +3,19 @@ namespace Veyra.Labs.Environments;
 public static partial class RhcsaCatalog
 {
     // The programs the tasks put on a server, the same on a simulated and a real one.
-    internal static string ProgramScript(string name, string kind) => "#!/bin/bash\n" + kind switch
+    // With "notes", a program writes down each of its starts, so that a check can tell a restart from a start with the server.
+    internal static string ProgramScript(string name, string kind, bool notes = false) => kind == "memory" ? HoardScript(name)
+        : "#!/bin/bash\n" + (notes ? $"echo \"$(cat /proc/sys/kernel/random/boot_id) $$\" >> /var/lib/{name}.starts\n" : "") + kind switch
     {
         "cpu" => $"# {name}: batch calculations\nwhile true; do :; done\n",
-        "memory" => $"# {name}: report cache\n(head -c 600M /dev/zero; sleep infinity) | tail\n",
         "stubborn" => $"# {name}: old collector\ntrap \"\" TERM INT HUP\nwhile true; do sleep 5; done\n",
         "signal" => $"# {name}: bookkeeping daemon.\n# Send it SIGUSR1 and it writes a status report to /var/lib/{name}/report.txt\n"
             + $"trap 'echo \"status-report from {name} $(date +%F)\" > /var/lib/{name}/report.txt' USR1\nwhile true; do sleep 2; done\n",
         _ => $"# {name}: background worker\nwhile true; do sleep 30; done\n",
     };
+
+    // One process that holds the memory itself, so that ps and top show it under the program's own name.
+    private static string HoardScript(string name) => $"#!/usr/bin/python3\n# {name}: report cache\nimport signal\ncache = b\"x\" * (600 * 1024 * 1024)\nsignal.pause()\n";
 
     internal static string ProgramUnit(string name, string user) =>
         $"[Unit]\nDescription={name} service\n\n[Service]\nExecStart=/usr/local/bin/{name}\n" + (user == "root" ? "" : $"User={user}\n") + "\n[Install]\nWantedBy=multi-user.target\n";
@@ -26,6 +30,8 @@ public static partial class RhcsaCatalog
 
     internal static string OneShotUnit(string name) =>
         $"[Unit]\nDescription={name} job\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/{name}\n\n[Install]\nWantedBy=multi-user.target\n";
+
+    internal static string OtherError(string code) => $"check stopped with error {code}: no answer";
 
     // Written to the system journal, which any account may do.
     internal static string JobScript(string name) => $"#!/bin/bash\n# {name}\nlogger -t {name} {name}-ran\n";
@@ -43,16 +49,19 @@ public static partial class RhcsaCatalog
         return op switch
         {
             "rhcsa_system_user" => $"id {name} >/dev/null 2>&1 || useradd {name}\n",
-            "rhcsa_system_program" => WriteFile("/usr/local/bin/" + name, ProgramScript(name, Arg("kind")), "755")
+            "rhcsa_system_program" => (Arg("notes") == "yes" ? $"rm -f /var/lib/{name}.starts\n" : "") + WriteFile("/usr/local/bin/" + name, ProgramScript(name, Arg("kind"), Arg("notes") == "yes"), "755")
                 + (Arg("kind") == "signal" ? $"install -d -o {user} /var/lib/{name}\n" : "")
                 + (Arg("start", "service") == "service"
                     ? WriteFile($"/etc/systemd/system/{name}.service", ProgramUnit(name, user)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n"
                     : Need("cronie") + $"systemctl enable --now crond\n{{ crontab -u {user} -l 2>/dev/null; echo \"@reboot /usr/local/bin/{name}\"; }} | crontab -u {user} -\n"
                         + $"runuser -u {user} -- nohup /usr/local/bin/{name} >/dev/null 2>&1 &\n"),
             "rhcsa_system_errors" => WriteFile("/usr/local/bin/" + name, ErrorScript(name, Arg("code")), "755")
-                + WriteFile($"/etc/systemd/system/{name}.service", OneShotUnit(name)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n",
+                + WriteFile($"/etc/systemd/system/{name}.service", OneShotUnit(name)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n"
+                // Another program has an error of its own in the journal.
+                + (Arg("other").Length > 0 ? $"logger -t disk-watch -p daemon.err \"{OtherError(Arg("other"))}\"\n" : ""),
             // Somebody has set the journal to stay in memory, and nothing older is left on disk.
-            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf.d /var/log/journal/*\nprintf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf\nsystemctl restart systemd-journald\n",
+            // The old files go last: a journald that still keeps its journal on disk would make them again.
+            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf.d\nprintf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf\nsystemctl restart systemd-journald\nrm -rf /var/log/journal/*\n",
             "rhcsa_system_script" => WriteFile("/usr/local/bin/" + name, JobScript(name), "755"),
             "rhcsa_system_crontab" => Need("cronie") + $"echo \"15 4 * * 0 /usr/bin/find /tmp -name \\\"*.tmp\\\" -delete\" | crontab -u {user} -\n",
             "rhcsa_system_stopped" => Need(Arg("unit") switch { "atd.service" => "at", "chronyd.service" => "chrony", _ => "tuned" }) + $"systemctl disable --now {Arg("unit")}\n",
@@ -70,22 +79,29 @@ public static partial class RhcsaCatalog
         var tables = $"{{ grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | sed \"s/^/{user} /\"; awk \"\\$1 !~ /^#/ && NF>6 && \\$6 == \\\"{user}\\\" {{u=\\$6; \\$6=\\\"\\\"; print u, \\$0}}\" /etc/crontab /etc/cron.d/* 2>/dev/null; }}";
         return type switch
         {
-            "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled --quiet {unit} 2>/dev/null",
+            "rhcsa_system_unit_off" => $"! systemctl is-active --quiet {unit} && ! systemctl is-enabled {unit} 2>/dev/null | grep -q ^enabled",
             "rhcsa_system_unit_on" => $"systemctl is-active --quiet {unit} && systemctl is-enabled --quiet {unit}",
-            "rhcsa_system_no_process" => $"! {running} >/dev/null",
-            "rhcsa_system_file_has" => $"grep -qF -- \"{Arg("text")}\" {path}" + (Arg("owner").Length > 0 ? $" && test \"$(stat -c %U {path})\" = {Arg("owner")}" : ""),
+            // With a user, that user's crontab must not start it again either, unless the program itself is gone.
+            "rhcsa_system_no_process" => $"! {running} >/dev/null" + (user.Length > 0
+                ? $" && ! {{ test -x \"/usr/local/bin/{name}\" && grep -v \"^[[:space:]]*#\" /var/spool/cron/{user} 2>/dev/null | grep -qF {name}; }}" : ""),
+            // One start for each start of the server.
+            "rhcsa_system_not_restarted" => $"test -s /var/lib/{name}.starts && ! cut -d\" \" -f1 /var/lib/{name}.starts | sort | uniq -d | grep -q .",
+            // A plus sign stands for a blank here and in the next check.
+            "rhcsa_system_file_has" => $"grep -qF -- \"{Spaced(Arg("text"))}\" {path}" + (Arg("owner").Length > 0 ? $" && test \"$(stat -c %U {path})\" = {Arg("owner")}" : ""),
             // Several texts are parted by commas.
-            "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF {string.Join(' ', Arg("text").Split(',').Select(t => $"-e \"{t}\""))} {path}",
-            // One line that names the program: a whole process list does not say which one it was.
-            "rhcsa_system_file_names" => $"test \"$(grep -c . {path})\" = 1 && grep -qF -- \"{Arg("text")}\" {path}",
+            "rhcsa_system_file_lacks" => $"test -s {path} && ! grep -qF {string.Join(' ', Spaced(Arg("text")).Split(',').Select(t => $"-e \"{t}\""))} {path}",
+            // One line with nothing but the program: a whole process list does not say which one it was.
+            "rhcsa_system_file_names" => $"test \"$(grep -c . {path})\" = 1 && grep -qxE \"{NamesProgram(Arg("text"))}\" {path}",
             "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
-            "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name} || grep -E \"^[[:space:]]*[0-9]+[[:space:]]+{Arg("nice")}[[:space:]]*$\" {path} >/dev/null",
-            "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
-            "rhcsa_system_journal_persistent" => "ls /var/log/journal/*/system.journal >/dev/null 2>&1",
+            "rhcsa_system_nice_report" => // A line with the number of a process the program has had, and its niceness.
+                $"cut -d\" \" -f2 /var/lib/{name}.starts | while read p; do grep -w $p {path}; done | grep -qE \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\"",
+            "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {(Arg("profile") == "recommended" ? "$(tuned-adm recommend 2>/dev/null)" : Arg("profile"))}\"",
+            // Written to since the last start, so an old file that is only left there does not count.
+            "rhcsa_system_journal_persistent" => "test -n \"$(find /var/log/journal -name system.journal -newermt \"$(uptime -s)\" 2>/dev/null)\"",
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.
             "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -F {path} | "
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),
-            "rhcsa_system_cron_line" => $"{tables} | grep -qF {path}",
+            "rhcsa_system_cron_line" => $"{(Arg("runs") == "yes" ? "systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && " : "")}{tables} | grep -qF {path}",
             "rhcsa_system_at" => "systemctl is-active --quiet atd && systemctl is-enabled --quiet atd && ( for job in $(atq | awk \"\\$NF == \\\"" + user + "\\\" && \\$5 ~ /^" + Arg("time")
                 + ":/ {print \\$1}\"); do at -c $job | grep -qF " + path + " && exit 0; body=\"$(grep -v \"^#!\" " + path + ")\"; test -n \"$body\" && case \"$(at -c $job)\" in *\"$body\"*) exit 0;; esac; done; exit 1 )",
             "rhcsa_system_timer" => TimerCheck(path, Arg("minutes"), Arg("user")),
@@ -96,6 +112,9 @@ public static partial class RhcsaCatalog
             _ => null,
         };
     }
+
+    // The program's name as people write it: alone, with its path or as its service, or as ps shows a script.
+    internal static string NamesProgram(string name) => $"[[:space:]]*((/usr)?/bin/(bash|python3) )?(/usr/local/bin/)?{name}([.]service)?[[:space:]]*";
 
     // The one line must run at this minute and hour, any date, and on exactly these week days (0 is Sunday), however they are written.
     private static string CronTimes(string minute, string hour, string days)

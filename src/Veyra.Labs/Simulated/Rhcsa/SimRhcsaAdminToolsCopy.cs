@@ -164,7 +164,7 @@ public sealed partial class SimCommands
         var options = new SshOptions();
         var how = new Haul();
         var operands = new List<string>();
-        var verbose = false;
+        var (verbose, parents) = (false, false);
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
@@ -178,6 +178,7 @@ public sealed partial class SimCommands
             else if (a == "--dry-run") how.Dry = true;
             else if (a == "--archive") how.Recursive = how.Preserve = how.Owners = true;
             else if (a == "--verbose") verbose = true;
+            else if (a == "--mkpath") parents = true;
             else if (a is "--compress" or "--progress" or "--human-readable" or "--quiet") continue;
             else if (a.StartsWith("--", StringComparison.Ordinal)) return Fail($"rsync: the practice server does not have {a}", 1);
             else
@@ -221,7 +222,8 @@ public sealed partial class SimCommands
             var existed = to.File(into);
             var asFolder = sources.Count > 1 || written.EndsWith('/') || written.Length == 0 || existed is { IsDirectory: true }
                 || sources.Any(s => from.File(from.Path(push ? s : s[(s.IndexOf(':') + 1)..])) is { IsDirectory: true });
-            if (asFolder && existed is null)
+            if (parents && !how.Dry) to.Shell.Run($"mkdir -p \"{(asFolder ? into : into[..into.LastIndexOf('/')])}\"", to.User);
+            if (asFolder && to.File(into) is null)
             {
                 if (to.Shell.CannotWrite(into, to.User) is { } no) return Fail($"rsync: [Receiver] mkdir \"{into}\" failed: {no} (2)\nrsync error: error in file IO (code 11)", 11);
                 if (!how.Dry) to.Machine.Files[into] = new SimFile { IsDirectory = true, Owner = to.User, Group = to.User, Mode = SimMachine.Octal("755"), Modified = to.Machine.Now };
