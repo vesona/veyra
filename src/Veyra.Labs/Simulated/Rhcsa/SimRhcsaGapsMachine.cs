@@ -9,7 +9,11 @@ public sealed partial class SimMachine
     internal const string SwapMark = "SWAPSPACE2\t";
 
     /// <summary>systemd reads /etc/fstab at a start and at daemon-reload. Until then findmnt says it is behind.</summary>
-    internal void SystemdReadFstab() => Put(FstabRead, Files.GetValueOrDefault("/etc/fstab")?.Content ?? "");
+    internal void SystemdReadFstab()
+    {
+        Put(FstabRead, Files.GetValueOrDefault("/etc/fstab")?.Content ?? "");
+        MakeMountUnits();
+    }
 
     internal bool FstabChangedSinceRead() => Files.GetValueOrDefault(FstabRead) is { } read && read.Content != Files.GetValueOrDefault("/etc/fstab")?.Content;
 

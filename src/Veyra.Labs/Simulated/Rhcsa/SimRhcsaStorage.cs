@@ -258,18 +258,25 @@ public sealed partial class SimMachine
         SaveMounts([]);
         NameDevices(ReadDisks());
         SystemdReadFstab();
+        NoteSystemMounts();
         // The system's own swap comes back only while fstab still names it.
         SaveSwap(FstabEntries().Any(e => e.Type == "swap" && e.Spec is $"UUID={SwapUuid}" or SystemSwap) ? [SystemSwap] : []);
         foreach (var entry in FstabEntries().Where(e => !SystemEntry(e) && !e.Has("noauto") && !e.Type.StartsWith("nfs", StringComparison.Ordinal) && e.Type != "autofs"))
         {
             var error = entry.Type != "swap" ? MountEntry(entry, starting: true) : KnownOptions(entry) ? SwapOn(ReadDisks().Resolve(entry.Spec), entry.Spec, entry.Priority) : $"swapon: {entry.Spec}: unknown option in {entry.Options}";
-            if (error is null || entry.Has("nofail")) continue;
-            Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
-            Log("mount", error);
-            Log("systemd[1]", $"Dependency failed for {(entry.Type == "swap" ? "Swaps" : entry.Folder)}.");
-            // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
-            if (entry.Type == "swap") continue;
-            Log("systemd[1]", "Dependency failed for Local File Systems.");
+            if (error is null) continue;
+            if (entry.Type == "swap")
+            {
+                // Swap that is missing only delays the start. Emergency mode is for file systems (seen on Rocky 10.3).
+                if (entry.Has("nofail")) continue;
+                Log("systemd[1]", $"Timed out waiting for device {entry.Spec}.");
+                Log("mount", error);
+                Log("systemd[1]", "Dependency failed for Swaps.");
+                continue;
+            }
+            NoteFailedMount(MountUnitName(entry.Folder), entry, error);
+            if (entry.Has("nofail")) continue;
+            Log("systemd[1]", "Dependency failed for local-fs.target - Local File Systems.");
             SetBootStage("emergency");
         }
     }
@@ -309,45 +316,6 @@ public sealed partial class SimMachine
         if (!active.Contains(DiskSet.PathOf(device))) SaveSwap([.. active, DiskSet.PathOf(device)]);
         SetSwapPriority(DiskSet.PathOf(device), priority);
         return null;
-    }
-
-    // ---- mount units ---------------------------------------------------------------------------
-
-    /// <summary>What a mount unit asks for, or null when it is none, or one for a share on another server.</summary>
-    private FstabEntry? MountUnit(string unit)
-    {
-        if (!unit.EndsWith(".mount", StringComparison.Ordinal)) return null;
-        var lines = (Files.GetValueOrDefault(UnitFileOf(unit) ?? "")?.Content ?? "").Split('\n').Select(l => l.Trim().Split('=', 2))
-            .Where(w => w.Length == 2).GroupBy(w => w[0].Trim()).ToDictionary(g => g.Key, g => g.Last()[1].Trim());
-        if (lines.GetValueOrDefault("Type") is "nfs" or "nfs4" || lines.GetValueOrDefault("What", "").Contains(":/")) return null;
-        return new(lines.GetValueOrDefault("What", ""), lines.GetValueOrDefault("Where", ""), lines.GetValueOrDefault("Type") is { Length: > 0 } type ? type : "auto", lines.GetValueOrDefault("Options") is { Length: > 0 } options ? options : "defaults");
-    }
-
-    // A unit is called after the folder it mounts: /srv/files is srv-files.mount, and a "-" in a name becomes \x2d.
-    private static string MountUnitName(string folder) => folder.Trim('/').Replace("-", "\\x2d").Replace('/', '-') + ".mount";
-
-    private string? StartingStorage(string unit)
-    {
-        if (MountUnit(unit) is not { } asked) return null;
-        var folder = asked.Folder.TrimEnd('/');
-        if (asked.Spec.Length == 0 || folder.Length == 0 || MountUnitName(folder) != unit)
-            return $"Failed to start {unit}: Unit {unit} has a bad unit file setting.\nSee system logs and 'systemctl status {unit}' for details.";
-        if (MountEntry(asked with { Folder = folder }, starting: true) is not { } why) return null;
-        Log("mount", why);
-        return "Job failed. See \"journalctl -xe\" for details.";
-    }
-
-    private void StoppedStorage(string unit)
-    {
-        if (MountUnit(unit) is { } asked) Detach(asked.Folder.TrimEnd('/'));
-    }
-
-    // systemd notices what mount and umount do by hand, so the unit's state always says whether the folder is mounted.
-    private void NoteMountUnit(string folder, bool mounted)
-    {
-        var unit = MountUnitName(folder);
-        if (!mounted) Files.Remove(ActiveUnits + unit);
-        else if (UnitFileOf(unit) is not null) Put(ActiveUnits + unit, "");
     }
 
     // ---- tasks ---------------------------------------------------------------------------------

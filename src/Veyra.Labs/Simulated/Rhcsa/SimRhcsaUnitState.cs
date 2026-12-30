@@ -60,12 +60,12 @@ public sealed partial class SimMachine
         Files.TryGetValue(LoadedUnits + unit, out var read) && IsUnitLoaded(unit) ? read.Content : UnitTextOnDisk(unit);
 
     /// <summary>Whether systemd holds the unit: it runs, it failed, something wants it at boot, or a running timer starts it.</summary>
-    internal bool IsUnitLoaded(string unit) => IsUnitActive(unit) || IsUnitFailed(unit) || IsUnitEnabled(unit) || TimerOf(unit) is not null;
+    internal bool IsUnitLoaded(string unit) => IsUnitActive(unit) || IsUnitFailed(unit) || IsUnitEnabled(unit) || IsGenerated(unit) || TimerOf(unit) is not null;
 
     /// <summary>The running timer that starts this unit, or null.</summary>
     internal string? TimerOf(string unit) => unit.EndsWith(".timer", StringComparison.Ordinal) ? null : ActiveTimers().FirstOrDefault(t => TimerTarget(t) == unit);
 
-    internal bool UnitChangedOnDisk(string unit) =>
+    internal bool UnitChangedOnDisk(string unit) => IsGenerated(unit) ? FstabChangedSinceRead() :
         Files.TryGetValue(LoadedUnits + unit, out var read) && IsUnitLoaded(unit) && !IsUnitMasked(unit) && read.Content != UnitTextOnDisk(unit);
 
     private void ReadUnit(string unit) => Put(LoadedUnits + unit, UnitTextOnDisk(unit));
@@ -114,13 +114,15 @@ public sealed partial class SimMachine
     }
 
     /// <summary>What is-enabled says: "static" is a unit without an [Install] section, which something else starts.</summary>
-    internal string UnitFileStateOf(string unit) => IsUnitMasked(unit) ? "masked" : UnitFileOf(unit) is not { } path ? "not-found"
-        : IsUnitEnabled(unit) ? "enabled" : HasInstallSection(path) ? "disabled" : "static";
+    internal string UnitFileStateOf(string unit) => IsUnitMasked(unit) ? "masked" : KernelMounts.ContainsKey(unit) ? "static" : UnitFileOf(unit) is not { } path ? "not-found"
+        : path.StartsWith(GeneratedUnits, StringComparison.Ordinal) ? "generated" : IsUnitEnabled(unit) ? "enabled" : HasInstallSection(path) ? "disabled" : "static";
 
     private bool HasInstallSection(string path) => Text(path).Split('\n').Select(l => l.Trim())
         .Any(l => l.Split('=', 2) is [("WantedBy" or "RequiredBy" or "UpheldBy" or "Also" or "Alias"), { Length: > 0 }]);
 
-    internal string DescriptionOf(string unit) => UnitSettingsOf(unit).GetValueOrDefault("Description") is { Length: > 0 } text ? text : unit;
+    internal string DescriptionOf(string unit) => UnitSettingsOf(unit).GetValueOrDefault("Description") is { Length: > 0 } text ? text
+        : KernelMounts.TryGetValue(unit, out var kernel) ? kernel.Description
+        : unit.EndsWith(".mount", StringComparison.Ordinal) && MountPlace(unit).Where is { Length: > 0 } folder ? folder : unit;
 
     // "sshd.service - OpenSSH server daemon", as the journal and status name a unit.
     internal string NamedUnit(string unit) => DescriptionOf(unit) is var text && text == unit ? unit : $"{unit} - {text}";

@@ -182,13 +182,14 @@ public sealed partial class SimMachine
 
     internal IEnumerable<string> UnitNamesOnDisk() => Files.Keys
         .Where(p => (p.StartsWith(VendorUnits, StringComparison.Ordinal) && p.IndexOf('/', VendorUnits.Length) < 0)
+            || p.StartsWith(GeneratedUnits, StringComparison.Ordinal)
             || (p.StartsWith(LocalUnits, StringComparison.Ordinal) && p.IndexOf('/', LocalUnits.Length) < 0 && !Files[p].IsDirectory)
             || (p.StartsWith(UnitFolder, StringComparison.Ordinal) && p.IndexOf('/', UnitFolder.Length) < 0 && Files[p].Link is null && !Files[p].IsDirectory))
         .Select(p => p[(p.LastIndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal);
 
     /// <summary>The unit's file, the administrator's own before the system's. Null when there is no such unit.</summary>
     internal string? UnitFileOf(string name) =>
-        new[] { UnitFolder, LocalUnits, VendorUnits }.Select(folder => folder + name).FirstOrDefault(Files.ContainsKey);
+        new[] { UnitFolder, LocalUnits, VendorUnits, GeneratedUnits }.Select(folder => folder + name).FirstOrDefault(Files.ContainsKey);
 
     /// <summary>systemctl mask --runtime puts its link here, and a restart empties /run.</summary>
     internal const string RuntimeUnits = "/run/systemd/system/";
@@ -226,12 +227,13 @@ public sealed partial class SimMachine
         }
         var oneshot = UnitSettingsOf(name).GetValueOrDefault("Type") == "oneshot";
         Files.Remove(EndedUnits + name);
-        if (IsSlowToStart(name)) Note("systemd[1]", $"Starting {NamedUnit(name)}...", 6, name);
+        var mount = name.EndsWith(".mount", StringComparison.Ordinal);
+        if (mount ? !LacksDevice(name) : IsSlowToStart(name)) Note("systemd[1]", $"{(mount ? "Mounting" : "Starting")} {NamedUnit(name)}...", 6, name);
         var error = StartingStorage(name) ?? StartingNetwork(name) ?? StartingAdmin(name);
         if (error is null)
         {
             Put(ActiveUnits + name, Now.ToString("s", CultureInfo.InvariantCulture) + "\n");
-            if (!oneshot) Note("systemd[1]", $"Started {NamedUnit(name)}.", 6, name);
+            if (!oneshot) Note("systemd[1]", $"{(mount ? "Mounted" : "Started")} {NamedUnit(name)}.", 6, name);
             error = StartedSystem(name);
             if (error is null)
             {
@@ -259,13 +261,14 @@ public sealed partial class SimMachine
     {
         if (!IsUnitActive(name)) return;
         var (named, pid) = (NamedUnit(name), Procs().FirstOrDefault(p => p.Unit == name)?.Pid ?? 0);
-        if (name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"Stopping {named}...", 6, name);
+        var mount = name.EndsWith(".mount", StringComparison.Ordinal);
+        if (mount || name.EndsWith(".service", StringComparison.Ordinal)) Note("systemd[1]", $"{(mount ? "Unmounting" : "Stopping")} {named}...", 6, name);
         EndUnit(name, "success", pid);
         StoppedStorage(name);
         StoppedNetwork(name);
         StoppedAdmin(name);
         Note("systemd[1]", $"{name}: Deactivated successfully.", 6, name);
-        Note("systemd[1]", $"Stopped {named}.", 6, name);
+        Note("systemd[1]", $"{(mount ? "Unmounted" : "Stopped")} {named}.", 6, name);
     }
 
     // ---- grading -------------------------------------------------------------------------------
