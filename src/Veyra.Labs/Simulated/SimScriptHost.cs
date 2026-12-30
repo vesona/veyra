@@ -303,6 +303,8 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         // "sudo -u NAME command": the name belongs to the option.
         if (at > 1 && words[at - 1] == "-u" && at + 1 < words.Count) at++;
         if (at < words.Count && AsksForInput(words[at], words.Skip(at + 1).ToList())) return true;
+        // Passwords: "sudo -S" reads one, and so does su, unless root asks.
+        if (words.Take(at).Contains("-S") || words[0] == "su" && _user != "root") return true;
         if (at >= words.Count || !ReadsInput.Contains(words[at]) && words[at] is not ("bash" or "sh")) return false;
         var name = words[at];
         // "-" is the input wherever it stands, and "bash -c" hands it to what it runs.
@@ -314,11 +316,14 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     }
 
     // Commands that take jobs, passwords or answers from a pipe, when they are asked to.
-    private static bool AsksForInput(string name, List<string> args) => args.Any(a => a is "-" or "--stdin") || name switch
+    private static bool AsksForInput(string name, List<string> args) => name switch
     {
-        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "passwd" or "sfdisk" or "su" => true,
+        "su" => false, // its "-" is a login, and it asks for a password only when root does not run it
+        _ when args.Any(a => a is "-" or "--stdin") => true,
+        "batch" or "chpasswd" or "gdisk" or "mail" or "parted" or "sfdisk" => true,
         "crontab" => args.Count == 0,
         "fdisk" => !args.Contains("-l"),
+        "chage" or "passwd" => args.All(a => !a.StartsWith('-')),
         "at" => !args.Any(a => a is "-f" or "-l" or "-c" or "-d" or "-r"),
         "cp" or "mv" or "rm" => args.Any(a => a is ['-', not '-', ..] && a.Contains('i')),
         _ => false,

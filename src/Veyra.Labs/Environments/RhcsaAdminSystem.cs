@@ -52,7 +52,8 @@ public static partial class RhcsaCatalog
             "rhcsa_system_errors" => WriteFile("/usr/local/bin/" + name, ErrorScript(name, Arg("code")), "755")
                 + WriteFile($"/etc/systemd/system/{name}.service", OneShotUnit(name)) + $"systemctl daemon-reload\nsystemctl enable --now {name}.service\n",
             // Somebody has set the journal to stay in memory, and nothing older is left on disk.
-            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf.d /var/log/journal/*\nprintf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf\nsystemctl restart systemd-journald\n",
+            // The old files go last: a journald that still keeps its journal on disk would make them again.
+            "rhcsa_system_volatile_journal" => "rm -rf /etc/systemd/journald.conf.d\nprintf '[Journal]\\nStorage=volatile\\n' > /etc/systemd/journald.conf\nsystemctl restart systemd-journald\nrm -rf /var/log/journal/*\n",
             "rhcsa_system_script" => WriteFile("/usr/local/bin/" + name, JobScript(name), "755"),
             "rhcsa_system_crontab" => Need("cronie") + $"echo \"15 4 * * 0 /usr/bin/find /tmp -name \\\"*.tmp\\\" -delete\" | crontab -u {user} -\n",
             "rhcsa_system_stopped" => Need(Arg("unit") switch { "atd.service" => "at", "chronyd.service" => "chrony", _ => "tuned" }) + $"systemctl disable --now {Arg("unit")}\n",
@@ -81,7 +82,8 @@ public static partial class RhcsaCatalog
             "rhcsa_system_nice" => $"{running} | awk \"\\$1 != {Arg("nice")} {{bad=1}} END {{exit bad || NR==0}}\"",
             "rhcsa_system_nice_report" => $"grep -E \"new priority {Arg("nice")}([^0-9]|$)\" {path} >/dev/null || grep -E \"(^|[[:space:]]){Arg("nice")}([[:space:]]|$)\" {path} | grep -qF {name} || grep -E \"^[[:space:]]*[0-9]+[[:space:]]+{Arg("nice")}[[:space:]]*$\" {path} >/dev/null",
             "rhcsa_system_tuned" => $"systemctl is-enabled --quiet tuned && systemctl is-active --quiet tuned && tuned-adm active | grep -qx \"Current active profile: {Arg("profile")}\"",
-            "rhcsa_system_journal_persistent" => "ls /var/log/journal/*/system.journal >/dev/null 2>&1",
+            // Written to since the last start, so an old file that is only left there does not count.
+            "rhcsa_system_journal_persistent" => "test -n \"$(find /var/log/journal -name system.journal -newermt \"$(uptime -s)\" 2>/dev/null)\"",
             // cron itself is not asked: the five fields are compared, with names of days read as numbers.
             "rhcsa_system_cron" => $"systemctl is-active --quiet crond && systemctl is-enabled --quiet crond && {tables} | grep -F {path} | "
                 + CronTimes(Arg("minute"), Arg("hour"), Arg("days")),

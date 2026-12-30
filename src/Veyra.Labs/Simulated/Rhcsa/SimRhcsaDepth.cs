@@ -172,13 +172,7 @@ public sealed partial class SimMachine
         .Select(l => l.Split((char[])[' ', '\t', ','], StringSplitOptions.RemoveEmptyEntries))
         .Any(w => w.Length > 2 && w[0] == type && w[1] == "tcp" && w.Skip(2).Contains(port));
 
-    private bool SwapOnVolume(string group, string volume)
-    {
-        var target = RunAs($"readlink -f /dev/{group}/{volume}", "root").Output.Trim();
-        // The first column of the table is the device in use.
-        var names = RunAs("swapon --show", "root").Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')[0]).Where(n => n.StartsWith('/'));
-        return target.Length > 0 && names.Any(n => RunAs($"readlink -f {n}", "root").Output.Trim() == target);
-    }
+    private bool SwapOnVolume(string group, string volume) => ActiveSwap().Contains(DiskSet.PathOf($"{group}/{volume}"));
 
     // Every field is compared as the set of values it names, so ranges, lists, steps and names all count.
     private bool ScheduleIs(IReadOnlyDictionary<string, string> args)

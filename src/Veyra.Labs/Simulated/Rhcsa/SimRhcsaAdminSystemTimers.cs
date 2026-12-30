@@ -121,7 +121,7 @@ public sealed partial class SimMachine
     internal static TimeSpan? Span(string text)
     {
         var total = TimeSpan.Zero;
-        var matches = Regex.Matches(text.Trim(), @"\G\s*(\d{1,6})\s*(ms|seconds?|sec|s|minutes?|min|m|hours?|hr|h|days?|d|weeks?|w)?");
+        var matches = Regex.Matches(text.Trim(), @"\G\s*(\d{1,6})\s*(ms|seconds?|sec|s|minutes?|min|months?|M|m|hours?|hr|h|days?|d|weeks?|w|years?|y)?");
         var used = 0;
         foreach (Match match in matches)
         {
@@ -130,7 +130,8 @@ public sealed partial class SimMachine
             {
                 "ms" => TimeSpan.FromMilliseconds(n), "m" or "min" or "minute" or "minutes" => TimeSpan.FromMinutes(n),
                 "h" or "hr" or "hour" or "hours" => TimeSpan.FromHours(n), "d" or "day" or "days" => TimeSpan.FromDays(n),
-                "w" or "week" or "weeks" => TimeSpan.FromDays(7 * n), _ => TimeSpan.FromSeconds(n),
+                "w" or "week" or "weeks" => TimeSpan.FromDays(7 * n), "M" or "month" or "months" => TimeSpan.FromDays(30.4375 * n),
+                "y" or "year" or "years" => TimeSpan.FromDays(365.25 * n), _ => TimeSpan.FromSeconds(n),
             };
             used += match.Length;
         }

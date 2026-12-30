@@ -234,7 +234,8 @@ public sealed partial class SimCommands
 
     /// <summary>The packages dnf must not see: those named on the line, and those in dnf's own settings.</summary>
     private IEnumerable<string> Excluded(DnfOptions o) =>
-        o.Unexclude.Any(u => u is "all" or "main") ? o.Exclude : o.Exclude.Concat(machine.DnfExcluded());
+        o.Unexclude.Any(u => u is "all" or "main") ? o.Exclude
+            : o.Exclude.Concat(o.Set.TryGetValue("excludepkgs", out var set) ? set.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries) : machine.DnfExcluded());
 
     private Sources LoadSources(DnfOptions o, bool fresh = false)
     {

@@ -24,6 +24,8 @@ public sealed partial class SimMachine
         RhcsaCatalog.ExamTimer => ActiveTimers().Where(IsUnitEnabled).Any(t => TimerTarget(t) == args["unit"]
             && UnitSettingsOf(t).GetValueOrDefault("Persistent") is "true" or "yes" or "1" or "on"
             && Triggers(t).Calendar.Any(c => c.Normal == $"*-*-* {args["at"]}:00")),
+        // Both are a finished start: the graphical target takes the multi-user target with it.
+        "rhcsa_exam_reached" => BootStage.Length == 0,
         _ => RhcsaCatalog.ExamScript(type, args) is { } script ? RunScript(script).Code == 0 : null,
     };
 

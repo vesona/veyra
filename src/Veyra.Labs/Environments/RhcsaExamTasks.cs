@@ -27,7 +27,7 @@ public static partial class RhcsaCatalog
 
     private static string? ExamOperation(string op, IReadOnlyDictionary<string, string> args) => ExamSetUps.ContainsKey(op) ? "set -e\n" + ExamScript(op, args) : null;
 
-    private static string? ExamCheck(string type, IReadOnlyDictionary<string, string> args) => ExamChecks.ContainsKey(type) ? "\n" + ExamScript(type, args) + "\n" : null;
+    private static string? ExamCheck(string type, IReadOnlyDictionary<string, string> args) => ExamChecks.ContainsKey(type) ? ExamScript(type, args) : null;
 
     private static readonly Dictionary<string, string> ExamSetUps = new(StringComparer.Ordinal)
     {
@@ -158,7 +158,7 @@ public static partial class RhcsaCatalog
             for part in BaseOS AppStream; do
                 printf '[disc-%s]\nname=Rocky disc %s\nbaseurl=file://{at}/%s\nenabled=1\ngpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-10\n' $part $part $part > /etc/yum.repos.d/disc-$part.repo
             done
-            echo 'excludepkgs={name}*' >> /etc/dnf/dnf.conf
+            echo 'excludepkgs={name}*,{unwanted}*' >> /etc/dnf/dnf.conf
             """,
     };
 
@@ -167,6 +167,14 @@ public static partial class RhcsaCatalog
         // The partition that was there: the same place, the same size and the same file system.
         ["rhcsa_exam_partition_kept"] = """
             test "$(lsblk -bnro START,SIZE,LABEL /dev/{disk} | grep " {label}$")" = "1640448 524288000 {label}"
+            """,
+        // The restarted server got there by itself, whatever told it to.
+        ["rhcsa_exam_reached"] = """
+            systemctl is-active --quiet {target} && ! systemctl is-active --quiet rescue.target
+            """,
+        // The package is in the repositories, and dnf still leaves it out.
+        ["rhcsa_exam_still_refused"] = """
+            test -z "$(dnf -q repoquery {name} 2>/dev/null)" && test -n "$(dnf -q --disableexcludes=all repoquery {name} 2>/dev/null)"
             """,
         // The kernel fills the swap with the highest priority first.
         ["rhcsa_exam_swap_first"] = """

@@ -50,6 +50,15 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void A_password_can_come_through_a_pipe()
+    {
+        SimCommands shell = Server();
+        Type(shell, "sudo useradd alice", "printf 'Tq9-vLm2x\\nTq9-vLm2x\\n' | sudo passwd alice").Should().Contain("password updated successfully");
+        Type(shell, "echo Tq9-vLm2x | su - alice -c whoami").Should().Contain("alice");
+        Type(shell, "printf '1\\n2\\n' > list; while read n; do sudo su - alice -c \"echo $n\"; done < list").Should().Be("1\n2\n");
+    }
+
+    [Fact]
     public void The_kernel_line_can_choose_another_target_for_one_start()
     {
         SimCommands shell = Server();
@@ -111,5 +120,16 @@ public sealed class SimRhcsaExamToolTests
         SimCommands shell = Server(("rhcsa_software_lab", new() { ["at"] = "/mnt/disc", ["baseos"] = "tree", ["appstream"] = "wget" }), ("rhcsa_exam_hidden_package", new() { ["at"] = "/mnt/disc", ["name"] = "tree" }));
         Type(shell, "sudo dnf install -y tree").Should().Contain("filtered out by exclude filtering");
         Type(shell, "sudo dnf install -y --disableexcludes=all tree").Should().NotContain("exclude filtering");
+    }
+
+    [Fact]
+    public void A_check_of_an_exam_is_one_command_that_bash_can_read()
+    {
+        string command = RhcsaCatalog.Probe(new ConditionSpec
+        {
+            Type = "rhcsa_exam_host_is", Args = new() { ["name"] = "forecast", ["address"] = "172.25.250.11" },
+        }).Command;
+        // A line break before the closing ";" is a syntax error on a real server.
+        command.Should().StartWith("bash -c '{ getent hosts forecast ").And.Contain("\" ; } && echo ok'");
     }
 }
