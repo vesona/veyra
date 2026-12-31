@@ -122,7 +122,9 @@ public sealed partial class SimMachine
         if (url.Length == 0) return ([], $"Error: Cannot find a valid baseurl for repo: {repo.Id}\n");
         var online = Mirror(url);
         if (online is not null && !Files.ContainsKey(Offline))
-            return ([.. Catalog.Values.Where(p => p.Repo == online).Select(p => new Offer(p.Name, p.Latest, p.Arch, repo.Id))], null);
+            return ([.. Catalog.Values
+                // "bench" marks what only a machine on the open bench can get from BaseOS.
+                .Where(p => p.Repo == online || p.Repo == "bench" && online == "baseos" && Wire is not null).Select(p => new Offer(p.Name, p.Latest, p.Arch, repo.Id))], null);
         var file = url.TrimEnd('/') + "/repodata/repomd.xml";
         string why;
         if (online is not null) why = $"  - Curl error (6): Couldn't resolve host name for {url} [Could not resolve host: {new Uri(url).Host}]\n";

@@ -81,6 +81,8 @@ public sealed partial class SimCommands
         {
             "systemctl" => RhcsaSystemctl(args, user),
             "service" => Service(args, user),
+            // Only where the package is, which is the bench's Rocky server: anywhere else it was refused above.
+            "iptables" => Iptables(args, user),
             "httpd" or "apachectl" => WebServer(command, args, user),
             "uname" => Uname(args, SimMachine.Kernel, "#1 SMP PREEMPT_DYNAMIC Sat Nov 15 13:41:11 UTC 2025", "unknown"),
             _ when UbuntuOnlyNames.Contains(command) => Fail($"bash: {command}: command not found", 127),

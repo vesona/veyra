@@ -45,6 +45,8 @@ public sealed partial class SimMachine
         Rename(name);
         // The practice server brings a second machine with it. On the bench, only what is in the rack exists.
         Peers.Clear();
+        // A default Rocky 10 has iptables too: firewalld recommends it, and dnf installs what is recommended.
+        SavePackages([.. InstalledPackages(), new Installed("iptables-nft", "1.8.11-16.el10_2", "x86_64", "baseos", "base", Now.AddDays(-40))]);
         SaveProfile(new(StringComparer.Ordinal)
         {
             ["connection.id"] = "enp1s0", ["connection.interface-name"] = "enp1s0", ["ipv4.method"] = "manual",

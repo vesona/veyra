@@ -19,8 +19,6 @@ public sealed partial class SimCommands
         if (command == "ssh") return BenchSsh(args, stdin, user);
         if (command is "scp" or "sftp" && (!machine.IsRhcsa || args.Any(BenchUbuntu)))
             return Fail($"{command}: on the bench, {command} is only simulated between the Rocky servers", 127);
-        // A default Rocky 10 has this command too: firewalld brings iptables-nft along.
-        if (command == "iptables" && machine.IsRhcsa) return Iptables(args, user);
         if (args is ["--help"] or ["--version"] or ["-V"]) return null;
         switch (command)
         {

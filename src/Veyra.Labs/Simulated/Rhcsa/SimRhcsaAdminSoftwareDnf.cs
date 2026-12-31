@@ -17,6 +17,7 @@ public sealed partial class SimCommands
     {
         ["createrepo"] = "createrepo_c", ["createrepo_c"] = "createrepo_c", ["flatpak"] = "flatpak", ["info"] = "info",
         ["sealert"] = "setroubleshoot-server", ["tree"] = "tree", ["nc"] = "nmap-ncat", ["ncat"] = "nmap-ncat",
+        ["iptables"] = "iptables-nft",
     };
 
     private bool LacksPackage(string command) => PackageOf.TryGetValue(command, out var package) && !machine.IsInstalled(package);
