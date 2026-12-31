@@ -70,9 +70,9 @@ public sealed partial class SimCommands
     };
 
     /// <summary>A short "--help": the real first line, what the command does, and that a real server says more.</summary>
-    private static Result? ShortHelp(string command) => Usage.TryGetValue(command, out var usage)
-        ? new Result($"Usage: {command} {usage}\n{Does(command)}.\n\n"
-            + "This simulated server shows a short help. A real server lists every option here.\n")
+    private Result? ShortHelp(string command) => Usage.TryGetValue(command, out var usage)
+        ? new Result($"Usage: {command} {usage}\n{Wrapped($"{Does(command)}.")}\n\n"
+            + Wrapped("This simulated server shows a short help. A real server lists every option here.") + "\n")
         : null;
 
     private static string Does(string command)
@@ -98,6 +98,9 @@ public sealed partial class SimCommands
     private string ManualSummary(string command) =>
         machine.IsRhcsa ? RhcsaManualPages.Names.FirstOrDefault(p => p.Word == command && p.Section[0] is '1' or '8')?.Summary ?? "" : "";
 
+    // Only what is read on the screen is wrapped, never what goes into a pipe or a file.
+    private string Wrapped(string line, int indent = 0) => _toTerminal ? Words.Wrap(line, ScreenColumns, indent) : line;
+
     private Result Help(List<string> args)
     {
         string Bold(string text) => _toTerminal ? $"\x1b[1m{text}\x1b[0m" : text;
@@ -112,11 +115,12 @@ public sealed partial class SimCommands
                 if (title.Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 {
                     text.Append(Heading(title)).Append('\n');
-                    foreach (var (name, does) in commands) text.Append("  ").Append(Bold(Cell(name))).Append(does).Append('\n');
+                    // A description that runs on starts again under itself.
+                    foreach (var (name, does) in commands) text.Append(Wrapped($"  {Bold(Cell(name))}{does}", 2 + Cell(name).Length)).Append('\n');
                     return new Result(text.ToString());
                 }
                 if (commands.FirstOrDefault(c => c.Name == wanted) is { Name: not null } found)
-                    return new Result($"{Bold(found.Name)}: {found.Does}\n");
+                    return new Result(Wrapped($"{Bold(found.Name)}: {found.Does}") + "\n");
             }
             return Fail($"help: no help topics match '{wanted}'");
         }
@@ -125,15 +129,24 @@ public sealed partial class SimCommands
         foreach (var (title, commands) in Groups())
         {
             text.Append('\n').Append(Heading(title.PadRight(11)));
-            for (var i = 0; i < commands.Length; i++)
+            // Five names to a row, or fewer where the terminal is narrower.
+            var (used, inRow) = (11, 0);
+            foreach (var (name, _) in commands)
             {
-                if (i > 0 && i % 5 == 0) text.Append('\n').Append(' ', 11);
-                // The last of a row carries no padding, so no line ends in spaces.
-                text.Append(i % 5 == 4 || i == commands.Length - 1 ? commands[i].Name : Cell(commands[i].Name));
+                if (inRow == 5 || inRow > 0 && used + name.Length > ScreenColumns)
+                {
+                    while (text[^1] == ' ') text.Length--;
+                    text.Append('\n').Append(' ', 11);
+                    (used, inRow) = (11, 0);
+                }
+                text.Append(Cell(name));
+                (used, inRow) = (used + Cell(name).Length, inRow + 1);
             }
+            // No row ends in spaces.
+            while (text[^1] == ' ') text.Length--;
         }
-        text.Append("\n\n").Append(Bold("help network")).Append(" says what each one in a group does, ").Append(Bold("help ss")).Append(" just one.\n")
-            .Append("Pipes, ;, &&, ||, >, >>, 2>&1, <, $VARIABLES, $(command) and * ? [ab] work.\n")
+        text.Append("\n\n").Append(Wrapped($"{Bold("help network")} says what each one in a group does, {Bold("help ss")} just one.")).Append('\n')
+            .Append(Wrapped("Pipes, ;, &&, ||, >, >>, 2>&1, <, $VARIABLES, $(command) and * ? [ab] work.")).Append('\n')
             .Append("Edit files with: sudo nano FILE\n");
         return new Result(text.ToString());
     }

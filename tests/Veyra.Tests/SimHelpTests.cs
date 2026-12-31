@@ -51,6 +51,24 @@ public sealed class SimHelpTests
         shell.Run(lacks).Code.Should().Be(127);
     }
 
+    /// <summary>Beside a lesson the terminal is narrow, and the app's own text must not break inside a word.</summary>
+    [Theory]
+    [InlineData(38)]
+    [InlineData(71)]
+    public void Help_and_the_greeting_fit_a_narrow_terminal(int columns)
+    {
+        System.Text.StringBuilder said = new();
+        using SimTerminal terminal = new(new SimMachine(), columns, 30, text => said.Append(text), () => { });
+        foreach (string command in new[] { "help\r", "help network\r", "help ss\r" })
+        {
+            terminal.Write(command);
+        }
+
+        string seen = System.Text.RegularExpressions.Regex.Replace(said.ToString(), "\x1b\\[[0-9;?]*[A-Za-z]", "");
+        seen.Split('\n').Select(line => line.TrimEnd('\r').Length).Max().Should().BeLessThanOrEqualTo(columns);
+        seen.Should().Contain("listening ports");
+    }
+
     [Fact]
     public void Groups_line_up_and_fit_an_ordinary_terminal()
     {

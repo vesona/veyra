@@ -88,7 +88,9 @@ public sealed partial class SimTerminal : ITerminalSession
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
-        _output("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.\r\n\r\n"
+        _commands.ScreenColumns = columns;
+        _output(Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.", columns)
+            .Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n\r\n"
             // A server that is not up shows what its screen stopped at.
             + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
     }
@@ -134,6 +136,7 @@ public sealed partial class SimTerminal : ITerminalSession
         lock (_gate)
         {
             (_columns, _rows) = (columns, rows);
+            _commands.ScreenColumns = columns;
             _editor?.Draw();
             _pager?.Draw();
             _vim?.Draw();
