@@ -19,6 +19,9 @@ public sealed partial class SimCommands
     private int[] Spent { get; init; } = [0];
     private bool _exiting, _sumFailed;
 
+    /// <summary>Whether the last line run told its shell to end.</summary>
+    internal bool Exited => _exiting;
+
     // A shell started from this one begins in the folder this one stands in,
     private SimCommands Child(string? user = null)
     {

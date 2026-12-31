@@ -265,6 +265,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "type": return TypeOf(rest, user);
             case "export": return Export(rest);
             case "unset": return Unset(rest);
+            case "clear": return new Result("\x1b[H\x1b[2J\x1b[3J");
             case "exit":
                 _exiting = true;
                 return new Result("", rest.Count > 0 && int.TryParse(rest[0], out var status) ? status & 0xFF : _status);

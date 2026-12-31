@@ -80,11 +80,13 @@ public sealed partial class SimTerminal : ITerminalSession
     private Editor? _editor;
     private bool _done;
     private char _previous;
+    // Opened from another terminal, by ssh.
+    private readonly bool _opened;
 
     public SimTerminal(SimMachine machine, int columns, int rows, Action<string> output, Action closed, Action? changed = null,
         Action<string, Action>? observe = null, bool greet = true)
     {
-        (_changed, _observe) = (changed, observe);
+        (_changed, _observe, _opened) = (changed, observe, !greet);
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
@@ -313,7 +315,25 @@ public sealed partial class SimTerminal : ITerminalSession
         _commands.RunDueCron();
         Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
+        // "hostname; exit" ends a shell that was opened from another one, as "exit" alone does.
+        if (_commands.Exited && !_commands.InRecovery && ExitAfter(result)) return;
         Show(result);
+    }
+
+    // Leaves the shell after what the line said. False at the first shell, which stays.
+    private bool ExitAfter(SimCommands.Result result)
+    {
+        var said = (result.Mixed ?? result.Output + result.Error).Replace("\n", "\r\n");
+        if (_commands.Leave())
+        {
+            _output(said + _commands.LeftNote().Replace("\n", "\r\n") + Prompt());
+            return true;
+        }
+        if (!_opened) return false;
+        _done = true;
+        _output(said + "logout\r\n");
+        _closed();
+        return true;
     }
 
     // What a command said, then the file it wants edited or the prompt, its own question included.
