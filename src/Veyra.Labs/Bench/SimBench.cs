@@ -245,7 +245,7 @@ public sealed partial class SimBench
             var now = lab.Machine.Export().Files;
             // What the system writes about itself is not something the person changed.
             static bool Kept(string path) => !path.StartsWith("/run/", StringComparison.Ordinal) && !path.StartsWith("/var/log/", StringComparison.Ordinal)
-                && !path.StartsWith("/var/lib/veyralab/", StringComparison.Ordinal) && !path.StartsWith("/var/lib/NetworkManager/", StringComparison.Ordinal);
+                && !path.StartsWith("/var/lib/veyralab/", StringComparison.Ordinal) && !path.StartsWith("/var/lib/NetworkManager/", StringComparison.Ordinal) && !path.StartsWith("/var/lib/docker/", StringComparison.Ordinal);
             return [.. now.Where(f => Kept(f.Key) && !f.Value.IsDirectory && (!before.Files.TryGetValue(f.Key, out var was)
                     || was.Content != f.Value.Content || was.Mode != f.Value.Mode || was.Owner != f.Value.Owner || was.Group != f.Value.Group))
                 .Select(f => (f.Key, before.Files.ContainsKey(f.Key) ? "edited" : "new"))

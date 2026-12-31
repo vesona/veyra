@@ -29,7 +29,7 @@ public sealed partial class SimCommands
     /// <summary>
     /// The accounts are kept in the machine itself; these files only show them, as an admin expects to find them.
     /// </summary>
-    private void SyncAccountFiles()
+    internal void SyncAccountFiles()
     {
         lock (machine.Gate)
         {

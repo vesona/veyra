@@ -17,9 +17,9 @@ public sealed record BenchEnd(string Node, int Port);
 public sealed record BenchCable(string Id, BenchEnd A, BenchEnd B);
 
 /// <summary>A switch port as the switch console keeps it. Mode is "access" or "trunk".</summary>
-public sealed record SwitchPort(int Vlan = 1, string Mode = "access", bool Up = true, bool Secure = false);
+public sealed record SwitchPort(int Vlan = 1, string Mode = "access", bool Up = true, bool Secure = false, string? Name = null);
 
-public sealed record SwitchConfig(Dictionary<int, string> Vlans, SwitchPort[] Ports, bool Stp = true);
+public sealed record SwitchConfig(Dictionary<int, string> Vlans, SwitchPort[] Ports, bool Stp = true, string? Hostname = null);
 
 public sealed record SwitchSettings(SwitchConfig Running, SwitchConfig Startup);
 

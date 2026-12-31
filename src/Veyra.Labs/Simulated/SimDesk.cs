@@ -26,15 +26,20 @@ public sealed partial class SimCommands
             var rocky = machine.IsRocky;
             var processes = Processes("root").Select(p => new DeskProcess(p.Pid, p.User, p.Name, p.CommandLine, p.Cpu, p.Kib, p.Unit)).ToList();
             var listening = Sockets().Select(s => new DeskListener(s.Address, s.Port, s.Program.Split(':')[0], s.Pid)).ToList();
-            var units = rocky
+            // A Rocky machine of the open bench keeps its units as systemctl there does.
+            var units = machine.IsRhcsa && machine.Wire is not null
+                ? [.. machine.UnitNamesOnDisk().Where(u => u.EndsWith(".service", StringComparison.Ordinal)).Order(StringComparer.Ordinal).Select(u => new DeskUnit(u, u,
+                    machine.IsUnitFailed(u) ? "failed" : machine.IsUnitActive(u) ? "active" : "inactive", machine.IsUnitActive(u) ? "running" : "dead",
+                    machine.IsUnitEnabled(u) ? "enabled" : "disabled"))]
+                : rocky
                 ? new[] { RockyUnit("firewalld", "firewalld - dynamic firewall daemon", SimMachine.FirewalldRunning), RockyUnit("httpd", "The Apache HTTP Server", SimMachine.HttpdRunning) }
                 : AllUnits().Select(u => new DeskUnit(u.Name, u.Description, u.Active, u.Sub, u.Enabled)).ToArray();
             var users = Getent(["passwd"]).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(':'))
                 .Select(w => new DeskUser(w[0], int.Parse(w[2], System.Globalization.CultureInfo.InvariantCulture), w[5], w[6],
                     [.. machine.GroupsOf(w[0])], machine.LockedUsers.GetValueOrDefault(w[0]))).ToArray();
-            var network = rocky
-                ? new DeskNetwork(SimMachine.Nic, SimMachine.Address + "/24", "192.168.56.1", [.. listening])
-                : machine.Wire?.Address is { } card ? new DeskNetwork("enp0s3", card.Address is null ? "" : $"{card.Address}/{card.Prefix}", card.Gateway ?? "", [.. listening])
+            // On the open bench the card says what the rack gave it, whatever the system is.
+            var network = machine.Wire?.Address is { } card ? new DeskNetwork("enp0s3", card.Address is null ? "" : $"{card.Address}/{card.Prefix}", card.Gateway ?? "", [.. listening])
+                : rocky ? new DeskNetwork(SimMachine.Nic, SimMachine.Address + "/24", "192.168.56.1", [.. listening])
                 : new DeskNetwork("enp0s3", OwnAddress + "/24", Gateway, [.. listening]);
             return new(machine.Name, rocky ? "Rocky Linux" : "Ubuntu Server", rocky ? "6.12.0-124.el10.x86_64" : Kernel,
                 (long)UpFor.TotalSeconds, Load, Busy ? RunawayCpu : 0.3, Memory[0], Memory[1], Memory[5], Swap,

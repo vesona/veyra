@@ -29,6 +29,8 @@ public sealed partial class SimMachine
             : $"      dhcp4: false\n      addresses: [{address}/24]\n      routes:\n        - to: default\n          via: 10.0.0.1\n      nameservers:\n        addresses: [10.0.0.1]\n";
         Put(NetplanFile, $"network:\n  version: 2\n  ethernets:\n    {BenchInterface}:\n{card}", "root", "root", "600");
         ApplyBenchNetplan();
+        // The files that list accounts are there from the start, or the first look would count them as new.
+        new SimCommands(this).SyncAccountFiles();
     }
 
     internal void SetUpBenchRocky(string name, string address)
@@ -45,6 +47,8 @@ public sealed partial class SimMachine
         Activate(Profile("enp1s0")!, "enp1s0");
         Put("/etc/hostname", name + "\n");
         SetPassword(Learner, SimBench.Password);
+        // It started under the practice server's name, and its journal should not say so.
+        for (var i = 0; i < Journal.Count; i++) Journal[i] = Journal[i].Replace("servera", name, StringComparison.Ordinal);
     }
 
     internal BenchNic BenchNic()
