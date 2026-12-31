@@ -35,6 +35,24 @@ public sealed class SimBenchTests
     }
 
     [Fact]
+    public async Task A_terminal_says_which_machine_it_is_on_after_ssh_too()
+    {
+        Rack();
+        StringBuilder screen = new();
+        using ITerminalSession session = await _bench.Machine("web01")!.OpenTerminalAsync(80, 24, text => screen.Append(text), () => { }, TestContext.Current.CancellationToken);
+        var terminal = (SimTerminal)session;
+        terminal.Where.Should().Be(("web01", "Ubuntu"));
+        string address = _bench.Machine("files01")!.Machine.BenchNic().Addresses[0].Split('/')[0];
+
+        terminal.Write($"ssh student@{address}\r");
+        terminal.Write(SimBench.Password + "\r");
+
+        terminal.Where.Should().Be(("files01", "Rocky Linux"));
+        terminal.Write("exit\r");
+        terminal.Where.Should().Be(("web01", "Ubuntu"));
+    }
+
+    [Fact]
     public void A_computer_keeps_its_address_when_another_machine_leaves_the_rack()
     {
         Rack();
@@ -53,6 +71,7 @@ public sealed class SimBenchTests
     public void Rocky_has_iptables_and_its_rules_count_beside_firewalld()
     {
         Rack();
+        Run("files01", "rpm -q iptables-nft").Should().Contain("iptables-nft-1.8.11");
         Run("files01", "sudo iptables -S").Should().Contain("-P INPUT ACCEPT");
         string address = _bench.Machine("files01")!.Machine.BenchNic().Addresses[0].Split('/')[0];
         Run("web01", $"nc -zv {address} 22").Should().Contain("succeeded");

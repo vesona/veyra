@@ -99,6 +99,16 @@ public sealed partial class SimTerminal : ITerminalSession
             + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
     }
 
+    /// <summary>The machine that what is typed goes to, and the system it runs. It follows ssh there and back.</summary>
+    public (string Name, string System) Where
+    {
+        get
+        {
+            lock (_gate) return _remote?.Where
+                ?? (_commands.Machine.Name, _commands.Machine.IsRhcsa || _commands.Machine.IsRocky ? "Rocky Linux" : "Ubuntu");
+        }
+    }
+
     private string ShortCwd()
     {
         var home = _commands.Home;
