@@ -77,7 +77,8 @@ public sealed partial class SimCommands
         return null;
     }
 
-    private string AddressOf(SimMachine of) => of.Name == "serverb" ? "172.25.250.11" : "172.25.250.10";
+    private string AddressOf(SimMachine of) => of.Wire is { } plug ? plug.Address.Address ?? "0.0.0.0"
+        : of.Name == "serverb" ? "172.25.250.11" : "172.25.250.10";
 
     /// <summary>A shell of its own on a machine, as one user, in their home folder.</summary>
     private SimCommands On(SimMachine target, string user)

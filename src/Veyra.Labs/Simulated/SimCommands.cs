@@ -234,6 +234,8 @@ public sealed partial class SimCommands(SimMachine start)
         var operands = rest.Where(a => !a.StartsWith('-') || a.Length == 1).ToList();
         // So does the inside of a container, which has only what its image brought.
         if (machine.Inside is not null && Boxed(ref command, rest, stdin, user) is { } boxed) return boxed;
+        // On the open bench, what leaves the machine goes over the bench's network.
+        if (machine.Wire is not null && machine.Inside is null && OnBench(command, rest, stdin, user) is { } wired) return wired;
         // The practice server, and Rocky Linux, answer some commands their own way.
         if (machine.IsRhcsa)
         {

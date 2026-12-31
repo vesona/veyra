@@ -328,6 +328,7 @@ public sealed partial class SimCommands
             .Select(p => p[0]).Distinct().ToList();
         if (found.Count == 0 && name == "localhost") found.Add("127.0.0.1");
         if (found.Count == 0 && (name == machine.Name || name == SimMachine.HostName)) found.Add("127.0.1.1");
+        if (found.Count == 0 && machine.Wire?.NameServer(name) is { } known) found.Add(known);
         return found;
     }
 
@@ -385,7 +386,7 @@ public sealed partial class SimCommands
 
         const string banner = "\n; <<>> DiG 9.18.39-0ubuntu0.24.04.9-Ubuntu <<>> ";
         // A server that is not this machine's own resolver gets no answer, as on a lab network with no way out.
-        if (server is not (null or StubDns or "127.0.0.54" or UpstreamDns))
+        if (server is not (null or StubDns or "127.0.0.54" or UpstreamDns) && machine.Wire?.AsksNameServerAt(server) != true)
         {
             var tries = string.Concat(Enumerable.Repeat($";; communications error to {server}#53: timed out\n", 3));
             return new Result(brief ? tries + ";; no servers could be reached\n"
@@ -414,7 +415,7 @@ public sealed partial class SimCommands
     {
         if (args.Count is not (1 or 2) || args[0].StartsWith('-')) return Fail("The simulated server supports: nslookup NAME [SERVER]");
         var server = args.Count == 2 ? args[1] : StubDns;
-        if (server is not (StubDns or "127.0.0.54" or UpstreamDns))
+        if (server is not (StubDns or "127.0.0.54" or UpstreamDns) && machine.Wire?.AsksNameServerAt(server) != true)
             return new Result(string.Concat(Enumerable.Repeat($";; communications error to {server}#53: timed out\n", 3)) + ";; no servers could be reached\n\n", 1);
         var head = $"Server:\t\t{server}\nAddress:\t{server}#53\n\n";
         var found = Addresses(args[0]);

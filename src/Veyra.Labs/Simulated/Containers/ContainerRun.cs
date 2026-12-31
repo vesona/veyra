@@ -298,7 +298,7 @@ public sealed partial class SimCommands
         if (running.Find(c => c.Networks.Exists(n => AddressOf(c, n) == host)) is { } direct) return AskContainer(direct, port, path, method, form, fromItself: false, "172.17.0.1");
         if (machine.Resolve(host) is not { } address) return null;
         var loopback = address.StartsWith("127.", StringComparison.Ordinal);
-        if (!loopback && address != OwnAddress) return null;
+        if (!loopback && address != (machine.Wire is null ? OwnAddress : machine.Wire.Address.Address)) return null;
         foreach (var c in running)
         {
             if (c.Networks.Contains("host") && AskContainer(c, port, path, method, form, fromItself: true, "127.0.0.1") is { } own) return own;

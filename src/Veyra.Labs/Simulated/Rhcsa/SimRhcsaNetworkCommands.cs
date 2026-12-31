@@ -198,6 +198,9 @@ public sealed partial class SimCommands
             foreach (var device in SimMachine.Interfaces)
                 if (machine.ActiveOn(device)?.GetValueOrDefault(six ? "ipv6.gateway" : "ipv4.gateway") is { Length: > 0 } gateway)
                     said.Append($"default via {gateway} dev {device} proto static metric {(device == "enp1s0" ? 100 : 101)} \n");
+                // On the bench the router's address service names the way out too.
+                else if (!six && device == "enp1s0" && machine.Wire?.Address is { Dhcp: true, Gateway: { } leased })
+                    said.Append($"default via {leased} dev {device} proto dhcp metric 100 \n");
             foreach (var device in SimMachine.Interfaces)
                 foreach (var address in machine.AddressesOn(device).Where(a => a.Contains(':') == six))
                     said.Append($"{Network(address)} dev {device} proto kernel {(six ? "" : $"scope link src {address.Split('/')[0]} ")}metric {(device == "enp1s0" ? 100 : 101)} \n");

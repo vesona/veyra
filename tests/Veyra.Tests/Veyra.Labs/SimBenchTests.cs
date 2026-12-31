@@ -1,0 +1,190 @@
+using System.Linq;
+using System.Text.Json;
+using AwesomeAssertions;
+using Veyra.Labs.Bench;
+using Veyra.Labs.Simulated;
+using Xunit;
+
+namespace Veyra.Tests;
+
+public sealed class SimBenchTests
+{
+    private readonly SimBench _bench = new();
+
+    private string Run(string machine, string command)
+    {
+        SimCommands.Result said = new SimCommands(_bench.Machine(machine)!.Machine).Run(command);
+        return said.Output + said.Error;
+    }
+
+    // A switch, a router, an Ubuntu server on port 1, a Rocky server on port 2 and a computer on port 3.
+    private void Rack()
+    {
+        foreach (string kind in (string[])[BenchKind.Switch, BenchKind.Router, BenchKind.Ubuntu, BenchKind.Rocky, BenchKind.Computer])
+        {
+            _bench.Add(kind).Should().NotBeNull();
+        }
+        int port = 1;
+        foreach (string node in (string[])["web01", "files01", "laptop", "router1"])
+        {
+            _bench.Plug(new(node, 1), new("switch1", port++)).Should().NotBeNull();
+        }
+    }
+
+    private void SetPort(int port, int vlan, string mode = "access", bool up = true)
+    {
+        SwitchSettings settings = _bench.Switch("switch1")!;
+        SwitchPort[] ports = [.. settings.Running.Ports];
+        ports[port - 1] = new(vlan, mode, up);
+        _bench.Configure("switch1", settings with { Running = settings.Running with { Vlans = new() { [1] = "default", [2] = "servers" }, Ports = ports } }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Servers_have_fixed_addresses_and_a_computer_is_given_one()
+    {
+        Rack();
+
+        _bench.Addresses().Select(a => a.Address).Should().Equal("10.0.0.20", "10.0.0.30", "10.0.0.103");
+        Run("web01", "ip route").Should().Contain("default via 10.0.0.1");
+        Run("laptop", "ip -br a").Should().Contain("10.0.0.103/24");
+        Run("files01", "ip -br a").Should().Contain("10.0.0.30/24");
+        _bench.Lines().Should().Contain(l => l.From == "laptop" && l.Result == BenchResult.Given);
+    }
+
+    [Fact]
+    public void Machines_reach_each_other_by_name_and_it_shows_on_the_wire()
+    {
+        Rack();
+
+        Run("laptop", "ping -c 1 web01").Should().Contain("1 received");
+        Run("files01", "ping -c 1 laptop").Should().Contain("1 received");
+        Run("web01", "nc -zv files01 22").Should().Contain("succeeded");
+        _bench.Lines().Should().Contain(l => l.From == "laptop" && l.To == "web01" && l.What == "ping" && l.Result == BenchResult.Answered);
+    }
+
+    [Fact]
+    public void An_unplugged_cable_stops_every_program_and_the_machine_says_so()
+    {
+        Rack();
+        string cable = _bench.Cables.Single(c => c.A.Node == "web01").Id;
+
+        _bench.Unplug(cable).Should().BeTrue();
+
+        Run("laptop", "ping -c 1 10.0.0.20").Should().Contain("Destination Host Unreachable");
+        Run("laptop", "nc -zv 10.0.0.20 22").Should().Contain("No route to host");
+        Run("web01", "ip link").Should().Contain("NO-CARRIER");
+        Run("web01", "ping -c 1 10.0.0.30").Should().Contain("Network is unreachable");
+        _bench.Plug(new("web01", 1), new("switch1", 7));
+        Run("laptop", "ping -c 1 10.0.0.20").Should().Contain("1 received");
+    }
+
+    [Fact]
+    public void A_web_server_answers_once_it_runs_and_the_firewall_lets_it()
+    {
+        Rack();
+        Run("laptop", "curl http://files01").Should().Contain("curl: (7)");
+
+        Run("files01", "sudo dnf -y install httpd");
+        Run("files01", "echo hello | sudo tee /var/www/html/index.html");
+        Run("files01", "sudo systemctl enable --now httpd");
+        Run("laptop", "curl http://files01").Should().Contain("curl: (7)", "firewalld still refuses");
+        Run("files01", "sudo firewall-cmd --add-service=http");
+
+        Run("laptop", "curl http://files01").Should().Be("hello\n");
+        Run("web01", "curl -sI http://files01").Should().StartWith("HTTP/1.1 200 OK");
+    }
+
+    [Fact]
+    public void A_container_on_Ubuntu_serves_the_other_machines()
+    {
+        Rack();
+        Run("web01", "sudo docker run -d -p 80:80 nginx");
+
+        Run("laptop", "curl -sI http://web01").Should().Contain("200 OK").And.Contain("nginx");
+    }
+
+    [Fact]
+    public void Switch_ports_and_router_rules_decide_as_in_the_network_builder()
+    {
+        Rack();
+        // The web server moves to a network of its own, over a trunk to the router.
+        SetPort(1, 2);
+        SetPort(4, 1, "trunk");
+        _bench.Configure("router1", new RouterSettings([new("office", 1, "10.0.0.1", true), new("servers", 2, "10.0.2.1", false)], [new("office", "Internet", "Allow")])).Should().BeTrue();
+        Run("web01", "sudo sed -i 's/10.0.0./10.0.2./g' /etc/netplan/50-cloud-init.yaml");
+        Run("web01", "sudo netplan apply");
+
+        Run("web01", "ping -c 1 10.0.2.1").Should().Contain("1 received");
+        Run("laptop", "ping -c 1 10.0.2.20").Should().Contain("0 received", "no rule lets the office in");
+
+        RouterSettings router = _bench.Router("router1")!;
+        _bench.Configure("router1", router with { Rules = [.. router.Rules, new("office", "servers", "Allow")] });
+
+        Run("laptop", "ping -c 1 web01").Should().Contain("1 received").And.Contain("ttl=63");
+        Run("web01", "ping -c 1 10.0.0.30").Should().Contain("0 received", "the rule is one way");
+        SetPort(1, 2, up: false);
+        Run("laptop", "ping -c 1 10.0.2.20").Should().Contain("0 received");
+    }
+
+    [Fact]
+    public void Ssh_between_Rocky_servers_goes_over_the_bench()
+    {
+        Rack();
+        _bench.Add(BenchKind.Rocky)!.Id.Should().Be("files02");
+        _bench.Plug(new("files02", 1), new("switch1", 5));
+        SimCommands shell = new(_bench.Machine("files02")!.Machine);
+        shell.Run("ssh -o StrictHostKeyChecking=no student@files01");
+
+        shell.Run(SimBench.Password);
+
+        shell.Run("hostname").Output.Should().Be("files01\n");
+    }
+
+    [Fact]
+    public void There_is_room_for_four_machines_one_switch_and_one_router()
+    {
+        Rack();
+
+        _bench.Add(BenchKind.Computer)!.Id.Should().Be("laptop2");
+        _bench.Add(BenchKind.Ubuntu).Should().BeNull();
+        _bench.Add(BenchKind.Switch).Should().BeNull();
+        _bench.Add("printer").Should().BeNull();
+        _bench.Plug(new("laptop2", 1), new("switch1", 1)).Should().BeNull("the port is taken");
+        _bench.Remove("laptop").Should().BeTrue();
+        _bench.Cables.Should().NotContain(c => c.A.Node == "laptop");
+    }
+
+    [Fact]
+    public void Going_back_to_a_mark_restores_machines_cables_and_settings()
+    {
+        Rack();
+        Run("files01", "sudo dnf -y install httpd");
+        string mark = JsonSerializer.Serialize(_bench.Export());
+
+        Run("web01", "echo changed | sudo tee /etc/motd");
+        Run("files01", "sudo systemctl enable --now httpd");
+        Run("web01", "sudo ip link set enp0s3 down");
+        SetPort(2, 2);
+        _bench.Unplug(_bench.Cables[0].Id);
+        BenchState saved = JsonSerializer.Deserialize<BenchState>(mark)!;
+        _bench.ChangedSince("web01", saved).Should().Contain(("/etc/motd", "new"));
+        _bench.Import(saved);
+
+        JsonSerializer.Serialize(_bench.Export()).Should().Be(mark);
+        Run("laptop", "ping -c 1 web01").Should().Contain("1 received");
+        Run("files01", "systemctl is-active httpd").Should().Be("inactive\n");
+    }
+
+    [Fact]
+    public void A_restored_Rocky_server_restarts_with_its_own_settings()
+    {
+        Rack();
+        _bench.Import(_bench.Export());
+        Run("files01", "sudo nmcli con mod enp1s0 ipv4.method auto ipv4.addresses '' ipv4.gateway '' ipv4.dns ''");
+        Run("files01", "sudo systemctl reboot");
+
+        Run("files01", "ip route").Should().Contain("default via 10.0.0.1").And.Contain("proto dhcp");
+        Run("files01", "cat /etc/resolv.conf").Should().Contain("nameserver 10.0.0.1");
+        Run("laptop", "ping -c 1 files01").Should().Contain("1 received");
+    }
+}

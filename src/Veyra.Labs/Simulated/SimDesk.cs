@@ -34,6 +34,7 @@ public sealed partial class SimCommands
                     [.. machine.GroupsOf(w[0])], machine.LockedUsers.GetValueOrDefault(w[0]))).ToArray();
             var network = rocky
                 ? new DeskNetwork(SimMachine.Nic, SimMachine.Address + "/24", "192.168.56.1", [.. listening])
+                : machine.Wire?.Address is { } card ? new DeskNetwork("enp0s3", card.Address is null ? "" : $"{card.Address}/{card.Prefix}", card.Gateway ?? "", [.. listening])
                 : new DeskNetwork("enp0s3", OwnAddress + "/24", Gateway, [.. listening]);
             return new(machine.Name, rocky ? "Rocky Linux" : "Ubuntu Server", rocky ? "6.12.0-124.el10.x86_64" : Kernel,
                 (long)UpFor.TotalSeconds, Load, Busy ? RunawayCpu : 0.3, Memory[0], Memory[1], Memory[5], Swap,

@@ -109,7 +109,7 @@ public sealed partial class SimMachine
     public bool Failed;
     public int ListeningPort;
     private string _dbHost = "";
-    private readonly Lock _gate = new();
+    private Lock _gate = new();
 
     public Lock Gate => _gate;
 
@@ -392,7 +392,8 @@ public sealed partial class SimMachine
             var parts = line.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length > 1 && parts.Skip(1).Contains(name) && !(ipv4Only && parts[0].Contains(':'))) return parts[0];
         }
-        return null;
+        // On the bench the router knows the other machines by name.
+        return Wire?.NameServer(name);
     }
 
     public void Log(string source, string message) => LogAt(Now, source, message);
