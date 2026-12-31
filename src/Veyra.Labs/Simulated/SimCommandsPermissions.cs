@@ -130,6 +130,7 @@ public sealed partial class SimCommands
             var before = Named();
             if (owner != "") file.Owner = owner;
             if (group != "") file.Group = group;
+            DropSetIds(file);
             var what = owner == "" ? "group" : "ownership";
             if (before != Named() && (verbose || changes)) said.Append($"changed {what} of '{name}' from {before} to {Named()}\n");
             else if (verbose) said.Append($"{what} of '{name}' retained as {before}\n");

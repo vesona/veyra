@@ -234,7 +234,8 @@ public sealed partial class SimCommands
         if (!machine.Files.TryGetValue(to, out var copy)) return;
         if (!preserve)
         {
-            copy.Mode = (from.Mode & ~_mask & SimMachine.Octal("777")) | (copy.Mode & SimMachine.SetGroupId);
+            var mask = machine.IsRhcsa ? Umask(user) : _mask;
+            copy.Mode = (from.Mode & ~mask & SimMachine.Octal("777")) | (copy.Mode & SimMachine.SetGroupId);
             return;
         }
         if (user != "root" && copy.Owner != user) return;

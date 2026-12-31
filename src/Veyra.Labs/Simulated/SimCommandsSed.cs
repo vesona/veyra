@@ -7,7 +7,7 @@ public sealed partial class SimCommands
 {
     private Result Sed(List<string> args, string stdin, string user)
     {
-        bool quiet = false, extended = false, inPlace = false, apart = false, noMore = false;
+        bool quiet = false, extended = false, inPlace = false, apart = false, noMore = false, followLinks = false;
         var scripts = new List<string>();
         var files = new List<string>();
         string? backup = null;
@@ -25,7 +25,8 @@ public sealed partial class SimCommands
                     case "--regexp-extended": extended = true; continue;
                     case "--separate": apart = true; continue;
                     case "--in-place": (inPlace, backup) = (true, value); continue;
-                    case "--posix" or "--unbuffered" or "--sandbox" or "--follow-symlinks": continue;
+                    case "--follow-symlinks": followLinks = true; continue;
+                    case "--posix" or "--unbuffered" or "--sandbox": continue;
                     case "--expression" or "--file":
                         value ??= i + 1 < args.Count ? args[++i] : null;
                         if (value is null) return Fail($"sed: option '{name}' requires an argument\n{SedUsage}");
@@ -105,7 +106,9 @@ public sealed partial class SimCommands
                     return Fail(backup is null ? $"sed: cannot rename {(name.LastIndexOf('/') is var slash and >= 0 ? name[..slash] : ".")}/sed{SimMachine.Sha256(path)[..6]}: Operation not permitted"
                         : $"sed: cannot rename {name}: Operation not permitted", 4);
                 if (backup is not null && Write(Full(SedBackup(name, backup)), content, user) is { } unkept) return Fail($"sed: cannot rename {name}: {unkept}", 4);
-                if (Write(path, edited, user) is { } why) return Fail($"sed: couldn't edit {name}: {why}", 4);
+                if (followLinks) path = Follow(path);
+                if (RenameOver(path, edited, user) is { } why)
+                    return Fail($"sed: couldn't open temporary file {(name.LastIndexOf('/') is var cut and >= 0 ? name[..cut] : ".")}/sed{SimMachine.Sha256(path)[..6]}: {why}", 4);
             }
 
         foreach (var (name, text) in script.Written)

@@ -55,6 +55,8 @@ public sealed partial class SimCommands
 
     // How this ls writes the times, when it was asked for something else than usual.
     private string? _lsTime;
+    // Whether this ls puts quotes around names that need them.
+    private bool _lsQuotes;
 
     /// <summary>ls of any number of names: the files first, then each folder under its own heading, as GNU ls does.</summary>
     private Result ListAll(List<string> operands, List<string> flags, string user)
@@ -69,6 +71,7 @@ public sealed partial class SimCommands
         bool Has(char c) => flags.Any(f => !f.StartsWith("--", StringComparison.Ordinal) && f.Contains(c))
             || (c == 'a' && flags.Contains("--all")) || (c == 'A' && flags.Contains("--almost-all"))
             || (c == 'd' && flags.Contains("--directory")) || (c == 'h' && flags.Contains("--human-readable"));
+        _lsQuotes = _toTerminal && !Has('N') && !flags.Contains("--literal") && !flags.Contains("--quoting-style=literal");
         var self = Has('d');
         var recurse = Has('R') || flags.Contains("--recursive");
         List<string> names = operands.Count == 0 ? ["."] : machine.IsRhcsa && !flags.Any(f => f.Contains('U')) ? [.. operands.Order(SimNameOrder.Instance)] : operands;
@@ -113,7 +116,7 @@ public sealed partial class SimCommands
                 continue;
             }
             if (text.Length > 0) text.Append('\n');
-            if (names.Count > 1 || recurse) text.Append(name).Append(":\n");
+            if (names.Count > 1 || recurse) text.Append(_lsQuotes ? QuotedName(name) : name).Append(":\n");
             var entries = Children(path).Select(c => (Name: c[(c.LastIndexOf('/') + 1)..], Path: c)).ToList();
             if (Has('a')) entries.InsertRange(0, [(".", path), ("..", Parent(path))]);
             else if (!Has('A')) entries.RemoveAll(e => e.Name.StartsWith('.'));
@@ -149,7 +152,11 @@ public sealed partial class SimCommands
         // -F marks what each name is: a folder, a link or a program.
         // ls -i, which only the practice server has so far, puts the inode number first.
         string Number((string Name, string Path) e) => has('i') && machine.IsRhcsa ? $"{machine.InodeOf(machine.Files[e.Path])} " : "";
-        string Marked((string Name, string Path) e) => !has('F') ? e.Name : e.Name + (machine.Files[e.Path] is { Link: not null } ? "@"
+        // Where one name is quoted, the others get a space in front, so that the columns of names line up.
+        var column = !has('1') || has('l');
+        var anyQuoted = _lsQuotes && entries.Any(e => QuotedName(e.Name) != e.Name);
+        string Written(string name) => !_lsQuotes ? name : QuotedName(name) is var quoted && quoted == name && anyQuoted && column ? " " + name : quoted;
+        string Marked((string Name, string Path) e) => !has('F') ? Written(e.Name) : Written(e.Name) + (machine.Files[e.Path] is { Link: not null } ? "@"
             : machine.Files[e.Path].IsDirectory ? "/" : (machine.Files[e.Path].Mode & 0b001_001_001) != 0 ? "*" : "");
         // -Z puts the SELinux context before each name.
         var labels = has('Z') && machine.IsRhcsa;
@@ -174,7 +181,8 @@ public sealed partial class SimCommands
         var links = rows.Select(r => $"{LinkCount(r.Path, r.File)}".Length).DefaultIfEmpty(1).Max();
         foreach (var ((name, path, file), size) in rows.Zip(sizes))
         {
-            var shown = path == SimMachine.CollectorOutput ? $"{name} -> {Collector.Log} (deleted)" : file.Link is { } link ? $"{name} -> {link}" : name;
+            var shown = path == SimMachine.CollectorOutput ? $"{Written(name)} -> {Collector.Log} (deleted)"
+                : file.Link is { } link ? $"{Written(name)} -> {(_lsQuotes ? QuotedName(link) : link)}" : Written(name);
             text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file).ToString(CultureInfo.InvariantCulture).PadLeft(links)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {time(file.Modified)} {shown}\n");
         }
         return text.ToString();

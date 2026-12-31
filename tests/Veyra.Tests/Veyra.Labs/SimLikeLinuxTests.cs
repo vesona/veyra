@@ -1,0 +1,70 @@
+using AwesomeAssertions;
+using Veyra.Labs.Simulated;
+using Xunit;
+
+namespace Veyra.Tests.Labs;
+
+/// <summary>Habits of the GNU tools, each as seen on Ubuntu 24.04 with coreutils 9.4 and sed 4.9.</summary>
+public sealed class SimLikeLinuxTests
+{
+    private static SimCommands Shell(params string[] lines)
+    {
+        SimCommands shell = new(new SimMachine()) { Interactive = true };
+        foreach (string line in lines)
+        {
+            shell.Run(line).Code.Should().Be(0, line);
+        }
+        return shell;
+    }
+
+    [Fact]
+    public void SedInPlace_WritesANewFile_SoAHardLinkKeepsTheOldContent()
+    {
+        SimCommands shell = Shell("cd /tmp", "echo a > f", "ln f g", "chmod 6750 f", "sed -i s/a/b/ f");
+
+        shell.Run("cat f").Output.Should().Be("b\n");
+        shell.Run("cat g").Output.Should().Be("a\n");
+        shell.Run("stat -c %a f").Output.Should().Be("6750\n");
+    }
+
+    [Fact]
+    public void SedInPlace_TurnsASymbolicLinkIntoAFile_UnlessToldToFollowIt()
+    {
+        SimCommands shell = Shell("cd /tmp", "echo a > f", "ln -s f s", "sed -i s/a/b/ s");
+        shell.Run("cat f").Output.Should().Be("a\n");
+        shell.Run("cat s").Output.Should().Be("b\n");
+
+        shell = Shell("cd /tmp", "echo a > f", "ln -s f s", "sed -i --follow-symlinks s/a/b/ s");
+        shell.Run("cat f").Output.Should().Be("b\n");
+    }
+
+    [Theory]
+    [InlineData("6755", "sudo chown root f", "755")]
+    [InlineData("6755", "sudo chgrp root f", "755")]
+    [InlineData("6644", "sudo chown root f", "2644")]
+    public void ChangingTheOwnerDropsSetUserAndSetGroupId(string mode, string change, string left)
+    {
+        SimCommands shell = Shell("cd /tmp", "echo a > f", $"sudo chmod {mode} f", change);
+
+        shell.Run("stat -c %a f").Output.Should().Be(left + "\n");
+    }
+
+    [Fact]
+    public void ChangingTheOwnerOfAFolderKeepsItsSetGroupId()
+    {
+        SimCommands shell = Shell("cd /tmp", "mkdir d", "sudo chmod 2775 d", "sudo chown root d");
+
+        shell.Run("stat -c %a d").Output.Should().Be("2775\n");
+    }
+
+    [Fact]
+    public void Ls_QuotesNamesOnATerminal_AndNotIntoAPipe()
+    {
+        SimCommands shell = Shell("mkdir /tmp/q", "cd /tmp/q", "touch 'a b' plain \"it's\" 'br[1]' col:on");
+
+        shell.Run("ls -1").Output.Should().Be("'a b'\n'br[1]'\ncol:on\n\"it's\"\nplain\n");
+        shell.Run("ls").Output.Should().Contain("'a b'").And.Contain(" plain");
+        shell.Run("ls | cat").Output.Should().Be("a b\nbr[1]\ncol:on\nit's\nplain\n");
+        shell.Run("ls -N -1").Output.Should().StartWith("a b\n");
+    }
+}
