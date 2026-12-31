@@ -24,7 +24,7 @@ public sealed partial class SimCommands
             ("kill", "send a signal"), ("pkill", "signal by name"), ("lsof", "open files and ports"), ("free", "memory use"), ("uptime", "time since start")]),
         ("Network", [("ip", "addresses and routes"), ("ss", "listening ports"), ("netstat", "listening ports"), ("ping", "is a host answering"), ("traceroute", "the way to a host"), ("curl", "request a page"),
             ("wget", "download"), ("dig", "ask DNS"), ("host", "name to address"), ("nslookup", "name to address"), ("resolvectl", "name resolution settings"),
-            ("hostnamectl", "the server's name"), ("nc", "test a port"), ("nft", "firewall rules"), ("iptables", "list firewall rules"), ("timedatectl", "the server's clock and time zone"), ("ufw", "simple firewall"),
+            ("hostnamectl", "the server's name"), ("nc", "test a port"), ("nft", "firewall rules"), ("iptables", "firewall rules, the older way"), ("timedatectl", "the server's clock and time zone"), ("ufw", "simple firewall"),
             ("nmcli", "set up network connections"), ("firewall-cmd", "open and close the firewall"), ("showmount", "what a server shares"), ("automount", "mount folders when used")]),
         ("Remote", [("ssh", "sign in to another server"), ("ssh-keygen", "make a key pair"), ("ssh-copy-id", "put your key on a server"), ("scp", "copy files to another server"), ("sftp", "move files to or from another server")]),
         ("Disks", [("findmnt", "what is mounted where"), ("umount", "take a filesystem off"), ("blkid", "what is on each device"), ("wipefs", "remove what is on a device"),

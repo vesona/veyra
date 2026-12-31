@@ -278,15 +278,23 @@ public sealed partial class SimCommands
 
     private Reach Connect(string host, string address, int port)
     {
-        if (Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, port)) return Reach.TimedOut;
         var loopback = address == "::1" || address.StartsWith("127.", StringComparison.Ordinal);
+        if ((loopback || !DockerPublishes(address, port)) && Veyra.Labs.Environments.NetworkFaults.FromHere(machine.Ruleset, port) is var answer and not Veyra.Labs.Environments.NetworkFaults.Answer.Open)
+            return answer == Veyra.Labs.Environments.NetworkFaults.Answer.Rejected ? Reach.Refused : Reach.TimedOut;
         // Nothing beyond this machine answers, as with ping.
-        if (!loopback && address != OwnAddress) return Reach.TimedOut;
+        if (!loopback && address != OwnAddress && address != machine.Wire?.Address.Address) return Reach.TimedOut;
         return Sockets().Any(s => s.Port == port && (s.Address == address
             || (s.Address == "0.0.0.0" && address != "::1")
             || (s.Address == "127.0.0.1" && loopback && address != "::1")
             || (s.Address == "::1" && host == "localhost"))) ? Reach.Open : Reach.Refused;
     }
+
+    /// <summary>
+    /// Whether a running container publishes this port at this address. As on a real server, the input rules (nft, ufw,
+    /// iptables) then do not apply to what arrives for it: Docker forwards it to the container before they are reached.
+    /// </summary>
+    internal bool DockerPublishes(string address, int port) => machine.Inside is null && !machine.Files.ContainsKey(DockerDown)
+        && Containers().Any(c => c.Running && c.Ports.Exists(p => p.Outside == port && (p.Address == "0.0.0.0" || p.Address == address)));
 
     private Result Netcat(List<string> args)
     {
@@ -487,7 +495,8 @@ public sealed partial class SimCommands
             return End(4);
         }
         log.Append($"Connecting to {(literal ? $"{uri.Host}:{uri.Port}" : $"{uri.Host} ({uri.Host})|{address}|:{uri.Port}")}... ");
-        var blocked = Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port);
+        var firewall = Veyra.Labs.Environments.NetworkFaults.FromHere(machine.Ruleset, uri.Port);
+        var blocked = firewall != Veyra.Labs.Environments.NetworkFaults.Answer.Open;
         // Asked of the same servers as curl.
         var container = DockerFetch(uri.Host, uri.Port, uri.PathAndQuery, "GET");
         if (container is { Status: 0 })
@@ -498,7 +507,7 @@ public sealed partial class SimCommands
         var (status, content) = container is not null ? (container.Status, container.Body) : blocked ? (0, "") : machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
         if (status == 0)
         {
-            log.Append($"failed: Connection {(blocked ? "timed out.\nGiving up." : "refused.")}\n");
+            log.Append($"failed: Connection {(firewall == Veyra.Labs.Environments.NetworkFaults.Answer.Dropped ? "timed out.\nGiving up." : "refused.")}\n");
             return End(4);
         }
         var reason = status == 200 ? "OK" : status == 404 ? "File not found" : "Service Unavailable";
@@ -598,14 +607,17 @@ public sealed partial class SimCommands
         if (url is null) return Fail("curl: try 'curl http://127.0.0.1:PORT/health'", 2);
         if (!Uri.TryCreate(url.Contains("://") ? url : "http://" + url, UriKind.Absolute, out var uri)) return Fail("curl: (3) URL rejected", 3);
         // A dropped packet gets no answer at all, which is not the same as being refused.
-        if (Veyra.Labs.Environments.NetworkFaults.Blocks(machine.Ruleset, uri.Port))
+        var firewall = Veyra.Labs.Environments.NetworkFaults.FromHere(machine.Ruleset, uri.Port);
+        if (firewall == Veyra.Labs.Environments.NetworkFaults.Answer.Dropped)
         {
             var at = CurlValue(args, 'w', "--write-out");
             var written = at >= 0 && at + 1 < args.Count ? args[at + 1].Replace("%{http_code}", "000").Replace("\\n", "\n") : "";
             return new Result(written, 28, Quiet(args) ? "" : $"curl: (28) Failed to connect to {uri.Host} port {uri.Port}: Connection timed out\n");
         }
         var method = CurlFlag(args, 'I', "--head") ? "HEAD" : "GET";
-        var (status, body) = machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
+        // A rejected connection is answered at once, as if nothing listened.
+        var (status, body) = firewall == Veyra.Labs.Environments.NetworkFaults.Answer.Rejected ? (0, "")
+            : machine.Fetch(uri.Host, uri.Port, uri.AbsolutePath) ?? machine.Get(uri.Host, uri.Port);
         var format = CurlValue(args, 'w', "--write-out");
         var discard = CurlValue(args, 'o', "--output") >= 0;
         var head = method == "HEAD" || CurlFlag(args, 'i', "--include");

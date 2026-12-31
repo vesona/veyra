@@ -93,6 +93,9 @@ public sealed partial class SimCommands
             if (answers)
                 text.Append($"64 bytes from {from}: icmp_seq={seq} ttl={(route?.Node == SimBench.Internet ? 55 : routed ? 63 : 64)} time={(route?.Node == SimBench.Internet ? "12." : here ? "0.0" : "0.4")}{21 + seq * 7 % 13} ms\n");
             else if (route!.Way == Way.NoHost) text.Append($"From {route.From} icmp_seq={seq} Destination Host Unreachable\n");
+            // A firewall that rejects says so, where one that drops leaves the question hanging.
+            else if (route is { Way: Way.Open, Machine: { IsRhcsa: false } turning } && NetworkFaults.FromOutside(turning.Ruleset, 0, route.From) == NetworkFaults.Answer.Rejected)
+                text.Append($"From {address} icmp_seq={seq} Destination Port Unreachable\n");
         text.Append($"\n--- {name} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count - 1) * 1002}ms\n");
         if (answers) text.Append(here ? "rtt min/avg/max/mdev = 0.028/0.031/0.034/0.002 ms\n" : "rtt min/avg/max/mdev = 0.421/0.428/0.434/0.005 ms\n");
         if (route is not null) machine.Wire!.Note(route, address, "ping", answers ? BenchResult.Answered : BenchResult.NoReply);
@@ -139,7 +142,10 @@ public sealed partial class SimCommands
         // The router itself offers nothing to connect to.
         if (route.Machine is not { } target) return (Knock.Refused, route);
         if (target.IsRhcsa) { if (!target.FirewallLets(route.From, port)) return (Knock.Rejected, route); }
-        else if (NetworkFaults.ClosedToOthers(target.Ruleset, port, route.From)) return (Knock.TimedOut, route);
+        // Docker sends a published port on to its container before the input rules see it.
+        else if (!new SimCommands(target).DockerPublishes(address, port) && NetworkFaults.FromOutside(target.Ruleset, port, route.From) is var answer and not NetworkFaults.Answer.Open)
+            // nft's reject says "port unreachable", which the caller hears as refused.
+            return (answer == NetworkFaults.Answer.Dropped ? Knock.TimedOut : Knock.Refused, route);
         return (new SimCommands(target).ListensAt(address, port) ? Knock.Open : Knock.Refused, route);
     }
 

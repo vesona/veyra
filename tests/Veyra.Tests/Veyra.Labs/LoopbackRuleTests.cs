@@ -21,6 +21,8 @@ public sealed class LoopbackRuleTests
     [InlineData("iif lo counter packets 3 bytes 180 accept")]
     [InlineData("ip saddr 127.0.0.1 accept")]
     [InlineData("ip daddr 127.0.0.0/8 accept")]
+    [InlineData("iif \"lo\" tcp dport 8081 accept")]
+    [InlineData("ip daddr 127.0.0.1 tcp dport 8081 counter accept")]
     public void ALoopbackRule_LetsTheServerReachItself(string rule) => NetworkFaults.Blocks(Rules(rule), 8081).Should().BeFalse();
 
     [Theory]

@@ -57,6 +57,6 @@ public sealed class SimUbuntuExtrasTests
         shell.Run("iptables -L").Error.Should().Contain("you must be root");
         shell.Run("sudo iptables -S").Output.Should().Be("-P INPUT ACCEPT\n-P FORWARD ACCEPT\n-P OUTPUT ACCEPT\n");
         shell.Run("sudo iptables -L -n").Output.Should().StartWith("Chain INPUT (policy ACCEPT)\ntarget     prot opt source               destination         \n\nChain FORWARD");
-        shell.Run("sudo iptables -A INPUT -j DROP").Error.Should().Contain("changed with nft");
+        shell.Run("sudo iptables -N mine").Error.Should().Contain("simulated server's iptables");
     }
 }
