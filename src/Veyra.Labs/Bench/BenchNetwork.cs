@@ -95,10 +95,10 @@ public sealed partial class SimBench
                 nic.Gateway, nic.Dns, false);
         }
         if (!cabled) return new(node, false, null, 0, null, [], true);
-        var at = _nodes.Where(n => BenchKind.IsMachine(n.Kind)).TakeWhile(n => n.Id != node).Count();
+        var host = _hosts.GetValueOrDefault(node, FirstHost);
         return GatewayOf(node) is { Net.Dhcp: true } way
-            ? new(node, true, Host(way.Net.Ip, 101 + at), 24, way.Net.Ip, [way.Net.Ip], true)
-            : new(node, true, $"169.254.{10 + at}.7", 16, null, [], true);
+            ? new(node, true, Host(way.Net.Ip, host), 24, way.Net.Ip, [way.Net.Ip], true)
+            : new(node, true, $"169.254.{host - FirstHost + 10}.7", 16, null, [], true);
     }
 
     private static string Host(string routerIp, int last) => routerIp[..(routerIp.LastIndexOf('.') + 1)] + last;

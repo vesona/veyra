@@ -35,6 +35,21 @@ public sealed class SimBenchTests
     }
 
     [Fact]
+    public void A_computer_keeps_its_address_when_another_machine_leaves_the_rack()
+    {
+        Rack();
+        static string Held(SimBench bench) => bench.Addresses().Single(a => a.Node == "laptop").Address!;
+        string before = Held(_bench);
+
+        _bench.Remove("web01").Should().BeTrue();
+
+        Held(_bench).Should().Be(before);
+        SimBench again = new();
+        again.Import(JsonSerializer.Deserialize<BenchState>(JsonSerializer.Serialize(_bench.Export()))!);
+        Held(again).Should().Be(before);
+    }
+
+    [Fact]
     public void Rocky_has_iptables_and_its_rules_count_beside_firewalld()
     {
         Rack();

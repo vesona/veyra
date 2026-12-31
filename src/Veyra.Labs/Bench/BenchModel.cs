@@ -31,9 +31,12 @@ public sealed record RouterRule(string From, string To, string Action);
 
 public sealed record RouterSettings(RouterNet[] Nets, RouterRule[] Rules, bool Internet = true);
 
-/// <summary>Everything in the rack, to save a setup or to go back to a mark.</summary>
+/// <summary>
+/// Everything in the rack, to save a setup or to go back to a mark. Hosts is the last number of the address that the
+/// router keeps for each machine. A setup saved without it gives them out again in the order of the rack.
+/// </summary>
 public sealed record BenchState(int Version, BenchNode[] Nodes, BenchCable[] Cables,
-    Dictionary<string, SwitchSettings> Switches, Dictionary<string, RouterSettings> Routers, Dictionary<string, SimState> Machines);
+    Dictionary<string, SwitchSettings> Switches, Dictionary<string, RouterSettings> Routers, Dictionary<string, SimState> Machines, Dictionary<string, int>? Hosts = null);
 
 /// <summary>One line of "On the wire". Result is one of the words in <see cref="BenchResult"/>.</summary>
 public sealed record BenchExchange(long Number, DateTime At, string From, string To, string What, string Result);

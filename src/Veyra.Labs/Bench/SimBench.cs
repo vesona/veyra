@@ -11,6 +11,7 @@ public sealed partial class SimBench
 {
     public const int Version = 1;
     public const int MostMachines = 4, SwitchPorts = 12, MostLines = 500;
+    private const int FirstHost = 101;
     public const string Password = "redhat-lab";
 
     private readonly Lock _gate = new();
@@ -22,6 +23,8 @@ public sealed partial class SimBench
     private readonly Dictionary<string, SimulatedLab> _machines = new(StringComparer.Ordinal);
     private readonly List<BenchExchange> _lines = [];
     private readonly Dictionary<string, string> _leases = new(StringComparer.Ordinal);
+    // The last number of the address the router keeps for each machine, so that it gets the same one again.
+    private readonly Dictionary<string, int> _hosts = new(StringComparer.Ordinal);
     private long _number;
 
     public SimBench(TimeProvider? clock = null) => _clock = clock;
@@ -67,11 +70,18 @@ public sealed partial class SimBench
             _nodes.Add(new(id, kind));
             if (kind == BenchKind.Switch) _switches[id] = new(NewSwitch(), NewSwitch());
             else if (kind == BenchKind.Router) _routers[id] = new([new("office", 1, "10.0.0.1", true)], [new("office", "Internet", "Allow")]);
-            else _machines[id] = NewMachine(id, kind);
+            else
+            {
+                _machines[id] = NewMachine(id, kind);
+                ReserveHost(id);
+            }
             Settle();
             return new(id, kind);
         }
     }
+
+    private void ReserveHost(string id) =>
+        _hosts[id] = Enumerable.Range(FirstHost, MostMachines).First(n => !_hosts.ContainsValue(n));
 
     private string FreeName(string kind)
     {
@@ -117,6 +127,7 @@ public sealed partial class SimBench
             _routers.Remove(id);
             _machines.Remove(id);
             _leases.Remove(id);
+            _hosts.Remove(id);
             Settle();
             return true;
         }
@@ -201,7 +212,7 @@ public sealed partial class SimBench
     {
         lock (_gate)
             return new(Version, [.. _nodes], [.. _cables], new(_switches), new(_routers),
-                _machines.ToDictionary(m => m.Key, m => m.Value.Machine.Export()));
+                _machines.ToDictionary(m => m.Key, m => m.Value.Machine.Export()), new(_hosts));
     }
 
     /// <summary>
@@ -223,6 +234,7 @@ public sealed partial class SimBench
             foreach (var (id, settings) in state.Routers) _routers[id] = settings;
             _machines.Clear();
             _leases.Clear();
+            _hosts.Clear();
             foreach (var (id, saved) in state.Machines)
             {
                 var lab = new SimulatedLab(_clock);
@@ -231,6 +243,9 @@ public sealed partial class SimBench
                 lab.Machine.Rename(id);
                 _machines[id] = lab;
             }
+            foreach (var node in _nodes.Where(n => _machines.ContainsKey(n.Id)))
+                if (state.Hosts is not null && state.Hosts.TryGetValue(node.Id, out var host)) _hosts[node.Id] = host;
+                else ReserveHost(node.Id);
             foreach (var node in _machines.Keys)
                 if (AddressOf(node) is { Dhcp: true, Gateway: not null, Address: { } held }) _leases[node] = held;
         }
