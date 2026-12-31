@@ -267,8 +267,9 @@ public static partial class RhcsaCatalog
                 f=$(mktemp) && printf "%s\n" student absent1 root studen home > $f && test -x /usr/local/bin/check-users && o=$(/usr/local/bin/check-users $f); rm -f $f; test "$o" = "$(printf "%s\n" "student: present" "absent1: missing" "root: present" "studen: missing" "home: missing")"
                 """,
             // Two accounts more, of which one only has "bash" in its description, and the name of the host is not written into the script.
+            // Run from /tmp, as a learner may run it from any folder: the report must still land in /root.
             SysReport => """
-                { userdel -r extra1; userdel -r extra2; } 2>/dev/null; test -x /usr/local/bin/sysreport && ! grep -q "host: $(hostname)" /usr/local/bin/sysreport && useradd -s /bin/bash extra1 && useradd -s /sbin/nologin -c bash extra2 && echo x > /etc/extra1.conf && { echo old report > /root/sysreport.txt; /usr/local/bin/sysreport >/dev/null; want=$(printf "%s\n" "host: $(hostname)" "shells: $(grep -c "bash$" /etc/passwd)" "confs: $(find /etc -maxdepth 1 -name "*.conf" ! -type d | wc -l)"); got=$(cat /root/sysreport.txt); userdel -r extra1; userdel -r extra2; rm -f /etc/extra1.conf; test "$got" = "$want"; }
+                { userdel -r extra1; userdel -r extra2; } 2>/dev/null; test -x /usr/local/bin/sysreport && ! grep -q "host: $(hostname)" /usr/local/bin/sysreport && useradd -s /bin/bash extra1 && useradd -s /sbin/nologin -c bash extra2 && echo x > /etc/extra1.conf && { echo old report > /root/sysreport.txt; ( cd /tmp && /usr/local/bin/sysreport >/dev/null ); want=$(printf "%s\n" "host: $(hostname)" "shells: $(grep -c "bash$" /etc/passwd)" "confs: $(find /etc -maxdepth 1 -name "*.conf" ! -type d | wc -l)"); got=$(cat /root/sysreport.txt); userdel -r extra1; userdel -r extra2; rm -f /etc/extra1.conf; test "$got" = "$want"; }
                 """,
             _ => null,
         };
