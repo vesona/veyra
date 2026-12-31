@@ -34,6 +34,25 @@ public sealed class SimBenchTests
         }
     }
 
+    [Fact]
+    public void A_bench_machine_goes_by_its_own_name_everywhere()
+    {
+        Rack();
+
+        Run("files01", "hostname; cat /etc/hosts; sudo journalctl --no-pager; sudo journalctl --no-pager -u NetworkManager")
+            .Should().Contain(" files01 systemd[1]").And.NotContain("servera").And.NotContain("serverb");
+    }
+
+    [Fact]
+    public void Docker_run_names_the_new_container_after_the_download()
+    {
+        Rack();
+
+        SimCommands.Result said = new SimCommands(_bench.Machine("web01")!.Machine) { Interactive = true }.Run("sudo docker run -d nginx");
+
+        said.Mixed.Should().StartWith("Unable to find image").And.EndWith(said.Output);
+    }
+
     private void SetPort(int port, int vlan, string mode = "access", bool up = true)
     {
         SwitchSettings settings = _bench.Switch("switch1")!;

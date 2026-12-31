@@ -187,7 +187,7 @@ public sealed partial class SimCommands
         // Written the short way, the image is named the way it was asked for.
         c.Image = name;
         if (CreateContainer(c, image, entrypoint, args.Skip(at + 1).ToList()) is { } trouble) return said.Length > 0 ? new Result("", 125, $"{said}docker: Error response from daemon: {trouble}\n\nRun 'docker run --help' for more information\n") : RunError("Error response from daemon: " + trouble);
-        if (verb == "create") return new Result(c.Id + "\n", 0, said);
+        if (verb == "create") return new Result(c.Id + "\n", 0, said) { Mixed = said + c.Id + "\n" };
         if (!detach && input && terminal && TypedHere && c.Command is [var shell] && IsShell(shell) && ImageHas(c, shell))
         {
             (c.Status, c.Started, c.Serves) = ("running", machine.Now, "sleep infinity");
@@ -199,7 +199,8 @@ public sealed partial class SimCommands
         if (detach)
         {
             if (remove && !c.Running) RemoveContainer(c, volumes: true);
-            return new Result(c.Id + "\n", 0, said);
+            // The download is told first and the id last, though the two go to different streams.
+            return new Result(c.Id + "\n", 0, said) { Mixed = said + c.Id + "\n" };
         }
         if (c.Running || c.Status == "restarting")
         {
