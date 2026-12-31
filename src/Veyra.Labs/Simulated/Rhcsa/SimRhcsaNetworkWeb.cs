@@ -147,11 +147,14 @@ public sealed partial class SimCommands
         // What -v tells about the way there goes to the error side, as curl's does.
         var trying = verbose ? $"*   Trying {found.Address}:{uri.Port}...\n" : "";
         Result Refused() => new("", 7, (verbose ? $"{trying}* connect to {found.Address} port {uri.Port} failed: Connection refused\n" : "") + no + "\n");
-        if (server is null || !server.Listens("httpd", uri.Port)) return Refused();
+        if (server is null) return Refused();
+        // Apache, or else a folder served by python. One bound to the loopback address is heard by this machine only.
+        var folder = server.Listens("httpd", uri.Port) ? null : server.FolderServer(uri.Port) is { } one && (self || !one.Server.Address.StartsWith("127.", StringComparison.Ordinal)) ? one : ((string Unit, SimMachine.WebServer Server)?)null;
+        if (folder is null && !server.Listens("httpd", uri.Port)) return Refused();
         if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
-        var (status, body) = server.HttpPage(uri.AbsolutePath);
-        server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
-        string[] headers = [$"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}", "Server: Apache/2.4.63 (Rocky Linux)",
+        var (status, body) = folder is { } served ? server.FolderPage(served.Unit, served.Server, uri.AbsolutePath) : server.HttpPage(uri.AbsolutePath);
+        if (folder is null) server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
+        string[] headers = [$"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}", folder is null ? "Server: Apache/2.4.63 (Rocky Linux)" : "Server: SimpleHTTP/0.6 Python/3.12.16",
             $"Content-Length: {body.Length}", "Content-Type: text/html; charset=UTF-8", ""];
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
             + $"> Host: {uri.Authority}\n> User-Agent: curl/8.12.1\n> Accept: */*\n> \n"
@@ -179,6 +182,8 @@ public sealed partial class SimCommands
             foreach (var port in machine.PortsOf(unit))
                 said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"{name}\",pid={MainProcessOf(unit + ".service")?.Pid ?? 800 + port % 97},fd=4))" : "")}\n");
         }
+        foreach (var (unit, web) in machine.FolderServers())
+            said.Append($"LISTEN 0      {5,-6} {web.Address,18}:{web.Port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"python3\",pid={machine.Procs().FirstOrDefault(p => p.Unit == unit)?.Pid},fd=3))" : "")}\n");
         return new Result(said.ToString());
     }
 }

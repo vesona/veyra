@@ -178,6 +178,11 @@ public sealed partial class SimMachine
         // "nice -n 10 PROGRAM" makes way for the program itself, which then has that niceness.
         if (words is ["nice" or "/usr/bin/nice" or "/bin/nice", "-n", var added, _, ..] && int.TryParse(added, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var more))
             (nice, words) = (nice + more, words[3..]);
+        if (!oneshot && Files.ContainsKey(UnitFolder + unit) && FolderServerOf(unit) is { } web)
+        {
+            ServeFolder(unit, user, nice, words, web);
+            return null;
+        }
         if (!oneshot && Shape(words, "/").Stays)
         {
             var started = Spawn(words, user, nice, unit);
