@@ -1,3 +1,4 @@
+using System;
 using AwesomeAssertions;
 using Veyra.Labs.Environments;
 using Veyra.Labs.Simulated;
@@ -10,7 +11,14 @@ namespace Veyra.Tests.Labs;
 [Trait("Speed", "Fast")]
 public sealed class SimUbuntuAdminGapTests
 {
-    private readonly SimMachine _machine = new();
+    /// <summary>A day in the middle of a month: on the last one, "daily" and "monthly" both mean tomorrow.</summary>
+    private sealed class MidMonth : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2027, 3, 8, 14, 30, 5, TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    private readonly SimMachine _machine = new(new MidMonth());
     private readonly SimCommands _shell;
 
     public SimUbuntuAdminGapTests() => _shell = new SimCommands(_machine) { Interactive = false };
