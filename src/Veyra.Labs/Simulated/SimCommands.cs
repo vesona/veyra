@@ -12,7 +12,7 @@ public sealed partial class SimCommands(SimMachine start)
 
     public static readonly string[] Names =
     [
-        "cat", "cd", "yes", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
+        "cat", "cd", "iptables", "timedatectl", "yes", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
@@ -31,7 +31,7 @@ public sealed partial class SimCommands(SimMachine start)
     private static string[] ListPracticeServerCommands() => [.. AllNames.Concat(PracticeServerNames).Except(UbuntuOnlyNames).Distinct().Order(StringComparer.Ordinal)];
 
     // What Ubuntu has and Rocky Linux, and so the practice server, has not.
-    private static readonly string[] UbuntuOnlyNames = ["apt", "apt-get", "dpkg", "ufw", "netplan", "addgroup", "delgroup", "deluser"];
+    private static readonly string[] UbuntuOnlyNames = ["apt", "apt-get", "dpkg", "iptables", "ufw", "netplan", "addgroup", "delgroup", "deluser"];
 
     /// <summary>Every command one server has, in order.</summary>
     internal static string[] CommandsOn(SimMachine machine) => (machine.IsRhcsa ? PracticeServerCommands : UbuntuCommands).Value;
@@ -467,9 +467,9 @@ public sealed partial class SimCommands(SimMachine start)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join",
+        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "jobs", "join",
         "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
-        "systemd-analyze", "tcpdump", "time", "timedatectl", "tracepath", "watch", "whereis", "zip", "unzip",
+        "systemd-analyze", "tcpdump", "time", "tracepath", "watch", "whereis", "zip", "unzip",
     };
 
     // ---- paths, reading and writing ----------------------------------------------------------

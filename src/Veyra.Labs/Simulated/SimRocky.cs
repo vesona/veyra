@@ -162,7 +162,7 @@ public sealed partial class SimCommands
             + "  nmcli          the network connection and its zone\n  systemctl      httpd and firewalld\n"
             + "  ss, curl, ip   what is listening, what answers, addresses\n  getenforce     whether SELinux is enforcing\n"
             + "  sudo, cat, ls, grep, nano and the other everyday commands\n"),
-        "ufw" or "nft" or "apt" or "apt-get" or "dpkg" => Fail($"bash: {command}: command not found", 127),
+        "ufw" or "nft" or "iptables" or "apt" or "apt-get" or "dpkg" => Fail($"bash: {command}: command not found", 127),
         _ => null,
     };
 

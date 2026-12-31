@@ -47,6 +47,8 @@ public sealed partial class SimCommands
     private Result? SystemTools(string command, List<string> args, string stdin, string user) => command switch
     {
         "uptime" => Uptime(args),
+        "timedatectl" => UbuntuTimedatectl(args),
+        "iptables" => Iptables(args, user),
         "last" or "lastb" => Last(command, args, user),
         "ps" => Ps(args, user),
         "free" => Free(args),
