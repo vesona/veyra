@@ -410,6 +410,8 @@ public sealed partial class SimTerminal : ITerminalSession
         private readonly List<StringBuilder> _lines;
         private int _row, _column, _top;
         private bool _dirty, _confirmExit;
+        // nano asks for the file name after ^O. It is saved already, so the Enter that answers adds no line.
+        private bool _naming;
         private string _status = "";
 
         // Where saving writes, when it is not simply the file.
@@ -432,11 +434,15 @@ public sealed partial class SimTerminal : ITerminalSession
                 Draw();
                 return;
             }
+            var naming = _naming;
+            _naming = false;
+            if (naming && key is "\r" or "\n") { Draw(); return; }
             _status = "";
             switch (key)
             {
                 case "\x18": if (!_dirty) { Leave(); return; } _confirmExit = true; break;
-                case "\x0f" or "\x13": Save(); break;
+                case "\x0f": _naming = Save(); break;
+                case "\x13": Save(); break;
                 case "\x1b[A": _row = Math.Max(0, _row - 1); break;
                 case "\x1b[B": _row = Math.Min(_lines.Count - 1, _row + 1); break;
                 case "\x1b[D":

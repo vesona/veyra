@@ -75,6 +75,19 @@ public sealed class SimEverydayToolsTests
     }
 
     [Fact]
+    public void Nano_saves_with_ctrl_o_and_enter_as_the_real_one_does()
+    {
+        SimMachine machine = new();
+        SimTerminal terminal = new(machine, 120, 30, _ => { }, () => { });
+
+        terminal.Write("nano hello.txt\r");
+        terminal.Write("hi\x0f\r\x18");
+        terminal.Write("cp hello.txt copy.txt\r");
+
+        machine.Files["/home/student/copy.txt"].Content.Should().Be("hi\n");
+    }
+
+    [Fact]
     public void Crontab_e_saves_what_was_typed_in_the_editor()
     {
         SimMachine machine = new();
