@@ -48,7 +48,8 @@ public sealed partial class SimCommands
         if (Source(line).StartsWith("sudo[", StringComparison.Ordinal))
             return message.Contains(" : user NOT in sudoers ; ", StringComparison.Ordinal) || message.Contains(" : command not allowed ; ", StringComparison.Ordinal) ? 1 : 5;
         if (!Source(line).StartsWith("systemd", StringComparison.Ordinal)) return 6;
-        return message.StartsWith("Failed to ", StringComparison.Ordinal) || message.Contains(": Failed to ", StringComparison.Ordinal) ? 3
+        return message.StartsWith("Failed to ", StringComparison.Ordinal) || message.Contains(": Failed to ", StringComparison.Ordinal) || message.StartsWith("Timed out waiting for device", StringComparison.Ordinal) ? 3
+            : message.StartsWith("Dependency failed for", StringComparison.Ordinal) ? 4
             : message.Contains(": Failed with result", StringComparison.Ordinal) ? 4
             : message.Contains("Main process exited", StringComparison.Ordinal) ? 5 : 6;
     }
@@ -136,6 +137,7 @@ public sealed partial class SimCommands
                     if (value is null || When(value) is not { } moment) return Fail($"Failed to parse timestamp: {value}");
                     if (option == "--since") since = moment; else until = moment;
                 }
+                else if (option == "--disk-usage") return new Result($"Archived and active journals take up {Math.Max(8, machine.Journal.Sum(l => l.Length) / 1_000_000 + 8)}.0M in the file system.\n");
                 else if (option == "--reverse") reverse = true;
                 else if (option == "--follow") follow = true;
                 else if (option == "--dmesg") kernel = true;

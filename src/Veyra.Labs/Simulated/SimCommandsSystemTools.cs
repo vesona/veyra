@@ -10,15 +10,44 @@ public sealed partial class SimCommands
     private static readonly string[] SystemNames =
     [
         "date", "dmesg", "env", "free", "kill", "lsblk", "lsof", "man", "mount", "pgrep", "pidof", "pkill", "printenv", "ps",
-        "top", "uname", "uptime", "w", "which", "who",
+        "top", "uname", "uptime", "w", "which", "who", "last", "lastb",
     ];
 
     private const string Kernel = "6.8.0-45-generic";
     private static readonly TimeSpan UpFor = new(3, 4, 12, 0);
 
+    // Who signed in ("last"), or who was turned away ("lastb", which needs root), newest first, from the journal.
+    private Result Last(string command, List<string> args, string user)
+    {
+        var turnedAway = command == "lastb";
+        if (turnedAway && user != "root") return Fail("lastb: cannot open /var/log/btmp: Permission denied");
+        var named = args.Where((a, i) => !a.StartsWith('-') && !(i > 0 && args[i - 1] == "-n")).ToList();
+        var lines = new List<string>();
+        var sshd = turnedAway ? "Failed password for " : "Accepted ";
+        foreach (var line in Enumerable.Reverse(machine.Journal))
+        {
+            var said = line.IndexOf(": " + sshd, StringComparison.Ordinal);
+            if (said < 0 || !line.Contains(" sshd", StringComparison.Ordinal)) continue;
+            var words = line[(said + 2)..].Split(' ');
+            var (at, from) = (Array.IndexOf(words, "for"), Array.IndexOf(words, "from"));
+            if (at < 0 || from <= at + 1 || from + 1 >= words.Length) continue;
+            lines.Add($"{words[from - 1],-8} ssh:notty    {words[from + 1],-16} {line[..12]}");
+        }
+        if (!turnedAway)
+        {
+            lines.Insert(0, $"{SimMachine.Learner,-8} pts/0        {"10.0.2.2",-16} {Stamp(LoggedIn, "ddd MMM d HH:mm")}   still logged in");
+            lines.Add($"reboot   system boot  {Kernel,-16} {Stamp(machine.Now - UpFor, "ddd MMM d HH:mm")}   still running");
+        }
+        if (named.Count > 0) lines.RemoveAll(l => !named.Contains(l.Split(' ')[0]));
+        var most = args.IndexOf("-n") is >= 0 and var n && n + 1 < args.Count && int.TryParse(args[n + 1], out var asked) ? asked : int.MaxValue;
+        var shown = string.Concat(lines.Take(most).Select(l => l + "\n"));
+        return new Result($"{shown}\n{(turnedAway ? "btmp" : "wtmp")} begins {Stamp(machine.Now - UpFor, "ddd MMM d HH:mm:ss yyyy")}\n");
+    }
+
     private Result? SystemTools(string command, List<string> args, string stdin, string user) => command switch
     {
         "uptime" => Uptime(args),
+        "last" or "lastb" => Last(command, args, user),
         "ps" => Ps(args, user),
         "free" => Free(args),
         "uname" => Uname(args),

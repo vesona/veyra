@@ -1,3 +1,4 @@
+using Veyra.Labs.Environments;
 using AwesomeAssertions;
 using Veyra.Labs.Simulated;
 using Xunit;
@@ -75,5 +76,36 @@ public sealed class SimLikeLinuxTests
     public void NumbersAreWrittenAsTheRealToolsWriteThem(string line, string expected)
     {
         Shell().Run(line).Output.Should().Be(expected);
+    }
+
+    // Real XFS: an empty folder is 6 bytes, a name adds 8 and its length, and such a folder counts no block.
+    [Fact]
+    public void Ls_ShowsSmallFolderSizesOnThePracticeServer()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(lab.Machine) { Interactive = false };
+        shell.Run("mkdir /home/student/d /home/student/d/empty");
+        shell.Run("mkdir /home/student/d/one && touch /home/student/d/one/21-cloudinit.conf");
+
+        shell.Run("stat -c %s /home/student/d/empty /home/student/d/one").Output.Should().StartWith("6\n");
+        shell.Run("stat -c %s /home/student/d/one").Output.Should().Be("31\n");
+        shell.Run("ls -l /home/student/d").Output.Should().StartWith("total 0\n");
+    }
+
+    [Fact]
+    public void Ls_SaysWhatItCannotFindFirst()
+    {
+        SimCommands.Result result = Shell().Run("ls /etc/hosts /nothing");
+
+        result.Mixed.Should().Be("ls: cannot access '/nothing': No such file or directory\n/etc/hosts\n");
+    }
+
+    [Fact]
+    public void Last_ShowsWhoSignedIn_AndLastbNeedsRoot()
+    {
+        Shell().Run("last").Output.Should().Contain("still logged in").And.Contain("wtmp begins");
+        Shell().Run("lastb").Code.Should().Be(1);
+        Shell().Run("sudo lastb").Output.Should().Contain("btmp begins");
     }
 }

@@ -13,6 +13,21 @@ public sealed partial class SimCommands
         : machine.LeftoverFillsDisk && ReferenceEquals(machine.Files[BackupJob.Leftover], file) ? 2 * 1024 * 1024 - 4096
         : file.Size > 0 ? file.Size : Encoding.UTF8.GetByteCount(file.Content);
 
+    // XFS keeps a small folder's names in the inode: 6 bytes, then 8 more than its length for each name, and no block of
+    // its own. A folder with more than fits there takes a block, and shows 4096 like a folder on ext4.
+    private const int MostInInode = 330;
+
+    private long LengthOf(string path, SimFile file)
+    {
+        if (file.Link is not null || !file.IsDirectory || !machine.IsRhcsa || !machine.OnXfs(path)) return Bytes(file);
+        var inInode = 6L + Children(path).Sum(child => 8L + Encoding.UTF8.GetByteCount(child[(child.LastIndexOf('/') + 1)..]));
+        return inInode <= MostInInode ? inInode : 4096;
+    }
+
+    /// <summary>The kibibytes "ls -l" counts for one entry in its total.</summary>
+    private long BlocksOf(string path, SimFile file) =>
+        file.Link is not null ? 0 : !file.IsDirectory ? (Bytes(file) + 4095) / 4096 * 4 : LengthOf(path, file) < 4096 ? 0 : 4;
+
     private static string Human(long bytes) =>
         bytes < 1024 ? bytes.ToString(CultureInfo.InvariantCulture)
         : bytes < 10 * 1024 ? (Math.Ceiling(bytes / 102.4) / 10).ToString("0.0", CultureInfo.InvariantCulture) + "K"
@@ -128,7 +143,8 @@ public sealed partial class SimCommands
                 if (child is not ("." or "..") && machine.Files[at] is { IsDirectory: true, Link: null })
                     waiting.Push((name.TrimEnd('/') + "/" + child, at));
         }
-        return new Result(text.ToString(), code, errors.ToString());
+        // What ls cannot find, it says before it lists what it can.
+        return new Result(text.ToString(), code, errors.ToString()) { Mixed = errors.Length > 0 ? errors.ToString() + text : null };
     }
 
     /// <summary>Why a link cannot be followed to the end, or why a name with "/" behind it is no folder. Null when all is well.</summary>
@@ -169,8 +185,8 @@ public sealed partial class SimCommands
         var text = new StringBuilder();
         var rows = entries.Select(e => (e.Name, e.Path, File: machine.Files[e.Path])).ToList();
         if (total)
-            text.Append($"total {rows.Sum(r => r.File.Link is not null ? 0 : r.File.IsDirectory ? 4 : (Bytes(r.File) + 4095) / 4096 * 4)}\n");
-        var sizes = rows.Select(r => has('h') ? Human(Bytes(r.File)) : Bytes(r.File).ToString(CultureInfo.InvariantCulture)).ToList();
+            text.Append($"total {rows.Sum(r => BlocksOf(r.Path, r.File))}\n");
+        var sizes = rows.Select(r => LengthOf(r.Path, r.File)).Select(bytes => has('h') ? Human(bytes) : bytes.ToString(CultureInfo.InvariantCulture)).ToList();
         var width = sizes.Select(s => s.Length).DefaultIfEmpty(1).Max();
         Func<DateTime, string> time = _lsTime is null ? Stamp : at => TimeText(_lsTime, new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Unspecified), machine.LocalZone.GetUtcOffset(DateTime.SpecifyKind(at, DateTimeKind.Unspecified))), false);
         // -n shows the numbers of the owner and the group.

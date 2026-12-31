@@ -463,7 +463,7 @@ public sealed partial class SimCommands(SimMachine start)
 
     private static readonly HashSet<string> NotSimulated = new(StringComparer.Ordinal)
     {
-        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join", "last",
+        "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join",
         "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
         "systemd-analyze", "tcpdump", "time", "timedatectl", "tracepath", "watch", "whereis", "yes", "zip", "unzip",
     };

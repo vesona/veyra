@@ -135,7 +135,6 @@ public sealed class SimDiskTests
     [Theory]
     [InlineData("du /nowhere", "du: cannot access '/nowhere': No such file or directory\n")]
     [InlineData("du -z /tmp", "du: invalid option -- 'z'\nTry 'du --help' for more information.\n")]
-    [InlineData("du --inodes /tmp", "du: the simulated server does not have the option '--inodes'\nTry 'du --help' for more information.\n")]
     [InlineData("du -sa /tmp", "du: cannot both summarize and show all entries\nTry 'du --help' for more information.\n")]
     public void Du_SaysWhatIsWrong(string line, string error)
     {

@@ -176,7 +176,7 @@ public sealed partial class SimCommands
     /// <summary>du with -s -a -h -k -m -b -c -x, --apparent-size and -d N.</summary>
     private Result Du(List<string> args, string user)
     {
-        bool summary = false, all = false, human = false, total = false, oneSystem = false, apparent = false;
+        bool summary = false, all = false, human = false, total = false, oneSystem = false, apparent = false, inodes = false;
         var unit = 1024L;
         int? depth = null;
         var names = new List<string>();
@@ -192,6 +192,7 @@ public sealed partial class SimCommands
                 else if (a == "--total") total = true;
                 else if (a == "--one-file-system") oneSystem = true;
                 else if (a == "--apparent-size") apparent = true;
+                else if (a == "--inodes") inodes = true;
                 else if (a == "--bytes") (apparent, unit, human) = (true, 1, false);
                 else if (a.StartsWith("--max-depth=", StringComparison.Ordinal))
                 {
@@ -233,12 +234,12 @@ public sealed partial class SimCommands
         var output = new StringBuilder();
         var errors = new StringBuilder();
         var sum = 0L;
-        string Line(long bytes, string name) => $"{(human ? DuHuman(bytes) : ((bytes + unit - 1) / unit).ToString(CultureInfo.InvariantCulture))}\t{name}\n";
+        string Line(long bytes, string name) => $"{(inodes ? bytes.ToString(CultureInfo.InvariantCulture) : human ? DuHuman(bytes) : ((bytes + unit - 1) / unit).ToString(CultureInfo.InvariantCulture))}\t{name}\n";
 
         long Walk(string path, string shown, int level, string system)
         {
             var file = machine.Files[path];
-            var size = apparent ? file.IsDirectory ? 4096 : Bytes(file) : Allocated(path, file);
+            var size = inodes ? 1 : apparent ? file.IsDirectory ? 4096 : Bytes(file) : Allocated(path, file);
             if (file.IsDirectory && file.Link is null)
             {
                 if (!machine.Allows(file, user, 4) || !machine.Allows(file, user, 1))

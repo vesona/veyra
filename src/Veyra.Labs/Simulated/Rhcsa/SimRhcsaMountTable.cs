@@ -82,6 +82,15 @@ public sealed partial class SimMachine
     /// Whether a path lies on a spare disk's filesystem or on a share that is mounted with this option, such as "ro" or "noexec".
     /// It is asked for every file that is written, so it looks at nothing else.
     /// </summary>
+    /// <summary>Whether a folder is on XFS, the practice server's own file system, and not on memory or another kind.</summary>
+    internal bool OnXfs(string path)
+    {
+        if (path.Split('/', 3) is [_, "dev" or "run" or "proc" or "sys", ..] || ShareAt(path) is not null) return false;
+        if (Files.GetValueOrDefault(Mounts) is not { Content.Length: > 0 }) return true;
+        var holds = Mounted().Where(m => path == m.Folder || path.StartsWith(m.Folder + "/", StringComparison.Ordinal)).OrderByDescending(m => m.Folder.Length).FirstOrDefault();
+        return holds.Folder is null || holds.Type == "xfs";
+    }
+
     internal bool MountedWith(string path, string option)
     {
         if (option == "ro" && RootIsReadOnly && !(path.StartsWith("/run/", StringComparison.Ordinal) || path.StartsWith("/dev/", StringComparison.Ordinal))) return true;
