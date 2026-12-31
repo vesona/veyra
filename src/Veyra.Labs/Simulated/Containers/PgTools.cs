@@ -16,7 +16,7 @@ public sealed partial class SimCommands
     private const string PgSocket = "/var/run/postgresql/.s.PGSQL.5432";
 
     /// <summary>An open connection, or why there is none.</summary>
-    private sealed record DatabaseLink(PgCluster? Cluster, string Path, string? Problem);
+    private sealed record DatabaseLink(PgCluster? Cluster, string Path, string? Problem, SimCommands? Keeper = null);
 
     // Databases that are setting themselves up for the first time while the command that started them still runs.
     private readonly HashSet<string> _warmingUp = new(StringComparer.Ordinal);
@@ -126,10 +126,29 @@ public sealed partial class SimCommands
     {
         var local = to.Host.Length == 0 || to.Host.StartsWith('/') || to.Host is "localhost" or "127.0.0.1";
         var socket = local && to.Host is not ("localhost" or "127.0.0.1");
+        // A machine of the open bench asks over its cables, and its own published ports answer on localhost.
+        if (from is null && machine.Wire is not null && BenchDatabase(to) is { } over) return over;
         var c = local ? from : from is null ? null : PeerNamed(from, to.Host);
         if (c is null && !local) return (null, $"could not translate host name \"{to.Host}\" to address: Name or service not known", false);
         var where = socket ? $"connection to server on socket \"{PgSocket}\" failed: " : $"connection to server at \"{(local ? "127.0.0.1" : AddressOf(c!))}\", port {to.Port} failed: ";
-        if (c is null || !c.Running || c.Serves != "postgres" || to.Port != 5432 || _warmingUp.Contains(c.Id) || !machine.Files.TryGetValue(ClusterPath(c), out var file))
+        if (c is null || to.Port != 5432)
+            return (null, where + (socket ? "No such file or directory\n\tIs the server running locally and accepting connections on that socket?" : "Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?"), true);
+        return Admit(c, to, where, local, socket);
+    }
+
+    // The container that answers on a published port of this server.
+    private Container? PublishedDatabase(int port)
+    {
+        if (machine.Files.ContainsKey(DockerDown)) return null;
+        Settle();
+        return Containers().Where(c => c.Running && c.Serves == "postgres")
+            .FirstOrDefault(c => c.Networks.Contains("host") && port == 5432 || c.Ports.Exists(p => p.Outside == port && p.Inside == 5432));
+    }
+
+    // Whether the database in this container lets the connection in.
+    private (DatabaseLink? Link, string? Problem, bool Resolved) Admit(Container c, DatabaseAddress to, string where, bool local, bool socket = false)
+    {
+        if (!c.Running || c.Serves != "postgres" || _warmingUp.Contains(c.Id) || !machine.Files.TryGetValue(ClusterPath(c), out var file))
             return (null, where + (socket ? "No such file or directory\n\tIs the server running locally and accepting connections on that socket?" : "Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?"), true);
         var cluster = PgCluster.Read(file.Content);
         string? refused = null;
@@ -146,7 +165,8 @@ public sealed partial class SimCommands
 
     private void SaveCluster(DatabaseLink link)
     {
-        if (machine.Files.TryGetValue(link.Path, out var file)) (file.Content, file.Modified) = (link.Cluster!.Write(), machine.Now);
+        var on = (link.Keeper ?? this).machine;
+        if (on.Files.TryGetValue(link.Path, out var file)) (file.Content, file.Modified) = (link.Cluster!.Write(), on.Now);
     }
 
     // ---- psql and its companions -------------------------------------------------------------
@@ -154,7 +174,7 @@ public sealed partial class SimCommands
     private Result PostgresTool(string tool, List<string> args, string stdin, string user)
     {
         string? host = Setting("PGHOST"), port = Setting("PGPORT"), name = null, role = null, file = null, output = null, format = "p";
-        var password = Setting("PGPASSWORD") ?? "";
+        var password = Setting("PGPASSWORD") ?? _databasePassword ?? "";
         bool clean = false, ifExists = false, create = false, noOwner = false, once = false, stop = false, quiet = false, bare = false, unaligned = false, dataOnly = false, schemaOnly = false, force = false;
         var commands = new List<string>();
         var words = new List<string>();
@@ -206,7 +226,7 @@ public sealed partial class SimCommands
                 case "force" when tool == "dropdb": force = true; break;
                 case "maintenance-db": break;
                 case "if-exists-db": break;
-                case "V" or "version": return new Result($"{tool} (PostgreSQL) {PgVersion(machine.Inside!.Image)}\n");
+                case "V" or "version": return new Result($"{tool} (PostgreSQL) {(machine.Inside is { } at ? PgVersion(at.Image) : BenchPostgresVersion)}\n");
                 case "X" or "w" or "W" or "x" or "no-psqlrc" or "no-password" or "no-privileges" or "no-acl" or "v" or "verbose" or "i" or "O" or "owner" or "T" or "E" or "e" or "echo" or "l" or "Z" or "j" or "jobs" or "timeout" or "n" or "b" or "large-objects": break;
                 default: return Fail($"{tool}: {(word.StartsWith("--", StringComparison.Ordinal) ? $"unrecognized option '{word}'" : $"invalid option -- '{option}'")}\n{tool}: hint: Try \"{tool} --help\" for more information.");
             }
@@ -226,10 +246,12 @@ public sealed partial class SimCommands
         role ??= user;
         host ??= "";
         var number = int.TryParse(port, out var asked) ? asked : 5432;
-        var own = machine.Inside!.Container;
+        var own = machine.Inside?.Container;
+        // On a bench machine there is no container around the command, and the machine itself looks up the database.
+        var server = Server ?? this;
         if (tool == "pg_isready")
         {
-            var (_, trouble, resolved) = Server!.ReachDatabase(own, new(host, number, name ?? role, role, "x"));
+            var (_, trouble, resolved) = server.ReachDatabase(own, new(host, number, name ?? role, role, "x"));
             var answers = trouble is null || trouble.Contains("FATAL", StringComparison.Ordinal);
             return new Result(quiet ? "" : $"{(host.Length == 0 ? "/var/run/postgresql" : host)}:{number} - {(answers ? "accepting connections" : "no response")}\n", answers ? 0 : 2);
         }
@@ -247,11 +269,11 @@ public sealed partial class SimCommands
             archive = text;
         }
         var target = new DatabaseAddress(host, number, tool is "createdb" or "dropdb" || tool == "pg_restore" && create && name is null ? "postgres" : name ?? Setting("PGDATABASE") ?? role, role, password);
-        var (link, problem, _) = Server!.ReachDatabase(own, target);
+        var (link, problem, _) = server.ReachDatabase(own, target);
         if (link is null)
         {
             // With a name, libpq shows the name and the address it stands for.
-            if (host.Length > 0 && host != "localhost" && problem!.Contains(" at \"", StringComparison.Ordinal) && Server.PeerNamed(own!, host) is { } peer) problem = problem.Replace($"at \"{Server.AddressOf(peer)}\"", $"at \"{host}\" ({Server.AddressOf(peer)})");
+            if (host.Length > 0 && host != "localhost" && problem!.Contains(" at \"", StringComparison.Ordinal) && (own is null ? null : server.PeerNamed(own, host)) is { } peer) problem = problem.Replace($"at \"{server.AddressOf(peer)}\"", $"at \"{host}\" ({server.AddressOf(peer)})");
             else if (host == "localhost") problem = problem!.Replace("at \"127.0.0.1\"", "at \"localhost\" (127.0.0.1)");
             return Fail($"{tool}: error: {problem}", tool == "psql" ? 2 : 1);
         }
@@ -263,12 +285,12 @@ public sealed partial class SimCommands
                 if (which is null) return Fail("dropdb: error: missing required argument database name\ndropdb: hint: Try \"dropdb --help\" for more information.");
                 var ran = cluster.Run("postgres", $"{(tool == "createdb" ? "CREATE" : ifExists ? "DROP" : "DROP")} DATABASE {(ifExists ? "IF EXISTS " : "")}\"{which}\"{(force ? " WITH (FORCE)" : "")}", role);
                 if (ran.Error is not null) return Fail($"{tool}: error: database {(tool == "createdb" ? "creation" : "removal")} failed: ERROR:  {ran.Error}");
-                Server.SaveCluster(link);
+                server.SaveCluster(link);
                 return new Result("", 0, ran.Notice);
             case "pg_dump":
                 if (format is not ("p" or "c")) return Fail("pg_dump: the simulated server has the formats plain and custom");
                 var key = SimMachine.Sha256($"{machine.Now.Ticks}")[..32];
-                var version = PgVersion(machine.Inside.Image);
+                var version = (machine.Inside is { } boxed ? PgVersion(boxed.Image) : BenchPostgresVersion);
                 var dump = PgCluster.Dump(cluster.Database(target.Name)!, version, key, clean && format == "p", ifExists, create, !noOwner, !dataOnly, !schemaOnly);
                 if (format == "c") dump = PgArchive + dump + PgArchiveEnd;
                 if (output is null) return new Result(dump);
@@ -276,7 +298,8 @@ public sealed partial class SimCommands
             case "pg_restore":
                 return Restore(link, target, archive![PgArchive.Length..^PgArchiveEnd.Length], clean, ifExists, create, noOwner, once, stop, output, user);
         }
-        var session = new PgSession(cluster, target.Name, role) { StopOnError = stop, Quiet = quiet, Bare = bare, Unaligned = unaligned, Version = PgVersion(machine.Inside.Image) };
+        var session = new PgSession(cluster, target.Name, role) { StopOnError = stop, Quiet = quiet, Bare = bare, Unaligned = unaligned, Version = (machine.Inside is { } spot ? PgVersion(spot.Image) : BenchPostgresVersion) };
+        if (machine.Inside is null && tool == "psql" && commands.Count == 0 && file is null && stdin.Length == 0 && CanAsk) return OpenBenchPsql(link, target.Name, role);
         Result said;
         if (commands.Count > 0)
         {
@@ -299,7 +322,7 @@ public sealed partial class SimCommands
             said = session.Script(text, file is null or "-" ? "" : $"psql:{file}");
             if (once && (said.Code != 0 || said.Error.Contains("ERROR:", StringComparison.Ordinal))) cluster.TakeFrom(PgCluster.Read(before));
         }
-        Server.SaveCluster(link);
+        server.SaveCluster(link);
         if (output is not null && Write(Full(output), said.Output, user) is null) return said with { Output = "" };
         return said;
     }

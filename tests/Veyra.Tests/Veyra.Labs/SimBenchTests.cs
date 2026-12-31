@@ -228,4 +228,26 @@ public sealed class SimBenchTests
         screen.ToString().Should().Contain("files01\r\n");
         bench.Lines().Should().Contain(l => l.What == "ssh, port 22" && l.Result == BenchResult.Answered);
     }
+
+    [Fact]
+    public async Task A_database_answers_another_machine_and_the_wire_shows_when_it_does_not()
+    {
+        Rack();
+        Run("laptop", "psql -h web01 -U postgres -c 'select 1'").Should().Contain("psql: error: connection to server at").And.Contain("Connection refused");
+        _bench.Lines().Should().Contain(l => l.What == "database, port 5432" && l.Result == BenchResult.Refused);
+
+        Run("web01", "sudo docker run -d --name db -p 5432:5432 -e POSTGRES_PASSWORD=secret postgres:18");
+        Run("laptop", "PGPASSWORD=secret psql -h web01 -U postgres -c 'create table stock (item text); insert into stock values (1)'").Should().Contain("INSERT 0 1");
+        Run("laptop", "PGPASSWORD=wrong psql -h web01 -U postgres -c 'select 1'").Should().Contain("password authentication failed");
+
+        StringBuilder screen = new();
+        using ITerminalSession terminal = await _bench.Machine("laptop")!.OpenTerminalAsync(120, 30, text => screen.Append(text), () => { }, TestContext.Current.CancellationToken);
+        terminal.Write("psql -h web01 -U postgres\r");
+        screen.ToString().Should().Contain("Password for user postgres: ");
+        terminal.Write("secret\r");
+        screen.ToString().Should().Contain("postgres=# ");
+        screen.Clear();
+        terminal.Write("select * from stock;\r");
+        screen.ToString().Should().Contain("(1 row)");
+    }
 }

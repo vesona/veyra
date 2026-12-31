@@ -27,6 +27,7 @@ public sealed partial class SimCommands
             case "curl": return BenchCurl(args, user);
             case "wget" when !machine.IsRhcsa: return BenchWget(args, user);
             case "nc" or "ncat" or "netcat": return BenchNetcat(command, args);
+            case "psql" or "pg_isready" when !machine.IsRhcsa: return BenchPsql(command, args, stdin, user);
         }
         // The rest is Ubuntu's: Rocky reads and changes its own card with nmcli and ip.
         if (machine.IsRhcsa) return null;
