@@ -17,7 +17,8 @@ internal enum Way
 }
 
 /// <summary>Where it ends: a machine in the rack, the router itself or the internet, and the cables on the way.</summary>
-internal sealed record Route(Way Way, string? Node, SimMachine? Machine, string[] Cables, string From);
+/// <param name="Via">The router that carried it from one network to another, when one did.</param>
+internal sealed record Route(Way Way, string? Node, SimMachine? Machine, string[] Cables, string From, string? Via = null);
 
 /// <summary>
 /// What reaches what. The switch and router rules are those of the network builder (web/src/site/wired.ts), so a
@@ -168,7 +169,7 @@ public sealed partial class SimBench
             if (address == far.Ip) return Arrives(at.Node, at.Path);
             foreach (var node in _nodes.Where(n => BenchKind.IsMachine(n.Kind) && n.Id != from))
                 if (AddressOf(node.Id) is { Cabled: true } other && other.Address == address && GatewayOf(node.Id) is { } back && back.Net.Vlan == far.Vlan && back.Router == at.Node)
-                    return other.Gateway == far.Ip ? Arrives(node.Id, [.. at.Path, .. back.Path], _machines[node.Id].Machine) : No(Way.Lost);
+                    return other.Gateway == far.Ip ? Arrives(node.Id, [.. at.Path, .. back.Path], _machines[node.Id].Machine) with { Via = far == near ? null : at.Node } : No(Way.Lost);
             return No(Way.Lost);
         }
         return No(Way.NoHost);

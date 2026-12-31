@@ -16,5 +16,6 @@ internal sealed class BenchPlug(SimBench bench, string node)
     /// <summary>The name servers this machine asks that are on the bench and can be reached.</summary>
     public bool AsksNameServerAt(string server) => Address.Dns.Contains(server) && To(server).Way == Way.Open;
 
-    public void Note(Route route, string address, string what, string result) => bench.Note(node, route.Node ?? address, what, result);
+    public void Note(Route route, string address, string what, string result) =>
+        bench.Note(node, route.Node ?? address, route.Via is { } router ? $"{what}, via {router}" : what, result);
 }

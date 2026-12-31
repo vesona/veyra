@@ -250,4 +250,25 @@ public sealed class SimBenchTests
         terminal.Write("select * from stock;\r");
         screen.ToString().Should().Contain("(1 row)");
     }
+
+    [Fact]
+    public void Two_networks_share_the_routers_one_port_over_a_trunk()
+    {
+        Rack();
+        SetPort(2, 2);
+        SetPort(4, 1, "trunk");
+        RouterSettings router = _bench.Router("router1")!;
+        _bench.Configure("router1", router with
+        {
+            Nets = [.. router.Nets, new("servers", 2, "10.0.2.1", true)],
+            Rules = [.. router.Rules, new("office", "servers", "Allow")],
+        }).Should().BeTrue();
+        Run("files01", "sudo nmcli con mod enp1s0 ipv4.addresses 10.0.2.30/24 ipv4.gateway 10.0.2.1 ipv4.dns 10.0.2.1");
+        Run("files01", "sudo nmcli con up enp1s0");
+
+        Run("web01", "ping -c 1 10.0.2.30").Should().Contain("1 received").And.Contain("ttl=63");
+        Run("web01", "traceroute -n 10.0.2.30").Should().Contain(" 1  10.0.0.1").And.Contain(" 2  10.0.2.30");
+        Run("files01", "ping -c 1 10.0.0.20").Should().Contain("0 received", "the rule goes one way");
+        _bench.Lines().Should().Contain(l => l.From == "web01" && l.To == "files01" && l.What == "ping, via router1" && l.Result == BenchResult.Answered);
+    }
 }
