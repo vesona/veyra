@@ -55,22 +55,27 @@ public sealed partial class SimCommands
     // "1..5" or "a..e", counting down as well as up. Null when it is neither.
     private static IEnumerable<string>? Range(string inside)
     {
-        if (inside.Split("..") is not [var first, var last]) return null;
+        var ends = inside.Split("..");
+        // A third part, as in {1..9..2}, is how far each word is from the one before.
+        var by = 1;
+        if (ends.Length == 3 && int.TryParse(ends[2], CultureInfo.InvariantCulture, out var asked)) by = asked == 0 ? 1 : Math.Abs(Math.Max(asked, -int.MaxValue));
+        else if (ends.Length != 2) return null;
+        var (first, last) = (ends[0], ends[1]);
         if (int.TryParse(first, CultureInfo.InvariantCulture, out var low) && int.TryParse(last, CultureInfo.InvariantCulture, out var high))
         {
             // A leading zero, as in {01..10}, pads every number to the same width.
             var width = first.StartsWith('0') || last.StartsWith('0') ? Math.Max(first.Length, last.Length) : 0;
-            return Count(low, high).Select(n => n.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0'));
+            return Count(low, high, by).Select(n => n.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0'));
         }
         return first is [var a] && last is [var z] && char.IsAsciiLetter(a) && char.IsAsciiLetter(z)
-            ? Count(a, z).Select(n => ((char)n).ToString()) : null;
+            ? Count(a, z, by).Select(n => ((char)n).ToString()) : null;
     }
 
-    private static IEnumerable<int> Count(int from, int to)
+    private static IEnumerable<int> Count(int from, int to, int by)
     {
-        var step = from <= to ? 1 : -1;
+        var step = from <= to ? by : -(long)by;
         // One more than the limit is enough for Open to refuse the line.
-        var many = Math.Min(Math.Abs((long)to - from) + 1, MostBraceWords + 1);
-        for (var i = 0; i < many; i++) yield return from + i * step;
+        var many = Math.Min(Math.Abs((long)to - from) / by + 1, MostBraceWords + 1);
+        for (var i = 0; i < many; i++) yield return (int)(from + i * step);
     }
 }

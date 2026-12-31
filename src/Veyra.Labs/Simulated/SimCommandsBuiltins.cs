@@ -133,14 +133,17 @@ public sealed partial class SimCommands
                     continue;
                 }
                 if (format[i] != '%') { output.Append(format[i]); continue; }
-                var spec = Regex.Match(format[(i + 1)..], @"\A([-0 +]*)(\d*)(\.\d*)?([sdibcxXof%])");
+                var spec = Regex.Match(format[(i + 1)..], @"\A([-0 +#]*)(\d*)(\.\d*)?([sdibcxXofeEgG%])");
                 if (!spec.Success) { output.Append('%'); continue; }
                 i += spec.Length;
                 var conversion = spec.Groups[4].Value[0];
                 if (conversion == '%') { output.Append('%'); continue; }
                 var value = used < values.Count ? values[used] : null;
                 if (value is not null) { used++; took++; }
-                string text;
+                var flags = spec.Groups[1].Value;
+                _ = int.TryParse(spec.Groups[2].Value, out var width);
+                var precision = spec.Groups[3].Success ? int.Parse("0" + spec.Groups[3].Value[1..], CultureInfo.InvariantCulture) : -1;
+                // Numbers are padded and signed as C does it.
                 if (conversion is 'd' or 'i' or 'x' or 'X' or 'o')
                 {
                     if (!long.TryParse(value ?? "0", NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
@@ -148,34 +151,27 @@ public sealed partial class SimCommands
                         errors.Append($"bash: printf: {value}: invalid number\n");
                         number = 0;
                     }
-                    text = conversion switch
-                    {
-                        'x' => number.ToString("x", CultureInfo.InvariantCulture),
-                        'X' => number.ToString("X", CultureInfo.InvariantCulture),
-                        'o' => Convert.ToString(number, 8),
-                        _ => number.ToString(CultureInfo.InvariantCulture),
-                    };
-                    if (spec.Groups[1].Value.Contains('0') && !spec.Groups[1].Value.Contains('-') && int.TryParse(spec.Groups[2].Value, out var zeros))
-                        text = text.StartsWith('-') ? "-" + text[1..].PadLeft(Math.Max(0, zeros - 1), '0') : text.PadLeft(zeros, '0');
+                    output.Append(CFormat.Whole(number, conversion == 'i' ? 'd' : conversion, flags, width, precision));
+                    continue;
                 }
-                else if (conversion == 'f')
+                if (conversion is 'f' or 'e' or 'E' or 'g' or 'G')
                 {
                     if (!double.TryParse(value ?? "0", NumberStyles.Float, CultureInfo.InvariantCulture, out var real))
                     {
                         errors.Append($"bash: printf: {value}: invalid number\n");
                         real = 0;
                     }
-                    var places = spec.Groups[3].Success ? int.Parse("0" + spec.Groups[3].Value[1..], CultureInfo.InvariantCulture) : 6;
-                    text = real.ToString("F" + Math.Min(places, 20), CultureInfo.InvariantCulture);
+                    output.Append(CFormat.Real(real, conversion, flags, width, Math.Min(precision, 20)));
+                    continue;
                 }
-                else if (conversion == 'c') text = value is { Length: > 0 } ? value[..1] : "";
+                string text;
+                if (conversion == 'c') text = value is { Length: > 0 } ? value[..1] : "";
                 else
                 {
                     text = conversion == 'b' ? Unescape(value ?? "", printfB: true) : value ?? "";
-                    if (spec.Groups[3].Success && int.TryParse("0" + spec.Groups[3].Value[1..], out var precision) && precision < text.Length) text = text[..precision];
+                    if (precision >= 0 && precision < text.Length) text = text[..precision];
                 }
-                if (int.TryParse(spec.Groups[2].Value, out var width))
-                    text = spec.Groups[1].Value.Contains('-') ? text.PadRight(width) : text.PadLeft(width);
+                text = flags.Contains('-') ? text.PadRight(width) : text.PadLeft(width);
                 output.Append(text);
             }
             if (took == 0) break;

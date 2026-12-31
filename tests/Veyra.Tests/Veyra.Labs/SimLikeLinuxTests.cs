@@ -67,4 +67,13 @@ public sealed class SimLikeLinuxTests
         shell.Run("ls | cat").Output.Should().Be("a b\nbr[1]\ncol:on\nit's\nplain\n");
         shell.Run("ls -N -1").Output.Should().StartWith("a b\n");
     }
+
+    [Theory]
+    [InlineData("printf '%+d %05d|' 5 7", "+5 00007|")]
+    [InlineData("printf '%05.1f %-4s| %.3s' 3.14159 ab abcdef", "003.1 ab  | abc")]
+    [InlineData("echo {1..5..2} {e..a..2}", "1 3 5 e c a\n")]
+    public void NumbersAreWrittenAsTheRealToolsWriteThem(string line, string expected)
+    {
+        Shell().Run(line).Output.Should().Be(expected);
+    }
 }
