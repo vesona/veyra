@@ -16,8 +16,9 @@ public sealed partial class SimCommands
     private Result? OnBench(string command, List<string> args, string stdin, string user)
     {
         var plug = machine.Wire!;
-        if (command == "ssh" || command is "scp" or "sftp" && !machine.IsRhcsa)
-            return machine.IsRhcsa ? null : Fail($"{command}: on the bench, ssh is only simulated on the Rocky servers", 127);
+        if (command == "ssh") return BenchSsh(args, stdin, user);
+        if (command is "scp" or "sftp" && (!machine.IsRhcsa || args.Any(BenchUbuntu)))
+            return Fail($"{command}: on the bench, {command} is only simulated between the Rocky servers", 127);
         if (args is ["--help"] or ["--version"] or ["-V"]) return null;
         switch (command)
         {
@@ -40,6 +41,15 @@ public sealed partial class SimCommands
     }
 
     // ---- names and ways ----------------------------------------------------------------------
+
+    // Whether a "user@host:path" or "user@host" word names a machine of the rack that is no Rocky server.
+    private bool BenchUbuntu(string word)
+    {
+        var host = word.Split(':')[0];
+        host = host[(host.LastIndexOf('@') + 1)..];
+        return (word.Contains(':') || word.Contains('@')) && BenchResolve(host) is { } address && !StaysHere(address)
+            && machine.Wire!.To(address).Machine is { IsRhcsa: false };
+    }
 
     private bool StaysHere(string address) => address == "::1" || address.StartsWith("127.", StringComparison.Ordinal)
         || address == machine.Wire!.Address.Address;

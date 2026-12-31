@@ -1,7 +1,10 @@
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using AwesomeAssertions;
 using Veyra.Labs.Bench;
+using Veyra.Labs;
 using Veyra.Labs.Simulated;
 using Xunit;
 
@@ -186,5 +189,43 @@ public sealed class SimBenchTests
         Run("files01", "ip route").Should().Contain("default via 10.0.0.1").And.Contain("proto dhcp");
         Run("files01", "cat /etc/resolv.conf").Should().Contain("nameserver 10.0.0.1");
         Run("laptop", "ping -c 1 files01").Should().Contain("1 received");
+    }
+
+    [Fact]
+    public async Task Ssh_opens_a_shell_from_the_computer_and_a_pulled_cable_ends_it()
+    {
+        Rack();
+        SimBench bench = _bench;
+        StringBuilder screen = new();
+        using ITerminalSession terminal = await bench.Machine("laptop")!.OpenTerminalAsync(120, 30, text => screen.Append(text), () => { }, TestContext.Current.CancellationToken);
+        terminal.Write("ssh student@web01\r");
+        screen.ToString().Should().Contain("student@web01's password: ");
+        terminal.Write("wrong\r");
+        screen.ToString().Should().Contain("Permission denied, please try again.");
+        terminal.Write($"{SimBench.Password}\r");
+        screen.Clear();
+        terminal.Write("hostname\r");
+        screen.ToString().Should().Contain("web01\r\n").And.Contain("@web01");
+        terminal.Write("exit\r");
+        screen.ToString().Should().Contain("Connection to web01 closed.");
+
+        terminal.Write($"ssh web01\r{SimBench.Password}\r");
+        BenchCable cable = bench.Cables.First(c => c.A.Node == "web01" || c.B.Node == "web01");
+        bench.Unplug(cable.Id);
+        screen.Clear();
+        terminal.Write("ls\r");
+        screen.ToString().Should().Contain("Broken pipe").And.Contain("@laptop");
+    }
+
+    [Fact]
+    public async Task Ssh_runs_one_command_on_another_machine_after_the_password()
+    {
+        Rack();
+        SimBench bench = _bench;
+        StringBuilder screen = new();
+        using ITerminalSession terminal = await bench.Machine("web01")!.OpenTerminalAsync(120, 30, text => screen.Append(text), () => { }, TestContext.Current.CancellationToken);
+        terminal.Write($"ssh student@files01 hostname\r{SimBench.Password}\r");
+        screen.ToString().Should().Contain("files01\r\n");
+        bench.Lines().Should().Contain(l => l.What == "ssh, port 22" && l.Result == BenchResult.Answered);
     }
 }

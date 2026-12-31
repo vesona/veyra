@@ -82,14 +82,14 @@ public sealed partial class SimTerminal : ITerminalSession
     private char _previous;
 
     public SimTerminal(SimMachine machine, int columns, int rows, Action<string> output, Action closed, Action? changed = null,
-        Action<string, Action>? observe = null)
+        Action<string, Action>? observe = null, bool greet = true)
     {
         (_changed, _observe) = (changed, observe);
         _machine = machine;
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
         _commands.ScreenColumns = columns;
-        _output(Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.", columns)
+        _output(!greet ? _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt() : Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.", columns)
             .Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n\r\n"
             // A server that is not up shows what its screen stopped at.
             + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
@@ -137,6 +137,7 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             (_columns, _rows) = (columns, rows);
             _commands.ScreenColumns = columns;
+            _remote?.Resize(columns, rows);
             _editor?.Draw();
             _pager?.Draw();
             _vim?.Draw();
@@ -158,6 +159,7 @@ public sealed partial class SimTerminal : ITerminalSession
                     key = data[i..(end + 1)];
                     i = end;
                 }
+                if (TypedThere(key)) continue;
                 // Pasted text can use CRLF; treat it as one Enter.
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
@@ -315,6 +317,7 @@ public sealed partial class SimTerminal : ITerminalSession
     // What a command said, then the file it wants edited or the prompt, its own question included.
     private void Show(SimCommands.Result result)
     {
+        if (_commands.PendingShell is not null && OpenRemote()) return;
         if (_commands.PendingEdit is { } edit)
         {
             _commands.PendingEdit = null;
@@ -348,7 +351,11 @@ public sealed partial class SimTerminal : ITerminalSession
         Show(result);
     }
 
-    public void Dispose() => _done = true;
+    public void Dispose()
+    {
+        _remote?.Dispose();
+        _done = true;
+    }
 
     private void Watch(string line, Action work)
     {
