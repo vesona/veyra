@@ -84,7 +84,8 @@ public sealed partial class SimCommands
         var here = StaysHere(address);
         var route = here ? null : machine.Wire!.To(address);
         if (route?.Way == Way.NoRoute) return Fail("ping: connect: Network is unreachable", 2);
-        var answers = here || route!.Way == Way.Open;
+        // A firewall that lets no ping in stays silent, as a machine that is not there does.
+        var answers = here || route!.Way == Way.Open && (route.Machine is not { IsRhcsa: false } target || !NetworkFaults.ClosedToPing(target.Ruleset, route.From));
         var routed = route is { Way: Way.Open } && !SimBenchWithin(address);
         var text = new StringBuilder($"PING {name} ({address}) 56(84) bytes of data.\n");
         var from = name == address ? address : $"{name} ({address})";
@@ -138,14 +139,14 @@ public sealed partial class SimCommands
         // The router itself offers nothing to connect to.
         if (route.Machine is not { } target) return (Knock.Refused, route);
         if (target.IsRhcsa) { if (!target.FirewallLets(route.From, port)) return (Knock.Rejected, route); }
-        else if (NetworkFaults.Blocks(target.Ruleset, port)) return (Knock.TimedOut, route);
+        else if (NetworkFaults.ClosedToOthers(target.Ruleset, port, route.From)) return (Knock.TimedOut, route);
         return (new SimCommands(target).ListensAt(address, port) ? Knock.Open : Knock.Refused, route);
     }
 
     // Whether something on this machine takes connections to one of its addresses from outside.
     private bool ListensAt(string address, int port) => machine.IsRhcsa
         ? machine.SshListens(port) || machine.Listens("httpd", port) || port == 2049 && machine.IsUnitActive("nfs-server.service")
-            || machine.WebServers().Any(s => s.Port == port && (s.Address == "0.0.0.0" || s.Address == address))
+            || machine.FolderServer(port) is { } folder && (folder.Server.Address is "0.0.0.0" or "::" || folder.Server.Address == address)
         : Sockets().Any(s => s.Port == port && (s.Address is "0.0.0.0" or "::" || s.Address == address));
 
     private static string PortName(int port) => port switch
@@ -195,6 +196,11 @@ public sealed partial class SimCommands
             var (status, body) = target.HttpPage(path);
             target.LogPage(method, path, status, body.Length, route.From);
             return new(status, body, "Apache/2.4.63 (Rocky Linux)");
+        }
+        if (target.IsRhcsa && target.FolderServer(port) is { } folder)
+        {
+            var (status, body) = target.FolderPage(folder.Unit, folder.Server, path, route.From);
+            return new(status, body, "SimpleHTTP/0.6 Python/3.12.16");
         }
         if (target.Fetch("127.0.0.1", port, path) is var (code, content))
         {

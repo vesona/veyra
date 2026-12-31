@@ -91,16 +91,16 @@ public static partial class NetworkFaults
     private static string Verdictless(string rule) => Regex.Replace(rule, @"\bcounter( packets \d+ bytes \d+)?\s*", "").Trim();
 
     /// <summary>Whether a new connection to the port is turned away, as the firewall decides: the first rule that settles it wins.</summary>
-    private static bool Refuses(Chain chain, int port, List<Chain> all) => Verdict(chain, port, all, 0) ?? chain.Policy == "drop";
+    private static bool Refuses(Chain chain, int port, List<Chain> all, string? from = null) => Verdict(chain, port, all, 0, from) ?? chain.Policy == "drop";
 
     /// <summary>What the first rule that settles the port decides, following jumps, or null when none does.</summary>
-    private static bool? Verdict(Chain chain, int port, List<Chain> all, int depth)
+    private static bool? Verdict(Chain chain, int port, List<Chain> all, int depth, string? from)
     {
         foreach (var rule in chain.Rules.Select(Verdictless))
         {
             var decided = Jump(rule, chain, all) is { } target
-                ? depth < 4 ? Verdict(target, port, all, depth + 1) : true
-                : Decides(rule, port);
+                ? depth < 4 ? Verdict(target, port, all, depth + 1, from) : true
+                : Decides(rule, port, from);
             if (decided is not null) return decided;
         }
         return null;
@@ -110,9 +110,21 @@ public static partial class NetworkFaults
         Regex.Match(rule, @"\A(?:jump|goto) (\S+)\z") is { Success: true } jump
             ? all.FirstOrDefault(c => c.Table == from.Table && c.Family == from.Family && c.Name == jump.Groups[1].Value) : null;
 
-    /// <summary>True for a rule that refuses the port, false for one that lets it in, null for one that does not say.</summary>
-    private static bool? Decides(string rule, int port)
+    /// <summary>
+    /// True for a rule that refuses the port, false for one that lets it in, null for one that does not say. With a
+    /// sender, a rule about other senders does not say anything. Without one, who a rule is about is not looked at.
+    /// </summary>
+    private static bool? Decides(string rule, int port, string? from)
     {
+        var aboutSender = from is not null && Sender().IsMatch(rule);
+        if (aboutSender)
+        {
+            if (!IsFrom(rule, from!)) return null;
+            rule = Sender().Replace(rule, "").Trim();
+        }
+        // Nothing here asks over UDP, so for one sender such a rule says nothing.
+        if (from is not null && rule.StartsWith("udp ", StringComparison.Ordinal)) return null;
+        if (port == Ping && Icmp().IsMatch(rule)) return !rule.EndsWith("accept", StringComparison.Ordinal);
         if (Regex.Match(rule, @"\b(?:tcp|th) dport vmap \{([^}]*)\}") is { Success: true } map)
             foreach (var entry in map.Groups[1].Value.Split(',', StringSplitOptions.TrimEntries))
                 if (entry.Split(':', StringSplitOptions.TrimEntries) is [var ports, var verdict] && Covers(ports, port))
@@ -124,7 +136,19 @@ public static partial class NetworkFaults
         // A rule about replies, loopback or ICMP is not about a new connection from the network.
         if (Harmless(rule)) return null;
         // Anything else that accepts lets everything it matches in, which is more than SSH.
-        return accepts ? false : null;
+        if (accepts) return false;
+        // Without a condition, or with only the sender as one, it refuses everything that comes this far.
+        return aboutSender || rule == "drop" || rule.StartsWith("reject", StringComparison.Ordinal) ? true : null;
+    }
+
+    // Stands for "no port": a ping is let in by a rule about ICMP or about its sender.
+    private const int Ping = 0;
+
+    private static bool IsFrom(string rule, string from)
+    {
+        var sender = Sender().Match(rule);
+        var named = sender.Groups["who"].Value.Trim('{', '}').Split(',', StringSplitOptions.TrimEntries).Any(who => Simulated.SimMachine.SameSubnet(from, who));
+        return named != sender.Groups["not"].Success;
     }
 
     /// <summary>Every rule that accepts is about replies, loopback, ICMP or port 22 alone, also in the chains it jumps to.</summary>
@@ -164,14 +188,21 @@ public static partial class NetworkFaults
     // Everything from the server to itself, whether said by the interface or by the address. IPv4, as 127.0.0.1 is asked.
     [GeneratedRegex(@"\A(?:(?:meta )?(iif|iifname) ""?lo""?|ip (saddr|daddr) 127\.0\.0\.(1|0/8)) accept\z")] private static partial Regex AllFromHere();
     [GeneratedRegex(@"(?:\b(?:meta )?(iif|iifname) ""?lo""?|\bip (saddr|daddr) 127\.\S+|\bip6 (saddr|daddr) ::1)(\s|\z)")] private static partial Regex FromLoopback();
-    [GeneratedRegex(@"\A(?:meta l4proto (?:icmp|ipv6-icmp|icmpv6|\{ ?icmp, ?ipv6-icmp ?\})|ip protocol icmp|ip6 nexthdr (?:icmpv6|ipv6-icmp)|icmp type .+|icmpv6 type .+)( accept)?\z")] private static partial Regex Icmp();
+    [GeneratedRegex(@"\bip saddr (?<not>!= ?)?(?<who>\{[^}]*\}|\S+)")] private static partial Regex Sender();
+    [GeneratedRegex(@"\A(?:meta l4proto (?:icmp|ipv6-icmp|icmpv6|\{ ?icmp, ?ipv6-icmp ?\})|ip protocol icmp|ip6 nexthdr (?:icmpv6|ipv6-icmp)|icmp type .+|icmpv6 type .+)( accept| drop)?\z")] private static partial Regex Icmp();
 
-    /// <summary>Whether another computer is turned away from the port. A rule for loopback alone does not let it in.</summary>
-    public static bool ClosedToOthers(string ruleset, int port)
+    /// <summary>
+    /// Whether another computer is turned away from the port. A rule for loopback alone does not let it in. With its
+    /// address, rules about the sender count too.
+    /// </summary>
+    public static bool ClosedToOthers(string ruleset, int port, string? from = null)
     {
         var chains = Chains(ServiceNames(ruleset));
-        return chains.Any(c => c.Hook == "input" && Refuses(c, port, chains));
+        return chains.Any(c => c.Hook == "input" && Refuses(c, port, chains, from));
     }
+
+    /// <summary>Whether a ping from another computer gets no answer.</summary>
+    public static bool ClosedToPing(string ruleset, string from) => ClosedToOthers(ruleset, Ping, from);
 
     /// <summary>
     /// The fix opened one door: the protection that was there before is still there. An input chain still turns

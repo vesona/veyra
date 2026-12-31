@@ -40,7 +40,7 @@ public sealed partial class SimMachine
     }
 
     /// <summary>What the server answers for a path: a file, the folder's own list, or 404.</summary>
-    internal (int Status, string Body) FolderPage(string unit, WebServer web, string path)
+    internal (int Status, string Body) FolderPage(string unit, WebServer web, string path, string from)
     {
         var file = web.Directory + path;
         if (path.EndsWith('/') && Files.ContainsKey(file + "index.html")) file += "index.html";
@@ -53,7 +53,7 @@ public sealed partial class SimMachine
         else if (readable && path.EndsWith('/') && Files.TryGetValue(file.Length > 1 ? file.TrimEnd('/') : file, out var folder) && folder.IsDirectory && Allows(folder, web.User, 4))
             answer = (200, $"Directory listing for {path}\n" + string.Concat(Files.Keys.Where(k => k.Length > file.Length && k.StartsWith(file, StringComparison.Ordinal)
                 && k.IndexOf('/', file.Length) < 0).Order(StringComparer.Ordinal).Select(k => k[file.Length..] + "\n")));
-        Note($"python3[{Procs().FirstOrDefault(p => p.Unit == unit)?.Pid}]", $"127.0.0.1 - - [{Now.ToString("dd/MMM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)}] \"GET {path} HTTP/1.1\" {answer.Status} -", 6, unit);
+        Note($"python3[{Procs().FirstOrDefault(p => p.Unit == unit)?.Pid}]", $"{from} - - [{Now.ToString("dd/MMM/yyyy HH:mm:ss", CultureInfo.InvariantCulture)}] \"GET {path} HTTP/1.1\" {answer.Status} -", 6, unit);
         return answer;
     }
 }

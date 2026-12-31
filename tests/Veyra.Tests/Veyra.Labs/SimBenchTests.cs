@@ -116,6 +116,90 @@ public sealed class SimBenchTests
         Run("web01", "curl -sI http://files01").Should().StartWith("HTTP/1.1 200 OK");
     }
 
+    private const string OwnFirewall = """
+        table inet filter {
+            chain input {
+                type filter hook input priority 0; policy drop;
+                iif "lo" accept
+                ct state established,related accept
+                RULES
+            }
+        }
+
+        """;
+
+    // The rules are loaded as a file, as "nft -f" does it.
+    private void Guard(string machine, string rules)
+    {
+        _bench.Machine(machine)!.Machine.LoadRules(OwnFirewall.Replace("RULES", rules));
+        Run(machine, "sudo nft list ruleset").Should().Contain(rules);
+    }
+
+    [Theory]
+    [InlineData("tcp dport 22 accept", true, true)]
+    [InlineData("tcp dport 80 accept", false, false)]
+    [InlineData("udp dport 53 accept", false, false)]
+    [InlineData("ip saddr 10.0.0.103 tcp dport 22 accept", true, false)]
+    [InlineData("ip saddr != 10.0.0.103 tcp dport 22 accept", false, true)]
+    [InlineData("ip saddr 10.0.0.0/27 accept", false, true)]
+    [InlineData("ip saddr { 10.0.0.30, 10.0.0.103 } tcp dport { 22, 80 } accept", true, true)]
+    public void A_firewall_on_Ubuntu_decides_for_each_other_machine(string rule, bool laptop, bool files)
+    {
+        Rack();
+        Guard("web01", rule);
+
+        Run("laptop", "nc -zv web01 22").Contains("succeeded").Should().Be(laptop);
+        Run("files01", "nc -zv web01 22").Contains("Connected").Should().Be(files);
+        Run("web01", "nc -zv localhost 22").Should().Contain("succeeded", "the rule for lo lets the server reach itself");
+    }
+
+    [Fact]
+    public void A_port_closed_with_one_rule_is_closed_for_the_others_and_opens_again()
+    {
+        Rack();
+        Guard("web01", "tcp dport { 22, 80 } accept");
+        Run("laptop", "nc -zv web01 22").Should().Contain("succeeded");
+
+        Run("web01", "sudo nft insert rule inet filter input tcp dport 22 drop");
+        Run("laptop", "nc -zv web01 22").Should().Contain("timed out");
+        _bench.Lines().Should().Contain(l => l.From == "laptop" && l.What == "ssh, port 22" && l.Result == BenchResult.NoReply);
+
+        Run("web01", "sudo nft flush ruleset");
+        Run("laptop", "nc -zv web01 22").Should().Contain("succeeded");
+    }
+
+    [Theory]
+    [InlineData("tcp dport 22 accept", false)]
+    [InlineData("icmp type echo-request accept", true)]
+    [InlineData("meta l4proto icmp accept", true)]
+    [InlineData("ip saddr 10.0.0.103 accept", true)]
+    [InlineData("ip saddr 10.0.0.30 accept", false)]
+    public void A_firewall_that_drops_the_rest_answers_ping_only_when_a_rule_says_so(string rule, bool answers)
+    {
+        Rack();
+        Guard("web01", rule);
+
+        Run("laptop", "ping -c 1 web01").Should().Contain(answers ? "1 received" : "0 received");
+        Run("web01", "ping -c 1 laptop").Should().Contain("1 received", "an answer to its own question comes back");
+    }
+
+    [Fact]
+    public void A_folder_served_by_python_on_Rocky_answers_the_other_machines()
+    {
+        Rack();
+        Run("files01", "sudo mkdir -p /srv/www; echo hi | sudo tee /srv/www/index.html");
+        Run("files01", @"printf '[Service]\nExecStart=/usr/bin/python3 -m http.server 8000 --directory /srv/www\n' | sudo tee /etc/systemd/system/files.service");
+        Run("files01", "sudo systemctl daemon-reload; sudo systemctl start files.service");
+        Run("files01", "curl -s http://localhost:8000/").Should().Be("hi\n");
+        Run("laptop", "curl http://files01:8000/").Should().Contain("curl: (7)", "firewalld still refuses");
+
+        Run("files01", "sudo firewall-cmd --add-port=8000/tcp");
+
+        Run("laptop", "curl -s http://files01:8000/").Should().Be("hi\n");
+        Run("web01", "curl -sI http://files01:8000/none").Should().Contain("404 Not Found").And.Contain("SimpleHTTP");
+        Run("files01", "sudo journalctl --no-pager -u files.service").Should().Contain("10.0.0.103 - - [").And.Contain("10.0.0.20 - - [");
+    }
+
     [Fact]
     public void A_container_on_Ubuntu_serves_the_other_machines()
     {

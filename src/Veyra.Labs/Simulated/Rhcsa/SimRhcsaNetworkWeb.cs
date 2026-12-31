@@ -152,8 +152,9 @@ public sealed partial class SimCommands
         var folder = server.Listens("httpd", uri.Port) ? null : server.FolderServer(uri.Port) is { } one && (self || !one.Server.Address.StartsWith("127.", StringComparison.Ordinal)) ? one : ((string Unit, SimMachine.WebServer Server)?)null;
         if (folder is null && !server.Listens("httpd", uri.Port)) return Refused();
         if (!self && !server.FirewallLets(machine.SourceTo(found.Address)!, uri.Port)) return Refused();
-        var (status, body) = folder is { } served ? server.FolderPage(served.Unit, served.Server, uri.AbsolutePath) : server.HttpPage(uri.AbsolutePath);
-        if (folder is null) server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, self ? found.Address : machine.SourceTo(found.Address)!);
+        var asking = self ? found.Address : machine.SourceTo(found.Address)!;
+        var (status, body) = folder is { } served ? server.FolderPage(served.Unit, served.Server, uri.AbsolutePath, asking) : server.HttpPage(uri.AbsolutePath);
+        if (folder is null) server.LogPage(head ? "HEAD" : "GET", uri.AbsolutePath, status, body.Length, asking);
         string[] headers = [$"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 403 ? "Forbidden" : "Not Found")}", folder is null ? "Server: Apache/2.4.63 (Rocky Linux)" : "Server: SimpleHTTP/0.6 Python/3.12.16",
             $"Content-Length: {body.Length}", "Content-Type: text/html; charset=UTF-8", ""];
         var talk = !verbose ? "" : $"{trying}* Connected to {host} ({found.Address}) port {uri.Port}\n> {(head ? "HEAD" : "GET")} {uri.AbsolutePath} HTTP/1.1\n"
