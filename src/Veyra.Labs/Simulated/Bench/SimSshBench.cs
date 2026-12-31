@@ -1,4 +1,5 @@
 using Veyra.Labs.Bench;
+using Veyra.Labs.Environments;
 
 namespace Veyra.Labs.Simulated;
 
@@ -42,7 +43,9 @@ public sealed partial class SimCommands
             return machine.IsRhcsa ? null : Fail($"ssh: Could not resolve hostname {host}: {NoSuchName()}", 255);
         if (StaysHere(address)) return machine.IsRhcsa ? null : Fail($"ssh: on the bench, sign in to another machine than this one", 255);
         var (knock, route) = KnockOn(address, port);
-        if (machine.IsRhcsa && route.Machine is { IsRhcsa: true }) return null;
+        // Between two Rocky servers their own ssh takes over, unless rules written with iptables stop the connection.
+        if (machine.IsRhcsa && route.Machine is { IsRhcsa: true } rocky
+            && NetworkFaults.FromOutside(rocky.Ruleset, port, route.From) == NetworkFaults.Answer.Open) return null;
 
         NoteKnock((knock, route), address, port);
         Result Lost(string why) => Fail($"ssh: connect to host {host} port {port}: {why}", 255);

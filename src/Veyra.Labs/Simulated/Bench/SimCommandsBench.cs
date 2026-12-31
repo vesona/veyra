@@ -19,6 +19,8 @@ public sealed partial class SimCommands
         if (command == "ssh") return BenchSsh(args, stdin, user);
         if (command is "scp" or "sftp" && (!machine.IsRhcsa || args.Any(BenchUbuntu)))
             return Fail($"{command}: on the bench, {command} is only simulated between the Rocky servers", 127);
+        // A default Rocky 10 has this command too: firewalld brings iptables-nft along.
+        if (command == "iptables" && machine.IsRhcsa) return Iptables(args, user);
         if (args is ["--help"] or ["--version"] or ["-V"]) return null;
         switch (command)
         {
@@ -85,7 +87,7 @@ public sealed partial class SimCommands
         var route = here ? null : machine.Wire!.To(address);
         if (route?.Way == Way.NoRoute) return Fail("ping: connect: Network is unreachable", 2);
         // A firewall that lets no ping in stays silent, as a machine that is not there does.
-        var answers = here || route!.Way == Way.Open && (route.Machine is not { IsRhcsa: false } target || !NetworkFaults.ClosedToPing(target.Ruleset, route.From));
+        var answers = here || route!.Way == Way.Open && (route.Machine is not { } target || !NetworkFaults.ClosedToPing(target.Ruleset, route.From));
         var routed = route is { Way: Way.Open } && !SimBenchWithin(address);
         var text = new StringBuilder($"PING {name} ({address}) 56(84) bytes of data.\n");
         var from = name == address ? address : $"{name} ({address})";
@@ -94,7 +96,7 @@ public sealed partial class SimCommands
                 text.Append($"64 bytes from {from}: icmp_seq={seq} ttl={(route?.Node == SimBench.Internet ? 55 : routed ? 63 : 64)} time={(route?.Node == SimBench.Internet ? "12." : here ? "0.0" : "0.4")}{21 + seq * 7 % 13} ms\n");
             else if (route!.Way == Way.NoHost) text.Append($"From {route.From} icmp_seq={seq} Destination Host Unreachable\n");
             // A firewall that rejects says so, where one that drops leaves the question hanging.
-            else if (route is { Way: Way.Open, Machine: { IsRhcsa: false } turning } && NetworkFaults.FromOutside(turning.Ruleset, 0, route.From) == NetworkFaults.Answer.Rejected)
+            else if (route is { Way: Way.Open, Machine: { } turning } && NetworkFaults.FromOutside(turning.Ruleset, 0, route.From) == NetworkFaults.Answer.Rejected)
                 text.Append($"From {address} icmp_seq={seq} Destination Port Unreachable\n");
         text.Append($"\n--- {name} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count - 1) * 1002}ms\n");
         if (answers) text.Append(here ? "rtt min/avg/max/mdev = 0.028/0.031/0.034/0.002 ms\n" : "rtt min/avg/max/mdev = 0.421/0.428/0.434/0.005 ms\n");
@@ -141,9 +143,10 @@ public sealed partial class SimCommands
         if (route.Node == SimBench.Internet) return (Knock.Outside, route);
         // The router itself offers nothing to connect to.
         if (route.Machine is not { } target) return (Knock.Refused, route);
-        if (target.IsRhcsa) { if (!target.FirewallLets(route.From, port)) return (Knock.Rejected, route); }
+        // Rocky has firewalld in front of the rules that iptables writes. Either can turn a connection away.
+        if (target.IsRhcsa && !target.FirewallLets(route.From, port)) return (Knock.Rejected, route);
         // Docker sends a published port on to its container before the input rules see it.
-        else if (!new SimCommands(target).DockerPublishes(address, port) && NetworkFaults.FromOutside(target.Ruleset, port, route.From) is var answer and not NetworkFaults.Answer.Open)
+        if (!new SimCommands(target).DockerPublishes(address, port) && NetworkFaults.FromOutside(target.Ruleset, port, route.From) is var answer and not NetworkFaults.Answer.Open)
             // nft's reject says "port unreachable", which the caller hears as refused.
             return (answer == NetworkFaults.Answer.Dropped ? Knock.TimedOut : Knock.Refused, route);
         return (new SimCommands(target).ListensAt(address, port) ? Knock.Open : Knock.Refused, route);

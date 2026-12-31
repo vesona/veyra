@@ -35,6 +35,20 @@ public sealed class SimBenchTests
     }
 
     [Fact]
+    public void Rocky_has_iptables_and_its_rules_count_beside_firewalld()
+    {
+        Rack();
+        Run("files01", "sudo iptables -S").Should().Contain("-P INPUT ACCEPT");
+        string address = _bench.Machine("files01")!.Machine.BenchNic().Addresses[0].Split('/')[0];
+        Run("web01", $"nc -zv {address} 22").Should().Contain("succeeded");
+
+        Run("files01", "sudo iptables -A INPUT -p tcp --dport 22 -j DROP; sudo iptables -A INPUT -p icmp -j DROP").Should().BeEmpty();
+
+        Run("web01", $"nc -zv -w 1 {address} 22").Should().Contain("timed out");
+        Run("web01", $"ping -c 1 {address}").Should().Contain("100% packet loss");
+    }
+
+    [Fact]
     public void A_bench_machine_goes_by_its_own_name_everywhere()
     {
         Rack();
