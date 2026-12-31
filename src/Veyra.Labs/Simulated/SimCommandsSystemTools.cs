@@ -14,7 +14,10 @@ public sealed partial class SimCommands
     ];
 
     private const string Kernel = "6.8.0-45-generic";
-    private static readonly TimeSpan UpFor = new(3, 4, 12, 0);
+    // The practice servers have been up for days. A machine of the bench has been up since it was put there.
+    private TimeSpan UpFor => machine.Wire is not null && machine.Files.TryGetValue(SimMachine.BootTimeFile, out var booted)
+        && DateTime.TryParse(booted.Content.Trim(), CultureInfo.InvariantCulture, out var at) && machine.Now > at
+        ? machine.Now - at : TimeSpan.FromDays(3) + new TimeSpan(4, 12, 0);
 
     // Who signed in ("last"), or who was turned away ("lastb", which needs root), newest first, from the journal.
     private Result Last(string command, List<string> args, string user)
@@ -142,12 +145,12 @@ public sealed partial class SimCommands
     private string Load => Busy ? "1.02, 0.97, 0.88" : "0.00, 0.01, 0.00";
 
     private string UptimeLine() =>
-        $" {Stamp(machine.Now, "HH:mm:ss")} up {UpFor.Days} days, {UpFor.Hours,2}:{UpFor.Minutes:00},  1 user,  load average: {Load}";
+        $" {Stamp(machine.Now, "HH:mm:ss")} up {(UpFor.Days > 0 ? $"{UpFor.Days} days, {UpFor.Hours,2}:{UpFor.Minutes:00}" : UpFor.Hours > 0 ? $"{UpFor.Hours,2}:{UpFor.Minutes:00}" : $"{UpFor.Minutes} min")},  1 user,  load average: {Load}";
 
     private Result Uptime(List<string> args) => args switch
     {
         [] => new Result(UptimeLine() + "\n"),
-        ["-p" or "--pretty"] => new Result($"up {UpFor.Days} days, {UpFor.Hours} hours, {UpFor.Minutes} minutes\n"),
+        ["-p" or "--pretty"] => new Result($"up {(UpFor.Days > 0 ? $"{UpFor.Days} days, " : "")}{(UpFor.TotalHours >= 1 ? $"{UpFor.Hours} hours, " : "")}{UpFor.Minutes} minutes\n"),
         ["-s" or "--since"] => new Result(Stamp(machine.Now - UpFor, "yyyy-MM-dd HH:mm:ss") + "\n"),
         _ => Fail($"uptime: invalid option -- '{args[0].TrimStart('-')}'"),
     };

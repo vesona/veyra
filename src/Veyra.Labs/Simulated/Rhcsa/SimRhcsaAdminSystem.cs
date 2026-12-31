@@ -7,7 +7,7 @@ namespace Veyra.Labs.Simulated;
 public sealed partial class SimMachine
 {
     private const string RanTo = "/var/lib/veyralab/ran-to";
-    private const string BootTimeFile = "/run/veyra/boot-time";
+    internal const string BootTimeFile = "/run/veyra/boot-time";
 
     /// <summary>Set while a job, timer or service is running its own commands, so that they do not start the scheduler again.</summary>
     internal bool Scheduling { get; set; }

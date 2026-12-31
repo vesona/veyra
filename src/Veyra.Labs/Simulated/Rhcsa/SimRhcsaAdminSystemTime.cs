@@ -39,6 +39,9 @@ public sealed partial class SimMachine
         + "Europe/Riga Europe/Rome Europe/Sofia Europe/Stockholm Europe/Tallinn Europe/Vienna Europe/Vilnius Europe/Warsaw Europe/Zurich Indian/Maldives Indian/Mauritius "
         + "Pacific/Auckland Pacific/Fiji Pacific/Guam Pacific/Honolulu Pacific/Port_Moresby UTC").Split(' ')];
 
+    // The zone a new practice server is set to. The bench gives its machines the computer's own, so the rack has one time.
+    private string HomeZone = "Etc/UTC";
+
     private void SetUpTimeAndTuning()
     {
         Put("/etc/chrony.conf", "# Use public servers from the pool.ntp.org project.\n# Please consider joining the pool (https://www.pool.ntp.org/join.html).\npool 2.rocky.pool.ntp.org iburst\n\n"
@@ -47,8 +50,9 @@ public sealed partial class SimMachine
             + "# Allow NTP client access from local network.\n#allow 192.168.0.0/16\n\n# Save NTS keys and cookies.\nntsdumpdir /var/lib/chrony\n\n# Specify directory for log files.\nlogdir /var/log/chrony\n");
         foreach (var zone in Zones) Put("/usr/share/zoneinfo/" + zone, "TZif2\n");
         Put("/usr/share/zoneinfo/Etc/UTC", "TZif2\n");
+        Put("/usr/share/zoneinfo/" + HomeZone, "TZif2\n");
         Put("/etc/localtime", "");
-        Files["/etc/localtime"].Link = "../usr/share/zoneinfo/Etc/UTC";
+        Files["/etc/localtime"].Link = "../usr/share/zoneinfo/" + HomeZone;
         foreach (var (name, summary) in TunedProfiles) Put($"/usr/lib/tuned/profiles/{name}/tuned.conf", $"#\n# tuned configuration\n#\n\n[main]\nsummary={summary}\n");
         MakeFolder("/etc/tuned/profiles");
         Put(TunedActive, "virtual-guest\n");

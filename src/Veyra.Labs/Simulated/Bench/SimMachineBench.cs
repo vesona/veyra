@@ -29,12 +29,18 @@ public sealed partial class SimMachine
             : $"      dhcp4: false\n      addresses: [{address}/24]\n      routes:\n        - to: default\n          via: 10.0.0.1\n      nameservers:\n        addresses: [10.0.0.1]\n";
         Put(NetplanFile, $"network:\n  version: 2\n  ethernets:\n    {BenchInterface}:\n{card}", "root", "root", "600");
         ApplyBenchNetplan();
+        // A new machine on the bench has just started.
+        Put(BootTimeFile, Now.ToString("s", System.Globalization.CultureInfo.InvariantCulture));
         // The files that list accounts are there from the start, or the first look would count them as new.
         new SimCommands(this).SyncAccountFiles();
     }
 
     internal void SetUpBenchRocky(string name, string address)
     {
+        // Named the way Linux names zones, also where Windows has its own names for them.
+        var zone = Clock.LocalTimeZone.Id;
+        if (TimeZoneInfo.TryConvertWindowsIdToIanaId(zone, out var linux)) zone = linux;
+        if (ZoneOffset(zone, Clock.GetUtcNow()) != TimeSpan.Zero || zone.Contains('/')) HomeZone = zone;
         Apply(new StepSpec { Op = RhcsaCatalog.Server, Args = new() });
         Rename(name);
         // The practice server brings a second machine with it. On the bench, only what is in the rack exists.
