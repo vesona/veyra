@@ -27,7 +27,7 @@ public sealed partial class SimCommands
             list.Add(new("/dev/loop0", "ext4", Sessions.Folder, 8192, Used(Sessions.Folder), Sessions.Inodes, machine.ShopInodes));
         if (HasSmallDisk)
             list.Add(new("tmpfs", "tmpfs", BackupJob.Destination, 2048,
-                machine.Files.ContainsKey(BackupJob.Leftover) ? 2048 : Math.Min(2048, Used(BackupJob.Destination)), 512_000, Inodes(BackupJob.Destination)));
+                machine.LeftoverFillsDisk ? 2048 : Math.Min(2048, Used(BackupJob.Destination)), 512_000, Inodes(BackupJob.Destination)));
         if (machine.DataMounted)
             list.Add(new(BootLab.Device, "ext4", BootLab.Folder, 10_240_000, Used(BootLab.Folder), 655_360, Inodes(BootLab.Folder)));
         return list;

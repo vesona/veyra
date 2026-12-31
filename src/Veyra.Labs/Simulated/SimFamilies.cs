@@ -19,6 +19,9 @@ public sealed partial class SimMachine
     public bool TimerActive;
     public bool BackupFailed;
 
+    /// <summary>Whether the leftover dump still takes the backup disk. Emptying it frees the space, as removing it does.</summary>
+    public bool LeftoverFillsDisk => Files.TryGetValue(BackupJob.Leftover, out var dump) && dump.Content.Length > 0;
+
     public bool UserExists(string name) => Inside is { } box ? box.HasUser(name) : IsRhcsa ? RhcsaUserExists(name) : name is "root" or "nobody" or "www-data" or Learner or LabService.User || Groups.ContainsKey(name)
         || (name == BackupJob.User && Files.ContainsKey(BackupJob.ServicePath));
 
@@ -202,7 +205,7 @@ public sealed partial class SimMachine
         else if (!Files.TryGetValue(BackupJob.Destination, out var folder) || !Allows(folder, BackupJob.User, 3)
                  || (Files.TryGetValue(to, out var old) && !Allows(old, BackupJob.User, 2)))
             fault = $"cp: cannot create regular file '{to}': Permission denied";
-        else if (Files.ContainsKey(BackupJob.Leftover)) fault = $"cp: error writing '{to}': No space left on device";
+        else if (LeftoverFillsDisk) fault = $"cp: error writing '{to}': No space left on device";
         else Put(to, data.Content, BackupJob.User, BackupJob.User);
 
         BackupFailed = fault is not null;

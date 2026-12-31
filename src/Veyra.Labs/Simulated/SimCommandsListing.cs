@@ -10,7 +10,7 @@ public sealed partial class SimCommands
     /// <summary>A file's length. The leftover dump filled what was left of its 2 MiB disk, though the simulator holds only a few letters of it.</summary>
     private long Bytes(SimFile file) =>
         file.Link is { } link ? Encoding.UTF8.GetByteCount(link) : file.IsDirectory ? 4096
-        : machine.Files.TryGetValue(BackupJob.Leftover, out var dump) && ReferenceEquals(dump, file) ? 2 * 1024 * 1024 - 4096
+        : machine.LeftoverFillsDisk && ReferenceEquals(machine.Files[BackupJob.Leftover], file) ? 2 * 1024 * 1024 - 4096
         : file.Size > 0 ? file.Size : Encoding.UTF8.GetByteCount(file.Content);
 
     private static string Human(long bytes) =>

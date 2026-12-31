@@ -84,6 +84,23 @@ public sealed class SimDiskTests
     }
 
     [Theory]
+    [InlineData("sudo truncate -s 0 /var/backups/veyra/debug-dump.bin")]
+    [InlineData("sudo rm /var/backups/veyra/debug-dump.bin")]
+    public void EmptyingOrRemovingTheDumpLetsTheBackupRun(string fix)
+    {
+        SimMachine machine = new();
+        machine.Apply(new StepSpec { Op = "install_backup_job", Args = { ["data"] = "orders" } });
+        machine.Apply(new StepSpec { Op = "fill_backup_disk" });
+        SimCommands shell = new(machine) { Interactive = false };
+        shell.Run("sudo systemctl start veyra-backup").Code.Should().NotBe(0);
+
+        shell.Run(fix).Code.Should().Be(0);
+
+        shell.Run("sudo systemctl start veyra-backup").Code.Should().Be(0);
+        shell.Run("df /var/backups/veyra").Output.Should().NotContain("100%");
+    }
+
+    [Theory]
     [InlineData("df -h /", "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda2        25G  6.1G   18G  26% /\n")]
     [InlineData("df /", "Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/sda2       25600000 6350000  18100000  26% /\n")]
     [InlineData("df -h /var/log/collector", "Filesystem      Size  Used Avail Use% Mounted on\ntmpfs           4.0M  4.0M     0 100% /var/log/collector\n")]
