@@ -108,19 +108,46 @@ public sealed partial class SimCommands
             if (until <= from) return;
             // Set first: a job runs commands too, and those must not start cron again.
             machine.CronRanTo = until;
-            var tables = machine.Files.Where(f => f.Key.StartsWith(CrontabFolder, StringComparison.Ordinal) && !f.Value.IsDirectory)
-                .Select(f => (User: f.Key[CrontabFolder.Length..], f.Value.Content)).ToList();
+            // A person's own table runs its jobs as that person. The system's tables name the account in each line.
+            var tables = machine.Files.Where(f => !f.Value.IsDirectory && (f.Key.StartsWith(CrontabFolder, StringComparison.Ordinal) || IsSystemTable(f.Key, f.Value)))
+                .OrderBy(f => f.Key, StringComparer.Ordinal)
+                .Select(f => (User: f.Key.StartsWith(CrontabFolder, StringComparison.Ordinal) ? f.Key[CrontabFolder.Length..] : null, f.Value.Content)).ToList();
             if (tables.Count == 0) return;
             if (until - from > TimeSpan.FromMinutes(MostMinutesCaughtUp)) from = until.AddMinutes(-MostMinutesCaughtUp);
             var due = new List<(DateTime At, string User, string Command)>();
             for (var minute = new DateTime(from.Year, from.Month, from.Day, from.Hour, from.Minute, 0).AddMinutes(1); minute <= until; minute = minute.AddMinutes(1))
                 foreach (var (user, content) in tables)
                     foreach (var line in content.Split('\n'))
-                        if (DueCommand(line.Trim(), minute) is { } command) due.Add((minute, user, command));
+                        if (DueCommand(line.Trim(), minute) is { } command)
+                            if (user is not null) due.Add((minute, user, command));
+                            else if (command.Split((char[])[' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries) is [var named, var run] && machine.UserExists(named))
+                                due.AddRange(RunParts(run.Trim()).Select(c => (minute, named, c)));
             foreach (var (at, user, command) in due.TakeLast(MostRunsCaughtUp))
                 RunCronJob(at, user, command);
         }
     }
+
+    // /etc/crontab and the files in /etc/cron.d. As cron, not one that others may write, or a file with a dot in its name.
+    private static bool IsSystemTable(string path, SimFile file) =>
+        (path == "/etc/crontab" || path.StartsWith("/etc/cron.d/", StringComparison.Ordinal) && !path["/etc/cron.d/".Length..].Contains('.'))
+        && (file.Mode & SimMachine.Octal("022")) == 0;
+
+    /// <summary>
+    /// A line that hands a folder to run-parts becomes one command for each program in it. An empty folder gives none,
+    /// so the jobs the system came with leave nothing in the journal until something is put there.
+    /// </summary>
+    private IEnumerable<string> RunParts(string command)
+    {
+        if (RunPartsFolder().Match(command) is not { Success: true } parts) return [command];
+        var folder = parts.Groups[1].Value + "/";
+        // run-parts leaves out a name with a dot, and a file it may not execute.
+        return machine.Files.Where(f => f.Key.StartsWith(folder, StringComparison.Ordinal) && !f.Value.IsDirectory && (f.Value.Mode & SimMachine.Octal("100")) != 0
+                && f.Key.AsSpan(folder.Length).IndexOfAny('.', '/') < 0)
+            .Select(f => f.Key).Order(StringComparer.Ordinal).ToList();
+    }
+
+    [GeneratedRegex(@"run-parts (?:--report )?(/etc/cron\.\w+)")]
+    private static partial Regex RunPartsFolder();
 
     private void RunCronJob(DateTime at, string user, string command)
     {

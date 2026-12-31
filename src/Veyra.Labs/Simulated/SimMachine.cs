@@ -140,6 +140,7 @@ public sealed partial class SimMachine
         Put("/etc/hostname", HostName + "\n");
         Put("/etc/hosts", $"127.0.0.1 localhost\n127.0.1.1 {HostName}\n");
         Put("/etc/os-release", "PRETTY_NAME=\"Ubuntu Server (simulated)\"\nID=ubuntu\n");
+        SetUpSystemCron();
         SettleIn();
     }
 
