@@ -74,19 +74,16 @@ public sealed class SimShellFidelityTests
         result.Error.Should().Be("tee: /etc/x: Permission denied\n");
     }
 
+    // What the prompt's own reader does not have goes to the whole shell, as on the practice server.
     [Theory]
-    [InlineData("echo ${#v}")]
-    [InlineData("echo ${v:-other}")]
-    [InlineData("(cd /tmp && ls)")]
-    [InlineData("case a in a) echo A;; esac")]
-    [InlineData("f() { echo; }; f")]
-    [InlineData("diff <(echo a) <(echo b)")]
-    public void What_the_simulator_lacks_is_said_and_nothing_made_up(string line)
-    {
-        SimCommands.Result result = Run(line);
-
-        result.Code.Should().Be(2);
-        result.Output.Should().BeEmpty();
-        result.Error.Should().StartWith("The simulated server does not have");
-    }
+    [InlineData("v=abc; echo ${#v} ${v:-other} ${v^^}", "3 abc ABC\n")]
+    [InlineData("(cd /tmp && pwd)", "/tmp\n")]
+    [InlineData("case a in a) echo A;; esac", "A\n")]
+    [InlineData("f() { echo in; }; f", "in\n")]
+    [InlineData("diff <(echo a) <(echo a) && echo same", "same\n")]
+    [InlineData("[[ -d /etc ]] && echo there", "there\n")]
+    [InlineData("echo $((2**10))", "1024\n")]
+    [InlineData("a=(one two three); echo ${a[1]} ${#a[@]}", "two 3\n")]
+    [InlineData("set -u; echo ok", "ok\n")]
+    public void A_typed_line_has_the_rest_of_bash(string line, string output) => Run(line).Output.Should().Be(output);
 }

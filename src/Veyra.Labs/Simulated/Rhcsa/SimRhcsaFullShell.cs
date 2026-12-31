@@ -71,11 +71,27 @@ public sealed partial class SimCommands
         return new Result(output, run.Code, error) { Mixed = run.Error.Length > 0 ? LineNamed().Replace(cut >= 0 ? mixed[..cut] : mixed, "bash: ") : null };
     }
 
-    private bool NeedsFullShell(string line) => (_options.Length > 0 && !TakesTheTerminal(line)) || BashInput.HasHereDocument(line) || ShellText.BeyondPrompt(line)
-        || ChangedParameter().IsMatch(Quoted().Replace(line, "''"))
-        || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || ShellOnly.Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
-        || (_declarations.Length > 0 && Declared().Matches(_declarations).Any(d => Regex.IsMatch(line, $@"\b{d.Groups["name"].Value}\b", RegexOptions.None, SimMachine.LongestMatch)))
-        || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
+    // The other servers keep the prompt's own reader for what it already does, and its wording for mistakes. Only what
+    // it would refuse or not know goes to the whole shell.
+    private static readonly HashSet<string> BashWords = new(StringComparer.Ordinal)
+        { "let", "declare", "typeset", "readonly", "local", "mapfile", "readarray", "trap", "getopts", "shopt", "set", "shift", "exec", "eval", "wait", "pushd", "popd" };
+
+    private bool NeedsFullShell(string line)
+    {
+        var bare = Quoted().Replace(line, "''");
+        return (_options.Length > 0 && !TakesTheTerminal(line)) || BashInput.HasHereDocument(line) || machine.IsRhcsa && ShellText.BeyondPrompt(line)
+            || ChangedParameter().IsMatch(bare) || ArrayAssigned().IsMatch(bare) || PowerInArithmetic().IsMatch(bare) || !machine.IsRhcsa && JoinedCompound().IsMatch(bare)
+            || Statements(line).Select(Bare).Any(s => Lacking(s) is not null || (machine.IsRhcsa ? ShellOnly : BashWords).Contains(FirstWord(s)) || s.StartsWith("for ((", StringComparison.Ordinal))
+            || (_declarations.Length > 0 && Declared().Matches(_declarations).Any(d => Regex.IsMatch(line, $@"\b{d.Groups["name"].Value}\b", RegexOptions.None, SimMachine.LongestMatch)))
+            || (_functions.Length > 0 && FunctionName().Matches(_functions).Any(f => Regex.IsMatch(line, $@"(?<![\w-]){Regex.Escape(f.Groups[1].Value)}(?![\w-])", RegexOptions.None, SimMachine.LongestMatch)));
+    }
+
+    [GeneratedRegex(@"\$\(\([^)]*\*\*")]
+    private static partial Regex PowerInArithmetic();
+
+    // "names=(one two)" and "names+=(three)".
+    [GeneratedRegex(@"(?<![\w$])[A-Za-z_]\w*\+?=\(")]
+    private static partial Regex ArrayAssigned();
 
     // Programs that ask questions or fill the screen only work from the prompt itself.
     private static bool TakesTheTerminal(string line) => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).SkipWhile(w => w is "sudo" || w.StartsWith('-') || Assigned(w) is not null).FirstOrDefault()

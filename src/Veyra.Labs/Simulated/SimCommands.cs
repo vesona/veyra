@@ -130,7 +130,7 @@ public sealed partial class SimCommands(SimMachine start)
             return new Result(started.Output + rest.Output, rest.Code, started.Error + rest.Error);
         }
         if (machine.IsRhcsa && (AskSudoFirst(line, user, input) ?? WordOfThePrompt(line, user)) is { } answered) return answered;
-        if ((machine.IsRhcsa || BashInput.HasHereDocument(line)) && FullShell(line, user) is { } full) return full;
+        if (FullShell(line, user) is { } full) return full;
         if (IsCompound(line)) return Compound([.. Statements(line)], user, new Outcome(), "bash: syntax error", script: false);
 
         if (Refused(line) is { } refused) return refused;
@@ -251,7 +251,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
             // The practice server runs it as a real shell does: with its arguments, its input and what was exported.
-            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
                 return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count == 0 && stdin.Length > 0:
                 return ShellCommand(command, "", stdin, [], "", user);

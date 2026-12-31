@@ -64,9 +64,6 @@ public sealed class SimScriptingLimitTests
     private static SimCommands Shell() => new(new SimMachine()) { Interactive = false };
 
     [Theory]
-    [InlineData("true && for i in 1; do echo y; done")]
-    [InlineData("if [[ a == a ]]; then echo yes; else echo no; fi")]
-    [InlineData("for f in a.txt; do echo ${f%.txt}; done")]
     [InlineData("for i in 1; do echo $i; done | wc -l")]
     public void Line_ThatIsNotSupported_SaysSoAndPrintsNothing(string line)
     {
