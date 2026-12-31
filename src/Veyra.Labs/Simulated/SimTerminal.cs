@@ -89,7 +89,9 @@ public sealed partial class SimTerminal : ITerminalSession
         _commands = new SimCommands(machine);
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
         _commands.ScreenColumns = columns;
-        _output(!greet ? _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt() : Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.", columns)
+        _output(!greet ? _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt() : Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.",
+            // A bench terminal narrows when the page opens a machine up, and lines already written are then cut mid-word.
+            machine.Wire is null ? columns : Math.Min(columns, 46))
             .Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n\r\n"
             // A server that is not up shows what its screen stopped at.
             + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
