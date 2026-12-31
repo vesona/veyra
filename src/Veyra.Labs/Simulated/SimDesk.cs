@@ -25,7 +25,8 @@ public sealed partial class SimCommands
         {
             var rocky = machine.IsRocky;
             var processes = Processes("root").Select(p => new DeskProcess(p.Pid, p.User, p.Name, p.CommandLine, p.Cpu, p.Kib, p.Unit)).ToList();
-            var listening = Sockets().Select(s => new DeskListener(s.Address, s.Port, s.Program.Split(':')[0], s.Pid)).ToList();
+            var listening = machine.IsRhcsa && machine.Wire is not null ? BenchListening().ToList()
+                : Sockets().Select(s => new DeskListener(s.Address, s.Port, s.Program.Split(':')[0], s.Pid)).ToList();
             // A Rocky machine of the open bench keeps its units as systemctl there does.
             var units = machine.IsRhcsa && machine.Wire is not null
                 ? [.. machine.UnitNamesOnDisk().Where(u => u.EndsWith(".service", StringComparison.Ordinal)).Order(StringComparer.Ordinal).Select(u => new DeskUnit(u, u,
@@ -46,6 +47,18 @@ public sealed partial class SimCommands
                 [.. processes], units, [.. Filesystems().Select(f => new DeskDisk(f.Source, f.Target, f.Kib, f.UsedKib))],
                 users, [.. AllGroups()], network, [.. machine.Journal.TakeLast(400)], FileStamp());
         }
+    }
+
+    // A Rocky machine of the bench, by the services that run on it, as its "ss" and the other machines find them.
+    private IEnumerable<DeskListener> BenchListening()
+    {
+        foreach (var (unit, program) in new[] { ("sshd", "sshd"), ("httpd", "httpd") })
+            if (machine.IsUnitActive(unit + ".service"))
+                foreach (var port in machine.PortsOf(unit))
+                    yield return new("0.0.0.0", port, program, MainProcessOf(unit + ".service")?.Pid ?? 0);
+        foreach (var (unit, web) in machine.FolderServers())
+            yield return new(web.Address, web.Port, "python3", machine.Procs().FirstOrDefault(p => p.Unit == unit)?.Pid ?? 0);
+        if (machine.IsUnitActive("nfs-server.service")) yield return new("0.0.0.0", 2049, "nfsd", 0);
     }
 
     private DeskUnit RockyUnit(string name, string description, string running)
