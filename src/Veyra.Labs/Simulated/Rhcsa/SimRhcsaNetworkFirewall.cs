@@ -54,6 +54,9 @@ public sealed partial class SimMachine
     {
         DefineUnit("firewalld.service", "firewalld - dynamic firewall daemon", enabled: true);
         Put(FirewallConf, "# firewalld config file\n\nDefaultZone=public\n");
+        // The package closes its folders to ordinary users.
+        MakeFolder(PermanentZones.TrimEnd('/'), mode: "750");
+        Files["/etc/firewalld"].Mode = Octal("750");
     }
 
     private static PracticeFirewallZone Stock(string zone) => new()

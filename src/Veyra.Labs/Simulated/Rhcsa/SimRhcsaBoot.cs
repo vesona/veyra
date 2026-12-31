@@ -40,6 +40,8 @@ public sealed partial class SimMachine
         Files["/boot/efi"] = new SimFile { IsDirectory = true, Mode = Octal("700"), Modified = Now };
         WriteGrubConfig(updateEntries: false);
         Files["/boot/grub2"].Mode = Octal("700");
+        // An ordinary user cannot look in here either, so a pattern such as entries/*.conf finds nothing outside of a root shell.
+        Files[BootEntries.TrimEnd('/')].Mode = Octal("700");
     }
 
     // The files the boot loader reads. Only their length is known here.

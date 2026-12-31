@@ -42,6 +42,28 @@ public sealed class SimRhcsaScriptAndBootTests
     }
 
     [Fact]
+    public void Only_root_can_look_into_the_folder_of_the_boot_entries()
+    {
+        SimCommands shell = Root();
+        shell.Run("exit");
+
+        // The shell fills in the pattern before sudo starts, so it needs a root shell.
+        shell.Run("sudo cat /boot/loader/entries/*.conf").Error.Should().Contain("/boot/loader/entries/*.conf: No such file or directory");
+        Said(shell, "sudo sh -c 'cat /boot/loader/entries/*.conf'").Should().Contain("options root=");
+    }
+
+    [Theory]
+    [InlineData("/boot/loader", "755 root root")]
+    [InlineData("/boot/loader/entries", "700 root root")]
+    [InlineData("/etc/firewalld", "750 root root")]
+    [InlineData("/etc/firewalld/zones", "750 root root")]
+    [InlineData("/etc/sudoers.d", "750 root root")]
+    [InlineData("/var/spool/at", "700 root root")]
+    [InlineData("/var/spool/cron", "700 root root")]
+    public void Folders_are_open_to_the_same_people_as_on_a_real_server(string folder, string expected) =>
+        Said(Root(), $"stat -c '%a %U %G' {folder}").Should().Be(expected);
+
+    [Fact]
     public void Grubby_replaces_every_old_value_of_an_option()
     {
         SimCommands shell = Root();
