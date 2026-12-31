@@ -65,6 +65,10 @@ public sealed partial class SimCommands
             var test = _words.Count == 0 ? (_ => true) : Expression();
             if (_problem is null && _at < _words.Count)
                 _problem = _words[_at] == ")" ? "find: you have too many ')'" : $"find: paths must precede expression: `{_words[_at]}'";
+            // A stray word that names a file is most likely what the shell made of a pattern that was not quoted, and find says so.
+            if (_problem?.StartsWith("find: paths must precede", StringComparison.Ordinal) == true && _at < _words.Count && machine.Files.ContainsKey(shell.Full(_words[_at]))
+                && _words.Take(_at).LastOrDefault(w => w.Length > 1 && w[0] == '-' && w is not ("-a" or "-o" or "-and" or "-or" or "-not")) is { } before)
+                _problem += $"\nfind: possible unquoted pattern after predicate `{before}'?";
             if (test is null || _problem is not null) return Fail(_problem ?? "find: invalid expression");
 
             var print = !_hasAction;

@@ -63,6 +63,15 @@ public sealed class SimLikeLinuxTests
     }
 
     [Fact]
+    public void Find_SaysWhenAPatternWasNotQuoted()
+    {
+        SimCommands shell = Shell("cd /tmp", "touch w1.log w2.log");
+
+        shell.Run("find . -name w*").Error.Should().Be("find: paths must precede expression: `w2.log'\nfind: possible unquoted pattern after predicate `-name'?\n");
+        shell.Run("find . -name w1.log nothere").Error.Should().Be("find: paths must precede expression: `nothere'\n");
+    }
+
+    [Fact]
     public void ChangingTheOwnerOfAFolderKeepsItsSetGroupId()
     {
         SimCommands shell = Shell("cd /tmp", "mkdir d", "sudo chmod 2775 d", "sudo chown root d");
