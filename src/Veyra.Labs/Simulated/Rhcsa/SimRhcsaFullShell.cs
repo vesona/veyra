@@ -52,7 +52,7 @@ public sealed partial class SimCommands
             + $"echo {ShellQuote(StateMark.TrimEnd())}; echo \"set -- ${{@@Q}}\"; echo {ShellQuote(StateMark.TrimEnd())}; echo $__set; echo \"$__fail\"; shopt -p nullglob dotglob nocaseglob globstar failglob; exit $__code\n";
         var shell = Child(user);
         shell._aliases = _aliases;
-        var host = new SimScriptHost(machine, shell, user, "", Spent);
+        var host = new SimScriptHost(machine, shell, user, "", Spent) { AtTerminal = Interactive };
         var run = host.Run(before + (_lastJob.Length > 0 ? line.Replace("$!", _lastJob, StringComparison.Ordinal) : line) + after);
         _status = run.Code;
         if (shell._masks.TryGetValue(0, out var mask)) _masks[_logins.Count] = mask;

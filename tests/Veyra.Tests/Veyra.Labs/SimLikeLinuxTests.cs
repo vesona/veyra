@@ -50,6 +50,18 @@ public sealed class SimLikeLinuxTests
         shell.Run("stat -c %a f").Output.Should().Be(left + "\n");
     }
 
+    // In the whole shell too, what is neither piped nor kept goes to the terminal, where ls quotes a name with a space.
+    [Theory]
+    [InlineData("ls t; (true)", "'a file'\n")]
+    [InlineData("ls t | cat; (true)", "a file\n")]
+    [InlineData("x=$(ls t); (echo \"$x\")", "a file\n")]
+    public void LsQuotesOnlyForTheTerminal(string line, string output)
+    {
+        SimCommands shell = Shell("cd /tmp", "mkdir t", "touch \"t/a file\"");
+
+        shell.Run(line).Output.Should().Be(output);
+    }
+
     [Fact]
     public void ChangingTheOwnerOfAFolderKeepsItsSetGroupId()
     {

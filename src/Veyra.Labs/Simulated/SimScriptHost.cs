@@ -44,6 +44,9 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     private readonly ConcurrentDictionary<string, FileDescriptor> _named = new(StringComparer.Ordinal);
     private readonly StringBuilder _output = new(), _errors = new(), _both = new();
 
+    /// <summary>Whether this is the shell at the prompt, whose own output is the terminal.</summary>
+    public bool AtTerminal { get; init; }
+
     /// <summary>What was printed on both streams, in the order it came, as a terminal shows it.</summary>
     public string InOrder => Named(_both.ToString());
     private readonly Lock _printed = new();
@@ -272,6 +275,8 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
             var filled = await FillNamed(words, cancellationToken).ConfigureAwait(false);
             var takesInput = await OnMachine(() => TakesInput(words, directory)).ConfigureAwait(false);
             var input = takesInput ? await Drain(command.StdIn, cancellationToken).ConfigureAwait(false) : "";
+            // Output that is neither piped nor redirected still goes to the terminal.
+            var onTerminal = AtTerminal && command.StdOut.Id == 1;
             // Waiting for a turn on the machine, and the command itself, are not the script going round.
             _clock.Began();
             SimCommands.Result result;
@@ -279,7 +284,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
             {
                 result = await OnMachine(() =>
                 {
-                    var ran = _commands.ScriptCommand(words, input, _user, directory, environment);
+                    var ran = _commands.ScriptCommand(words, input, _user, directory, environment, onTerminal);
                     foreach (var path in filled) _machine.Files.Remove(path);
                     return ran;
                 }).ConfigureAwait(false);

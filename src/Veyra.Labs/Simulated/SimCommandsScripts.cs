@@ -149,11 +149,14 @@ public sealed partial class SimCommands
     }
 
     /// <summary>One command a running script asks for, in the folder the script stands in.</summary>
-    internal Result ScriptCommand(List<string> words, string stdin, string user, string directory, IEnumerable<(string Name, string Value)>? environment = null)
+    internal Result ScriptCommand(List<string> words, string stdin, string user, string directory, IEnumerable<(string Name, string Value)>? environment = null, bool onTerminal = false)
     {
         Cwd = directory;
         if (environment is not null) TakeEnvironment(environment);
-        return Guarded(words, stdin, user);
+        // Only ls looks: on a terminal it writes columns, and quotes a name with a space.
+        _toTerminal = onTerminal && words.Contains("ls");
+        try { return Guarded(words, stdin, user); }
+        finally { _toTerminal = false; }
     }
 
     [GeneratedRegex(@"(?m)^line (\d+): ")] private static partial Regex MistakeInLine();
