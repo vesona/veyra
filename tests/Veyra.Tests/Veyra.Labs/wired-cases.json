@@ -1,0 +1,81 @@
+[
+  {
+    "name": "one network: computers reach each other and the internet",
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }],
+    "rules": [{ "from": "office", "to": "Internet", "action": "Allow" }],
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "10.0.0.", "laptop2": "10.0.0." },
+    "reaches": [["laptop", "laptop2"], ["laptop2", "laptop"], ["laptop", "internet"]],
+    "blocked": []
+  },
+  {
+    "name": "no router: computers make up addresses and only find each other",
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "169.254.", "laptop2": "169.254." },
+    "reaches": [["laptop", "laptop2"]],
+    "blocked": [["laptop", "internet"]]
+  },
+  {
+    "name": "no rule to the internet: nothing gets out",
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }],
+    "router": 8,
+    "computers": { "laptop": 1 },
+    "addresses": { "laptop": "10.0.0." },
+    "blocked": [["laptop", "internet"]]
+  },
+  {
+    "name": "a switch port that is off gives no link",
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }],
+    "rules": [{ "from": "office", "to": "Internet", "action": "Allow" }],
+    "ports": { "2": { "up": false } },
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "10.0.0." },
+    "reaches": [["laptop", "internet"]],
+    "blocked": [["laptop", "laptop2"]]
+  },
+  {
+    "name": "two VLANs over a trunk: a rule lets one side start, and the answer comes back",
+    "vlans": [20],
+    "ports": { "2": { "vlan": 20 }, "8": { "mode": "trunk" } },
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }, { "name": "guests", "vlan": 20, "ip": "10.0.20.1", "dhcp": true }],
+    "rules": [{ "from": "office", "to": "guests", "action": "Allow" }, { "from": "guests", "to": "Internet", "action": "Allow" }],
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "10.0.0.", "laptop2": "10.0.20." },
+    "reaches": [["laptop", "laptop2"], ["laptop2", "internet"]],
+    "blocked": [["laptop2", "laptop"], ["laptop", "internet"]]
+  },
+  {
+    "name": "the router's port is not a trunk: the other VLAN never reaches it",
+    "vlans": [20],
+    "ports": { "2": { "vlan": 20 } },
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }, { "name": "guests", "vlan": 20, "ip": "10.0.20.1", "dhcp": true }],
+    "rules": [{ "from": "office", "to": "guests", "action": "Allow" }],
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "10.0.0.", "laptop2": "169.254." },
+    "blocked": [["laptop", "laptop2"], ["laptop2", "laptop"]]
+  },
+  {
+    "name": "a port in a VLAN the switch does not have carries nothing",
+    "ports": { "2": { "vlan": 30 } },
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }],
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2 },
+    "addresses": { "laptop": "10.0.0.", "laptop2": "169.254." },
+    "blocked": [["laptop", "laptop2"]]
+  },
+  {
+    "name": "two computers in a VLAN of their own find each other without the router",
+    "vlans": [20],
+    "ports": { "1": { "vlan": 20 }, "2": { "vlan": 20 } },
+    "nets": [{ "name": "office", "vlan": 1, "ip": "10.0.0.1", "dhcp": true }],
+    "router": 8,
+    "computers": { "laptop": 1, "laptop2": 2, "laptop3": 3 },
+    "addresses": { "laptop": "169.254.", "laptop3": "10.0.0." },
+    "reaches": [["laptop", "laptop2"]],
+    "blocked": [["laptop", "laptop3"]]
+  }
+]

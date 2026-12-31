@@ -17,6 +17,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Veyra.Labs/RealShellCases.txt" LogicalName="RealShellCases.txt" />
     <EmbeddedResource Include="Veyra.Labs/RealGitCases.txt" LogicalName="RealGitCases.txt" />
+    <EmbeddedResource Include="Veyra.Labs/wired-cases.json" LogicalName="wired-cases.json" />
   </ItemGroup>
 
   <ItemGroup>
