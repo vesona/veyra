@@ -47,8 +47,12 @@ public sealed partial class SimMachine
         Activate(Profile("enp1s0")!, "enp1s0");
         Put("/etc/hostname", name + "\n");
         SetPassword(Learner, SimBench.Password);
-        // It started under the practice server's name, and its journal should not say so.
+        // It started as one of the two practice servers. On the bench it knows neither name, only its own.
+        Put("/etc/hosts", "127.0.0.1   localhost localhost.localdomain\n::1         localhost localhost.localdomain\n");
+        Files.Remove(LabDns);
         for (var i = 0; i < Journal.Count; i++) Journal[i] = Journal[i].Replace("servera", name, StringComparison.Ordinal);
+        foreach (var kept in Files.Where(f => f.Key.StartsWith("/var/lib/veyralab/journal", StringComparison.Ordinal)).ToList())
+            Put(kept.Key, kept.Value.Content.Replace("servera", name, StringComparison.Ordinal), kept.Value.Owner, kept.Value.Group);
     }
 
     internal BenchNic BenchNic()
