@@ -38,10 +38,10 @@ public sealed class SimJournalTests
         SimCommands shell = Failing();
         shell.Run("journalctl -u veyra-inventory").Output.Should().NotContain("collector");
         shell.Run("journalctl -u nginx").Output.Should().Be("-- No entries --\n");
-        shell.Run("journalctl -p err").Output.Should().Be("-- No entries --\n");
+        shell.Run("journalctl -p err").Output.Should().Contain("Failed to start metrics-export.service");
         shell.Run("journalctl --since '2000-01-01' --until '2000-01-02'").Output.Should().Be("-- No entries --\n");
         shell.Run("journalctl -o cat -n 1 -u veyra-inventory").Output.Should().Be("listening on 8080\n");
-        shell.Run("journalctl -u metrics-export -r -o cat").Output.Should().StartWith("metrics-export.service: Failed");
+        shell.Run("journalctl -u metrics-export -r -o cat").Output.Should().StartWith("Failed to start metrics-export.service");
     }
 
     [Theory]

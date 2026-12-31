@@ -27,6 +27,7 @@ public sealed partial class SimMachine
             Units[Collector.ExportUnit] = Units[Collector.ExportUnit] with { Failed = true };
             Log("cp", $"error writing '{Collector.Folder}/export.csv': No space left on device");
             Log("systemd[1]", $"{Collector.ExportUnit}: Failed with result 'exit-code'.");
+            LogFailedStart(Collector.ExportUnit);
         }
         else if (step.Op == OperationCatalog.InstallShop)
         {
@@ -39,6 +40,7 @@ public sealed partial class SimMachine
             Units[Sessions.Unit] = Units[Sessions.Unit] with { Failed = true };
             Log("touch", $"cannot touch '{Sessions.Store}/checkout-test': No space left on device");
             Log("systemd[1]", $"{Sessions.Unit}: Failed with result 'exit-code'.");
+            LogFailedStart(Sessions.Unit);
         }
     }
 

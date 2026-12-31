@@ -85,5 +85,6 @@ public sealed class SimShellFidelityTests
     [InlineData("echo $((2**10))", "1024\n")]
     [InlineData("a=(one two three); echo ${a[1]} ${#a[@]}", "two 3\n")]
     [InlineData("set -u; echo ok", "ok\n")]
+    [InlineData("yes | head -1; echo ${PIPESTATUS[*]}", "y\n141 0\n")]
     public void A_typed_line_has_the_rest_of_bash(string line, string output) => Run(line).Output.Should().Be(output);
 }

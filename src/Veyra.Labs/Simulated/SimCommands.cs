@@ -12,7 +12,7 @@ public sealed partial class SimCommands(SimMachine start)
 
     public static readonly string[] Names =
     [
-        "cat", "cd", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
+        "cat", "cd", "yes", "find", "truncate", "chage", "chgrp", "chmod", "chown", "clear", "curl", "df", "du", "echo", "exit", "getent", "gpasswd", "grep", "groups", "head",
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
@@ -280,6 +280,8 @@ public sealed partial class SimCommands(SimMachine start)
             case "xargs": return Xargs(rest, stdin, user);
             case "echo": return Echo(rest);
             case "printf": return Printf(rest);
+            // yes never ends on its own. A pipe's reader ends it with SIGPIPE, at a terminal it is Ctrl+C.
+            case "yes": return new Result(string.Concat(Enumerable.Repeat((rest.Count > 0 ? string.Join(' ', rest) : "y") + "\n", 2000)), _toTerminal ? 130 : 141);
 
             // ---- accounts ----
             case "whoami": return new Result(user + "\n");
@@ -465,7 +467,7 @@ public sealed partial class SimCommands(SimMachine start)
     {
         "alias", "at", "bg", "dd", "dpkg", "fg", "fold", "htop", "ip6tables", "iptables", "jobs", "join",
         "lastlog", "mtr", "nohup", "openssl", "perl", "python3", "scp", "shred", "shuf", "source", "split", "ssh", "ssh-copy-id", "ssh-keygen", "sudoedit",
-        "systemd-analyze", "tcpdump", "time", "timedatectl", "tracepath", "watch", "whereis", "yes", "zip", "unzip",
+        "systemd-analyze", "tcpdump", "time", "timedatectl", "tracepath", "watch", "whereis", "zip", "unzip",
     };
 
     // ---- paths, reading and writing ----------------------------------------------------------

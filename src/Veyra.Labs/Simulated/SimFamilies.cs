@@ -214,6 +214,7 @@ public sealed partial class SimMachine
         {
             Log(source, fault);
             Log("systemd[1]", $"{unit}: Failed with result 'exit-code'.");
+            LogFailedStart(unit);
         }
         return fault is null;
     }

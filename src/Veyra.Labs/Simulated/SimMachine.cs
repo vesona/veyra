@@ -333,6 +333,7 @@ public sealed partial class SimMachine
                 Units[ReportJob.Unit] = Units[ReportJob.Unit] with { Failed = true };
                 Put(ReportJob.Log, $"cp: cannot create regular file '{ReportJob.Target}': Permission denied\n");
                 Log("systemd[1]", $"{ReportJob.Unit}: Failed with result 'exit-code'.");
+                LogFailedStart(ReportJob.Unit);
                 break;
             case OperationCatalog.InstallRival:
                 Stop();
@@ -395,6 +396,10 @@ public sealed partial class SimMachine
     }
 
     public void Log(string source, string message) => LogAt(Now, source, message);
+
+    // What systemd writes at "err" when a job that runs once fails, so that "journalctl -p err" finds it.
+    private void LogFailedStart(string unit) =>
+        Log("systemd[1]", $"Failed to start {unit} - {(Units.TryGetValue(unit, out var found) ? Setting(found, "Description") : null) ?? unit}.");
 
     internal void LogAt(DateTime at, string source, string message) => Journal.Add($"{at:MMM dd HH:mm:ss} {Name} {source}: {message}");
 
