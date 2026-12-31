@@ -306,9 +306,6 @@ public sealed partial class SimTerminal : ITerminalSession
                 _closed();
                 return;
             case "clear": _output("\x1b[2J\x1b[3J\x1b[H" + Prompt()); return;
-            case "history" when !_machine.IsRhcsa:
-                _output(string.Concat(_history.Select((h, n) => $"{n + 1,5}  {h}\r\n")) + Prompt());
-                return;
         }
         SimCommands.Result result = new("");
         // Jobs that came due run first, so that their changes are not taken for this command's.

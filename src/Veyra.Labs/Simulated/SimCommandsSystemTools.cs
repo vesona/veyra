@@ -52,6 +52,7 @@ public sealed partial class SimCommands
         "uptime" => Uptime(args),
         "timedatectl" => UbuntuTimedatectl(args),
         "iptables" => Iptables(args, user),
+        "history" => HistoryCommand(args),
         "last" or "lastb" => Last(command, args, user),
         "ps" => Ps(args, user),
         "free" => Free(args),
