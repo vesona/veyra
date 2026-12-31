@@ -251,7 +251,7 @@ public sealed partial class SimCommands(SimMachine start)
             case "command" when rest is ["-v" or "-V", .. var asked]: return CommandV(asked, user, rest[0] == "-V");
             case "command": return rest.Count == 0 ? new Result("") : Execute(rest, stdin, user);
             // The practice server runs it as a real shell does: with its arguments, its input and what was exported.
-            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c']:
+            case "bash" or "sh" or "/bin/sh" or "/bin/bash" when rest.Count > 1 && rest[0] is ['-', not '-', ..] and [.., 'c'] && (machine.IsRhcsa || rest[0] != "-c" || NeedsFullShell(rest[1])):
                 return ShellCommand(command, rest[0][1..^1], rest[1], rest[2..], stdin, user);
             case "bash" or "sh" or "/bin/sh" or "/bin/bash" when machine.IsRhcsa && rest.Count == 0 && stdin.Length > 0:
                 return ShellCommand(command, "", stdin, [], "", user);
@@ -563,7 +563,8 @@ public sealed partial class SimCommands(SimMachine start)
             if (dir.Attributes.Contains('i')) return "Operation not permitted";
             // A setgid folder hands its group to what is made inside it.
             var group = (dir.Mode & SimMachine.SetGroupId) != 0 ? dir.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : machine.PrimaryGroup(user);
-            machine.Files[path] = new SimFile { Content = content, Owner = user, Group = group, Modified = machine.Now };
+            var squashed = user == "root" && machine.OnShare(path);
+            machine.Files[path] = new SimFile { Content = content, Owner = squashed ? "nobody" : user, Group = squashed ? "nobody" : group, Modified = machine.Now };
             machine.Files[path].Mode = machine.IsRhcsa ? NewMode(user, folder: false) : SimMachine.Octal("666") & ~_mask;
             return null;
         }

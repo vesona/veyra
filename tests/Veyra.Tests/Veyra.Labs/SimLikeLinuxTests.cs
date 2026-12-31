@@ -108,4 +108,26 @@ public sealed class SimLikeLinuxTests
         Shell().Run("lastb").Code.Should().Be(1);
         Shell().Run("sudo lastb").Output.Should().Contain("btmp begins");
     }
+
+    // Exercise checks ask this way, and the interpreter's own test does not look at permissions.
+    [Fact]
+    public void BashDashC_StillRefusesAFileThatMayNotBeRead()
+    {
+        SimCommands shell = Shell("sudo mkdir /srv/closed", "sudo chmod 700 /srv/closed", "sudo touch /srv/closed/f");
+
+        shell.Run("bash -c '[ -r /srv/closed/f ]'").Code.Should().Be(1);
+    }
+
+    [Fact]
+    public void RootsNewFilesOnAShareBelongToNobody()
+    {
+        SimulatedLab lab = new();
+        lab.Machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        lab.Machine.Apply(new StepSpec { Op = "rhcsa_network_export", Args = new() { ["path"] = "/srv/nfs-demo/projects", ["file"] = "plan.txt", ["text"] = "plan" } });
+        SimCommands shell = new(lab.Machine) { Interactive = false };
+        shell.Run("sudo mkdir -p /mnt/p && sudo mount -t nfs serverb:/srv/nfs-demo/projects /mnt/p").Error.Should().BeEmpty();
+        shell.Run("sudo touch /mnt/p/byroot");
+
+        shell.Run("stat -c %U:%G /mnt/p/byroot").Output.Should().Be("nobody:nobody\n");
+    }
 }

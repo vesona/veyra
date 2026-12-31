@@ -24,10 +24,11 @@ public sealed partial class SimMachine
         if (file.EndsWith('/') && !Files.ContainsKey(file + "index.html"))
             return ("autoindex:error", $"{from} AH01276: Cannot serve directory {file}: No matching DirectoryIndex (index.html) found, and server-generated directory index forbidden by Options directive");
         if (file.EndsWith('/')) file += "index.html";
-        // The file's own rights are named; a closed folder on the way and SELinux read the same.
+        // The file's own rights are named; a closed folder on the way reads as missing search permissions, and so does
+        // SELinux, except for a file that came from /tmp, which real Rocky names like the file's own rights.
         var denied = false;
         SelinuxHttpRead(file, ref denied);
-        return ("core:error", !denied && Files.TryGetValue(file, out var page) && (page.Mode & 4) == 0 && page.Owner != "apache" && page.Group != "apache"
+        return ("core:error", denied && TypeOf(file) == "user_tmp_t" || !denied && Files.TryGetValue(file, out var page) && (page.Mode & 4) == 0 && page.Owner != "apache" && page.Group != "apache"
             ? $"(13)Permission denied: {from} AH00132: file permissions deny server access: {file}"
             : $"(13)Permission denied: {from} AH00035: access to {path} denied (filesystem path '{file}') because search permissions are missing on a component of the path");
     }

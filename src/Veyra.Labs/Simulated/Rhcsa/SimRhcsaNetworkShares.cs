@@ -29,6 +29,9 @@ public sealed partial class SimMachine
         .Select(p => Files[p].Content.TrimEnd('\n').Split('\t')).Select(w => (w[0], w[1], w[2], w[3]));
 
     // The options that count on the share a path lies on, with "ro" too where only the server forbids writing. Null for a path on this machine's own disks.
+    /// <summary>Whether a path is on a share. What root makes there belongs to nobody: servers squash root unless told not to.</summary>
+    internal bool OnShare(string path) => ShareAt(path) is not null;
+
     private string? ShareAt(string path)
     {
         if (Peers.Count == 0) return null;
