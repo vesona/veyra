@@ -155,7 +155,7 @@ public sealed partial class SimCommands
     /// <summary>The order ls -t, -S and -r ask for; names are already in order.</summary>
     private List<(string Name, string Path)> Ordered(List<(string Name, string Path)> entries, Func<char, bool> has)
     {
-        var sorted = has('S') ? entries.OrderByDescending(e => Bytes(machine.Files[e.Path]) is var size && machine.Files[e.Path].IsDirectory ? 4096 : size).ThenBy(e => e.Name, StringComparer.Ordinal).ToList()
+        var sorted = has('S') ? entries.OrderByDescending(e => LengthOf(e.Path, machine.Files[e.Path])).ThenBy(e => e.Name, StringComparer.Ordinal).ToList()
             : has('t') ? entries.OrderByDescending(e => machine.Files[e.Path].Modified).ThenBy(e => e.Name, StringComparer.Ordinal).ToList()
             : entries.ToList();
         if (has('r')) sorted.Reverse();
