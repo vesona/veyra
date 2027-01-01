@@ -194,6 +194,13 @@ public sealed partial class SimCommands
             && (Listed("allowgroups") is not { Length: > 0 } members || InGroup(members));
     }
 
+    // What sshd writes about a sign-in: "journalctl -u sshd" shows it, and rsyslog copies it to /var/log/secure.
+    private static void SshdSays(SimMachine target, string message)
+    {
+        target.Note("sshd-session[1311]", message, 6, "sshd.service", "authpriv");
+        target.Syslog();
+    }
+
     // Whether the server takes this public key for this account. As sshd, it ignores files others could have written.
     private static bool Trusts(SimMachine target, string name, string blob)
     {
@@ -212,7 +219,7 @@ public sealed partial class SimCommands
                     target.Files.TryGetValue(p, out var f) && ((f.Mode & 0b000_010_010) != 0 || (f.Owner != name && f.Owner != "root")));
                 if (loose is not null)
                 {
-                    target.Log("sshd-session[1311]", $"Authentication refused: bad ownership or modes for {(target.Files[loose].IsDirectory ? "directory" : "file")} {loose}");
+                    SshdSays(target, $"Authentication refused: bad ownership or modes for {(target.Files[loose].IsDirectory ? "directory" : "file")} {loose}");
                     continue;
                 }
             }
@@ -231,16 +238,23 @@ public sealed partial class SimCommands
         // A server that wants a key and a password asks for the password once it has the key.
         var hasKey = false;
         var warnings = new StringBuilder();
+        var from = $"from {AddressOf(machine)} port 50522";
+        var known = target.UserExists(remoteUser);
+        if (!known) SshdSays(target, $"Invalid user {remoteUser} {from}");
+        else if (!AllowedIn(target, remoteUser) && (target.Sshd("denyusers", remoteUser, "") + target.Sshd("allowusers", remoteUser, "")).Length > 0)
+            SshdSays(target, $"User {remoteUser} from {AddressOf(machine)} not allowed because {(target.Sshd("denyusers", remoteUser, "").Split(' ').Contains(remoteUser) ? "listed in DenyUsers" : "not listed in AllowUsers")}");
         Result Denied()
         {
+            SshdSays(target, $"Connection closed by {(known ? "authenticating" : "invalid")} user {remoteUser} {AddressOf(machine)} port 50522 [preauth]");
             var ways = target.Sshd("authenticationmethods", remoteUser, "any") == "any" ? "publickey,gssapi-keyex,gssapi-with-mic" + (passwords ? ",password" : "")
                 : hasKey ? "password" : string.Join(',', new[] { keys || both ? "publickey" : "", passwords ? "password" : "" }.Where(w => w.Length > 0));
             return new("", 255, $"{warnings}{remoteUser}@{host}: Permission denied ({ways}).\n{closing}");
         }
 
-        Result In()
+        Result In(SshKey? by = null)
         {
-            target.Log("sshd-session[1311]", $"Accepted login for {remoteUser} from {AddressOf(machine)} port 50522 ssh2");
+            var kind = by?.Type.Contains("rsa", StringComparison.Ordinal) == true ? "RSA" : by?.Type.Contains("ecdsa", StringComparison.Ordinal) == true ? "ECDSA" : "ED25519";
+            SshdSays(target, by is null ? $"Accepted password for {remoteUser} {from} ssh2" : $"Accepted publickey for {remoteUser} {from} ssh2: {kind} {Fingerprint(by.Blob)}");
             // The account is looked at after the key or password is accepted, as PAM does.
             if (target.AccountRefusal(remoteUser) is { } refused)
                 return new Result("", 255, $"{warnings}{refused}\nConnection closed by {AddressOf(target)} port 22\n");
@@ -252,9 +266,9 @@ public sealed partial class SimCommands
             return result with { Error = warnings + result.Error };
         }
 
-        Result KeyFits()
+        Result KeyFits(SshKey fits)
         {
-            if (keys) return In();
+            if (keys) return In(fits);
             hasKey = true;
             return Password();
         }
@@ -277,10 +291,10 @@ public sealed partial class SimCommands
             }
             if (Read(path, user).Content is not { } content || ReadKey(content) is not { } key) continue;
             if (!allowed || !options.Keys || !(keys || both) || !Trusts(target, remoteUser, key.Blob)) continue;
-            if (key.Pass.Length == 0) return KeyFits();
+            if (key.Pass.Length == 0) return KeyFits(key);
             if (!CanAsk || options.Batch) continue;
             var tries = 0;
-            Result Phrase(string typed) => Hash(typed) == key.Pass ? KeyFits()
+            Result Phrase(string typed) => Hash(typed) == key.Pass ? KeyFits(key)
                 : ++tries < 3 ? Ask($"Enter passphrase for key '{path}': ", true, Phrase) : Password();
             return Ask($"Enter passphrase for key '{path}': ", true, Phrase, errors: warnings.ToString());
         }
@@ -294,6 +308,7 @@ public sealed partial class SimCommands
             Result Typed(string typed)
             {
                 if (allowed && !(remoteUser == "root" && root != "yes") && !target.LockedUsers.GetValueOrDefault(remoteUser) && target.PasswordMatches(remoteUser, typed)) return In();
+                SshdSays(target, $"Failed password for {(known ? "" : "invalid user ")}{remoteUser} {from} ssh2");
                 return ++tries < 3 ? Ask(prompt, true, Typed, errors: "Permission denied, please try again.\n") : Denied();
             }
             return Ask(prompt, true, Typed, errors: warnings.ToString());

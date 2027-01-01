@@ -63,4 +63,55 @@ public class SimReaderFindingsTests
         Assert.Contains("parsed OK", shell.Run("visudo -cf /tmp/try").Output);
         Assert.NotEqual(0, shell.Run("visudo -c").Code);
     }
+
+    [Fact]
+    public void Failed_sign_ins_are_in_the_secure_log_and_the_sshd_journal()
+    {
+        SimMachine machine = new();
+        machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(machine);
+        shell.Run("ssh nosuchuser@localhost");
+        foreach (string typed in new[] { "yes", "wrong", "wrong", "wrong" })
+        {
+            if (shell.Waiting is not null)
+            {
+                shell.Answer(typed);
+            }
+        }
+
+        string secure = shell.Run("grep sshd /var/log/secure", "root").Output;
+        Assert.Contains("Invalid user nosuchuser from ", secure);
+        Assert.Contains("Failed password for invalid user nosuchuser from ", secure);
+        Assert.Contains("Failed password for invalid user nosuchuser", shell.Run("journalctl -u sshd", "root").Output);
+        Assert.Contains("nosuchuser", shell.Run("lastb", "root").Output);
+    }
+
+    [Fact]
+    public void The_log_says_why_a_key_is_refused_and_how_a_sign_in_was_made()
+    {
+        SimMachine machine = new();
+        machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        SimCommands shell = new(machine);
+        shell.Run("ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519");
+        shell.Run("cp ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys");
+        shell.Run("chmod 666 ~/.ssh/authorized_keys");
+        SignIn(shell);
+        Assert.Contains("Authentication refused: bad ownership or modes for file /home/student/.ssh/authorized_keys", shell.Run("journalctl -u sshd", "root").Output);
+
+        shell.Run("chmod 600 ~/.ssh/authorized_keys");
+        SignIn(shell);
+        Assert.Contains("Accepted publickey for student from ", shell.Run("grep sshd /var/log/secure", "root").Output);
+
+        static void SignIn(SimCommands shell)
+        {
+            shell.Run("ssh -o BatchMode=no student@localhost true");
+            foreach (string typed in new[] { "yes", "wrong", "wrong", "wrong" })
+            {
+                if (shell.Waiting is not null)
+                {
+                    shell.Answer(typed);
+                }
+            }
+        }
+    }
 }
