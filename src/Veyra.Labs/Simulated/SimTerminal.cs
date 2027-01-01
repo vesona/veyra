@@ -372,7 +372,7 @@ public sealed partial class SimTerminal : ITerminalSession
         {
             _commands.PendingEdit = null;
             _output((result.Output + result.Error).Replace("\n", "\r\n"));
-            OpenEditor(edit.Path, "root", edit.Content, edit.Save, edit.Nano);
+            OpenEditor(edit.Path, "root", edit.Content, edit.Save, edit.Nano, edit.Line);
             return;
         }
         var said = (result.Mixed ?? result.Output + result.Error).Replace("\n", "\r\n");

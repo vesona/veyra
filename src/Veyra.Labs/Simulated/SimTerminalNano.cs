@@ -36,6 +36,12 @@ public sealed partial class SimTerminal
                 : Counted("Read");
         }
 
+        /// <summary>Puts the cursor on a line, counted from 1. Zero or less leaves it where it is.</summary>
+        public void Go(int line)
+        {
+            if (line > 0) _row = Math.Min(line, _lines.Count) - 1;
+        }
+
         public void Key(string key)
         {
             if (_ask == Ask.Nothing) Edit(key);

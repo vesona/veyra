@@ -107,8 +107,8 @@ public sealed class SimRhcsaGapTests
         SimulatedLab lab = Server();
         StringBuilder shown = new();
         SimTerminal terminal = new(lab.Machine, 120, 40, s => shown.Append(s), () => { });
-        // Down to the empty line kept for the new settings, then write and leave as in nano.
-        foreach (string key in (string[])["sudo systemctl edit sshd\r", "\x1b[B", "\x1b[B", "\x1b[B", "[Service]", "\r", "Restart=always", "\x0f", "\r", "\x18"])
+        // The cursor starts on the line kept for the new settings. Type, write and leave as in nano.
+        foreach (string key in (string[])["sudo systemctl edit sshd\r", "[Service]", "\r", "Restart=always", "\x0f", "\r", "\x18"])
         {
             terminal.Write(key);
         }

@@ -14,6 +14,9 @@ public sealed partial class SimCommands
     {
         /// <summary>Opened in nano even where vi is the editor, as systemctl edit does.</summary>
         public bool Nano { get; init; }
+
+        /// <summary>The line the cursor starts on, counted from 1. Zero leaves it at the top.</summary>
+        public int Line { get; init; }
     }
 
     internal Asking? Pending { get; set; }

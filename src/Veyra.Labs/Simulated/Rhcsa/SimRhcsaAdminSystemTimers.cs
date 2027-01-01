@@ -297,7 +297,8 @@ public sealed partial class SimCommands
             machine.ReloadUnits();
             machine.ReadUnitsAgain();
             return null;
-        }) { Nano = nano };
+        // systemd opens the editor where the new lines belong, under the first comment and its empty line.
+        }) { Nano = nano, Line = 4 };
         return new Result("");
     }
 

@@ -32,15 +32,17 @@ public sealed partial class SimTerminal
     }
 
     // The editor visudo, vipw and crontab -e open: vi, as on Rocky Linux, or nano when it was asked for. "save" keeps the text.
-    private void OpenEditor(string path, string user, string? content, Func<string, string?> save, bool nano)
+    private void OpenEditor(string path, string user, string? content, Func<string, string?> save, bool nano, int line = 0)
     {
         if (nano)
         {
             _nano = new Nano(this, path, user, content ?? "", save);
+            _nano.Go(line);
             _nano.Draw();
             return;
         }
         _vim = new Vim(this, path, path, user, content, isNew: false, save);
+        _vim.Go(line);
         _vim.Draw();
     }
 
