@@ -10,6 +10,7 @@ using Xunit;
 
 namespace Veyra.Tests;
 
+[Trait("Category", "Labs")]
 public sealed class SimBenchTests
 {
     private readonly SimBench _bench = new();

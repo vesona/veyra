@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Veyra.Tests;
 
+[Trait("Category", "Labs")]
 public sealed class SimIptablesTests
 {
     private readonly SimBench _bench = new();

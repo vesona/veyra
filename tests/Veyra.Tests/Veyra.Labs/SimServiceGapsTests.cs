@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Veyra.Tests.Labs;
 
+[Trait("Category", "Labs")]
 public sealed class SimServiceGapsTests
 {
     private static SimCommands Shell(SimMachine machine) => new(machine) { Interactive = false };

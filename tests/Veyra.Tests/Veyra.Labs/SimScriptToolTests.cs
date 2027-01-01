@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests;
 
 /// <summary>Ordinary things a script does, which must work as they do on a real server.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimScriptToolTests
 {
     private static SimCommands Shell()

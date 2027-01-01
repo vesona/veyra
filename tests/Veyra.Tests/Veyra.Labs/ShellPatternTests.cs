@@ -3,6 +3,7 @@ using Veyra.Labs.Simulated;
 
 namespace Veyra.Tests.Labs;
 
+[Trait("Category", "Labs")]
 public sealed class ShellPatternTests
 {
     private static SimCommands Shell() => new(new SimulatedLab().Machine);

@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>Service settings and firewall commands behave as they did on a real Ubuntu 26.04 server (checked 2026-12-29).</summary>
+[Trait("Category", "Labs")]
 public sealed class SimUnitSettingTests
 {
     private const string Unit = "/etc/systemd/system/job.service", Rules = "/etc/nftables.conf";

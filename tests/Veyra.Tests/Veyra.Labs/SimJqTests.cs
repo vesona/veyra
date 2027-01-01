@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests;
 
 /// <summary>The expected output is what jq 1.8.1 printed.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimJqTests
 {
     private const string Data = """{"servers":[{"name":"web-1","public":true,"cost":40,"tags":["web","prod"],"owner":"maria"},{"name":"db-1","public":false,"cost":85.5,"tags":["db"],"owner":null}]}""";

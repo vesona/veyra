@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Veyra.Tests.Labs;
 
+[Trait("Category", "Labs")]
 public sealed class SimAdminCommandTests
 {
     private static (SimMachine Machine, SimCommands Shell) Backup()

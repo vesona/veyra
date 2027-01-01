@@ -13,6 +13,7 @@ namespace Veyra.Tests;
 /// The bench and the network builder of Veyra Labs keep the same switch and router rules in two languages. These cases
 /// are asked of both (there: web/e2e/builder-model.spec.ts), so that one cannot change without the other.
 /// </summary>
+[Trait("Category", "Labs")]
 public sealed class SimBenchBuilderTests
 {
     private sealed record Port(int Vlan = 1, string Mode = "access", bool Up = true);

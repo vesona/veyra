@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>Habits of the GNU tools, each as seen on Ubuntu 24.04 with coreutils 9.4 and sed 4.9.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimLikeLinuxTests
 {
     private static SimCommands Shell(params string[] lines)

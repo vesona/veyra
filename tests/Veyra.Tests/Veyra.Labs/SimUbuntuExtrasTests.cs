@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>What the Ubuntu server has besides the tasks: its system cron tables, its clock and iptables.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimUbuntuExtrasTests
 {
     private sealed class Clock(DateTimeOffset start) : TimeProvider

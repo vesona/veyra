@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>The clock is told the time, so these do not depend on how fast or busy the computer is.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimScriptClockTests
 {
     private TimeSpan _time, _processor;

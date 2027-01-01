@@ -5,6 +5,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>"bash FILE" and "./FILE", run by the interpreter against the simulated server.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimScriptFileTests
 {
     private static SimCommands.Result Run(string script, string command = "bash s.sh")

@@ -5,6 +5,7 @@ using Xunit;
 namespace Veyra.Tests;
 
 /// <summary>Places where a learner's command must get the answer a real server gives.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimRealToolTests
 {
     private static SimCommands Shell(SimMachine machine) => new(machine) { Interactive = false };

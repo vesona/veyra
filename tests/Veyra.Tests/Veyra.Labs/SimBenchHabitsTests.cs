@@ -11,6 +11,7 @@ using Xunit;
 namespace Veyra.Tests;
 
 /// <summary>Small things a learner meets on the bench, found by trying it on Windows.</summary>
+[Trait("Category", "Labs")]
 public sealed class SimBenchHabitsTests
 {
     // A computer two hours ahead of UTC.

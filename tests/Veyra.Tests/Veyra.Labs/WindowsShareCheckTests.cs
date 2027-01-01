@@ -7,6 +7,7 @@ using Veyra.Labs.Environments;
 namespace Veyra.Tests.Labs;
 
 /// <summary>Runs the real check script against stand-ins for the share, the folder and the sign-in.</summary>
+[Trait("Category", "Labs")]
 public sealed class WindowsShareCheckTests
 {
     [Theory]

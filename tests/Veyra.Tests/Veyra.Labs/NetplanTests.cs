@@ -6,6 +6,7 @@ using Xunit;
 namespace Veyra.Tests;
 
 /// <summary>The places and words are what netplan 1.2 on Ubuntu 26.04 printed for the same files.</summary>
+[Trait("Category", "Labs")]
 public sealed class NetplanTests
 {
     private const string Head = "network:\n  version: 2\n  ethernets:\n    enp0s3:\n      dhcp4: false\n      addresses: [10.0.2.15/24]\n      routes:\n";

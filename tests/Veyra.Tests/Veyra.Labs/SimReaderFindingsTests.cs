@@ -7,6 +7,7 @@ using Xunit;
 namespace Veyra.Tests.Labs;
 
 /// <summary>Places where a learner saw the practice server differ from Rocky Linux.</summary>
+[Trait("Category", "Labs")]
 public class SimReaderFindingsTests
 {
     private static SimCommands Shell()
