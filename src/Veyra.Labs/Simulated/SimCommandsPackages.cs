@@ -222,7 +222,9 @@ public sealed partial class SimCommands
         if (command is null)
             return Fail($"su: the simulated server cannot open a second shell. Run one command with: sudo -u {name} COMMAND");
         if (Nesting > MostNested) return Fail("su: the simulated server stops shells this deep");
-        return Child().Run(command, name);
+        SimCommands child = Child();
+        if (!machine.IsRhcsa) child.LogIn(name);
+        return child.Run(command, name);
     }
 
     private Result Apt(string command, List<string> args, string user)

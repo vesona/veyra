@@ -47,6 +47,7 @@ public sealed partial class SimCommands
                     Group = user == "root" && machine.OnShare(next) ? "nobody" : inherits != 0 ? above.Group : machine.IsRhcsa ? machine.PrimaryGroupOf(user) : user,
                     Mode = (next == path && (m >= 0 || !machine.IsRhcsa) ? mode : machine.IsRhcsa ? NewMode(user, folder: true) : SimMachine.Octal("777") & ~_mask) | inherits,
                 };
+                Inherit(above, machine.Files[next], next == path && m >= 0 ? mode : SimMachine.Octal("777"));
             }
         }
         return new Result("");
@@ -233,8 +234,11 @@ public sealed partial class SimCommands
     private void Carry(SimFile from, string to, string user, bool preserve)
     {
         if (!machine.Files.TryGetValue(to, out var copy)) return;
+        if (preserve) (copy.Acl, copy.DefaultAcl) = (from.Acl?.Copy(), from.DefaultAcl?.Copy());
         if (!preserve)
         {
+            // The default list of the folder takes the place of the umask here too.
+            if (machine.Files.GetValueOrDefault(Parent(to)) is { DefaultAcl: not null } above) { Inherit(above, copy, from.Mode & SimMachine.Octal("777")); return; }
             var mask = machine.IsRhcsa ? Umask(user) : _mask;
             copy.Mode = (from.Mode & ~mask & SimMachine.Octal("777")) | (copy.Mode & SimMachine.SetGroupId);
             return;
@@ -410,6 +414,8 @@ public sealed partial class SimCommands
                 // A share of one processor, as systemd reports the CPUQuota= setting.
                 var value = args[property + 1] == "CPUQuotaPerSecUSec"
                     ? CpuQuota(unit) is { } share ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{share * 10:0.###}ms") : "infinity"
+                    : args[property + 1] is "LimitNOFILE" or "LimitNOFILESoft"
+                    ? ServiceFiles(unit, args[property + 1] == "LimitNOFILESoft")
                     : SimMachine.Setting(unit, args[property + 1]) ?? args[property + 1] switch
                     {
                         // What systemd reports for a setting the unit leaves out.

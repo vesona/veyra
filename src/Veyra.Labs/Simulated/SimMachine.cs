@@ -23,6 +23,10 @@ public sealed class SimFile
     internal long Size;
     /// <summary>The attributes chattr sets, as lsattr names them.</summary>
     internal string Attributes = "";
+    /// <summary>The entries setfacl added. With them, the group bits of the mode are the mask.</summary>
+    public SimAcl? Acl;
+    /// <summary>On a folder, the entries new files in it start with.</summary>
+    public SimAcl? DefaultAcl;
 }
 
 public sealed record SimFileState(string Content, string Owner, string Group, int Mode, bool IsDirectory,
@@ -40,6 +44,11 @@ public sealed record SimFileState(string Content, string Owner, string Group, in
     /// <summary>The attributes chattr set.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Attributes { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SimAcl? Acl { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SimAcl? DefaultAcl { get; init; }
 }
 
 /// <summary>Everything about a simulated machine, so an unfinished problem survives a restart of the app.</summary>
@@ -180,7 +189,8 @@ public sealed partial class SimMachine
     private SimState Snapshot() => new(
         NumberHardLinks().ToDictionary(f => f.Key, f => new SimFileState(f.Value.Content, f.Value.Owner, f.Value.Group, f.Value.Mode, f.Value.IsDirectory, f.Value.Link, f.Value.Modified, f.Value.Label)
         { Inode = IsRhcsa && f.Value.Inode > 0 ? f.Value.Inode : null, Size = f.Value.Size > 0 ? f.Value.Size : null,
-            Attributes = f.Value.Attributes.Length > 0 ? f.Value.Attributes : null }),
+            Attributes = f.Value.Attributes.Length > 0 ? f.Value.Attributes : null,
+            Acl = f.Value.Acl?.Copy(), DefaultAcl = f.Value.DefaultAcl?.Copy() }),
         [.. Journal], Enabled, Active, Failed, ListeningPort, _dbHost,
         Groups.ToDictionary(g => g.Key, g => g.Value.ToArray()), TimerEnabled, TimerActive, BackupFailed,
         new(Units), [.. NamedGroups],
@@ -216,7 +226,7 @@ public sealed partial class SimMachine
         foreach (var (path, f) in state.Files)
         {
             if (f.Inode is { } number && linked.TryGetValue(number, out var same)) { Files[path] = same; continue; }
-            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0, Label = f.Label, Size = f.Size ?? 0, Attributes = f.Attributes ?? "" };
+            Files[path] = new SimFile { Content = f.Content, Owner = f.Owner, Group = f.Group, Mode = f.Mode, IsDirectory = f.IsDirectory, Link = f.Link, Modified = f.Modified ?? Now, Inode = f.Inode ?? 0, Label = f.Label, Size = f.Size ?? 0, Attributes = f.Attributes ?? "" , Acl = f.Acl?.Copy(), DefaultAcl = f.DefaultAcl?.Copy() };
             if (f.Inode is { } first) linked[first] = Files[path];
         }
         Journal.Clear();

@@ -94,7 +94,7 @@ public sealed partial class SimMachine
     /// <summary>The heading a key belongs under, for those that are easily put under another.</summary>
     private static string? HomeOf(string key) => key switch
     {
-        "ExecStart" or "ExecStartPre" or "User" or "Group" or "Type" or "Restart" or "RestartSec" or "WorkingDirectory" => "Service",
+        "LimitNOFILE" or "ExecStart" or "ExecStartPre" or "User" or "Group" or "Type" or "Restart" or "RestartSec" or "WorkingDirectory" => "Service",
         "Wants" or "Requires" or "After" => "Unit",
         "WantedBy" => "Install",
         "OnCalendar" or "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec" => "Timer",

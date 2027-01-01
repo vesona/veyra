@@ -16,7 +16,7 @@ public sealed partial class SimCommands(SimMachine start)
         "cmp", "cp", "groupadd", "help", "history", "hostname", "id", "journalctl", "ls", "mkdir", "nano", "nft", "passwd", "ping", "printf", "pwd", "rm", "sed",
         "sha256sum", "stat", "sudo", "systemctl", "tail", "tee", "test", "touch", "useradd", "adduser", "addgroup", "deluser", "userdel", "chsh", "visudo", "usermod", "whoami",
         "basename", "dirname", "false", "file", "less", "ln", "more", "mv", "readlink", "rmdir", "true", "type",
-        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "timeout", "expr", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm", "umask", "gzip", "gunzip", "zcat",
+        "apt", "apt-get", "command", "diff", "install", "rsync", "su", "tar", "export", "sleep", "unset", "xargs", "seq", "timeout", "expr", "read", "break", "continue", ":", "crontab", "git", "docker", "mktemp", "realpath", "paste", "comm", "umask", "gzip", "gunzip", "zcat", "getfacl", "setfacl", "ulimit",
     ];
 
     /// <summary>Every command the simulated shell knows, in order, for help and tab completion.</summary>
@@ -341,6 +341,9 @@ public sealed partial class SimCommands(SimMachine start)
             case "tar": return Tar(rest, stdin, user);
             case "truncate": return Truncate(rest, user);
             case "chmod": return Chmod(rest, user);
+            case "setfacl": return Setfacl(rest, user);
+            case "getfacl": return Getfacl(rest, user);
+            case "ulimit": return Ulimit(rest, user);
             case "chown" or "chgrp":
                 var deep = flags.Any(a => a == "--recursive" || (!a.StartsWith("--", StringComparison.Ordinal) && a.Contains('R')));
                 return Chown(command, operands, user, deep, Has("v", "--verbose"), Has("c", "--changes"));
@@ -571,6 +574,7 @@ public sealed partial class SimCommands(SimMachine start)
             var squashed = user == "root" && machine.OnShare(path);
             machine.Files[path] = new SimFile { Content = content, Owner = squashed ? "nobody" : user, Group = squashed ? "nobody" : group, Modified = machine.Now };
             machine.Files[path].Mode = machine.IsRhcsa ? NewMode(user, folder: false) : SimMachine.Octal("666") & ~_mask;
+            Inherit(dir, machine.Files[path], SimMachine.Octal("666"));
             return null;
         }
     }

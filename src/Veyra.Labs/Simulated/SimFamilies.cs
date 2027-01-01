@@ -44,8 +44,21 @@ public sealed partial class SimMachine
     {
         // Root may read and write anything, but runs a file only when somebody may.
         if (user == "root") return (bits & 1) == 0 || file.IsDirectory || (file.Mode & 0b001_001_001) != 0;
+        if (file.Acl is { } acl && file.Owner != user) return Listed(acl, file, user, bits);
         var shift = file.Owner == user ? 6 : GroupsOf(user).Contains(file.Group) ? 3 : 0;
         return ((file.Mode >> shift) & bits) == bits;
+    }
+
+    // As Linux reads a list: an entry for the user decides; else any of their groups that is listed may allow it, and
+    // one that is listed but allows too little still keeps "others" out. The mask limits every one of these.
+    private bool Listed(SimAcl acl, SimFile file, string user, int bits)
+    {
+        var mask = (file.Mode >> 3) & 7;
+        if (acl.Users.TryGetValue(user, out var own)) return (own & mask & bits) == bits;
+        var groups = GroupsOf(user).ToHashSet(StringComparer.Ordinal);
+        var listed = acl.Groups.Where(g => groups.Contains(g.Key)).Select(g => g.Value).ToList();
+        if (groups.Contains(file.Group)) listed.Add(acl.Group);
+        return listed.Count > 0 ? listed.Any(g => (g & mask & bits) == bits) : (file.Mode & bits) == bits;
     }
 
     private void ApplyFamily(StepSpec step)

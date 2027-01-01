@@ -18,7 +18,7 @@ public sealed partial class SimCommands
         ("Users", [("whoami", "your user name"), ("id", "a user's numbers and groups"), ("groups", "a user's groups"), ("who", "who is signed in"), ("w", "who is doing what"), ("last", "who signed in before"), ("lastb", "who was turned away"),
             ("getent", "look up users and more"), ("useradd", "add a user"), ("adduser", "add a user, or put one in a group"), ("deluser", "take a user out of a group"), ("userdel", "delete a user"), ("usermod", "change a user"), ("chsh", "change a login shell"), ("groupadd", "add a group"), ("addgroup", "add a group"), ("gpasswd", "change group members"),
             ("passwd", "set or lock a password"), ("chage", "password and account expiry"), ("sudo", "run as root or another user"), ("visudo", "check or edit sudo rules"), ("su", "run as another user")]),
-        ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group")]),
+        ("Access", [("chmod", "change permissions"), ("chown", "change the owner"), ("chgrp", "change the group"), ("getfacl", "show access lists"), ("setfacl", "change access lists"), ("ulimit", "show or set the limit on open files")]),
         ("Services", [("systemctl", "control services"), ("journalctl", "read logs"), ("docker", "run containers"), ("dmesg", "kernel messages")]),
         ("Processes", [("ps", "list processes"), ("top", "busiest processes"), ("pgrep", "find processes by name"), ("pidof", "process numbers of a program"),
             ("kill", "send a signal"), ("pkill", "signal by name"), ("lsof", "open files and ports"), ("free", "memory use"), ("uptime", "time since start")]),

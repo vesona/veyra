@@ -199,7 +199,7 @@ public sealed partial class SimCommands
         {
             var shown = path == SimMachine.CollectorOutput ? $"{Written(name)} -> {Collector.Log} (deleted)"
                 : file.Link is { } link ? $"{Written(name)} -> {(_lsQuotes ? QuotedName(link) : link)}" : Written(name);
-            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(machine.IsRhcsa ? "." : "")} {LinkCount(path, file).ToString(CultureInfo.InvariantCulture).PadLeft(links)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {time(file.Modified)} {shown}\n");
+            text.Append(Number((name, path))).Append($"{Symbolic(file)}{(file.Acl is not null || file.DefaultAcl is not null ? "+" : machine.IsRhcsa ? "." : "")} {LinkCount(path, file).ToString(CultureInfo.InvariantCulture).PadLeft(links)} {Who(file.Owner).PadRight(owners)} {Who(file.Group).PadRight(groups)} {(labels ? machine.ContextOf(path).PadRight(labelWidth) + " " : "")}{size.PadLeft(width)} {time(file.Modified)} {shown}\n");
         }
         return text.ToString();
     }
