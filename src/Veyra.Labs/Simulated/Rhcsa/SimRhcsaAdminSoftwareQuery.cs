@@ -111,8 +111,7 @@ public sealed partial class SimCommands
             if (!isPath && matches.Count == 0) matches = [.. Holding("/usr/bin/" + spec)];
             foreach (var p in matches.OrderBy(p => p.Name, StringComparer.Ordinal))
             {
-                var file = isPath ? p.Files.Concat(SimMachine.ConfigFilesOf(p.Name)).FirstOrDefault(f => Glob(spec, f) || Glob(spec, f.Replace("/usr/sbin/", "/usr/bin/", StringComparison.Ordinal))
-                    || f == "/usr" + spec) : p.Name == spec ? null : p.Files.FirstOrDefault(f => f.EndsWith("/bin/" + spec, StringComparison.Ordinal) || f.EndsWith("/sbin/" + spec, StringComparison.Ordinal));
+                var file = isPath ? p.Files.Concat(SimMachine.ConfigFilesOf(p.Name)).FirstOrDefault(f => Glob(spec, f) || f == "/usr" + spec) : p.Name == spec ? null : p.Files.FirstOrDefault(f => f.EndsWith("/bin/" + spec, StringComparison.Ordinal) || f.EndsWith("/sbin/" + spec, StringComparison.Ordinal));
                 void Block(string evr, string repo)
                 {
                     count++;

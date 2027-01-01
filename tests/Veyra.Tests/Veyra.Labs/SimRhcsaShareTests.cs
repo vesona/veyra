@@ -104,7 +104,7 @@ public sealed class SimRhcsaShareTests
         SimCommands.Result result = shell.Run("mount -a");
         // 64: one line failed and another worked.
         result.Code.Should().Be(64);
-        result.Error.Should().Be("mount.nfs: mounting serverb:/shares/none failed, reason given by server: No such file or directory\n");
+        result.Error.Should().Be("mount.nfs: access denied by server while mounting serverb:/shares/none\n");
         Works(shell, "findmnt -n -o SOURCE /data").Should().Be("/dev/vdb\n");
     }
 

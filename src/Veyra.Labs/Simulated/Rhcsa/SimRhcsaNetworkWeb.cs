@@ -181,7 +181,7 @@ public sealed partial class SimCommands
         {
             if (!machine.IsUnitActive(unit + ".service")) continue;
             foreach (var port in machine.PortsOf(unit))
-                said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"{name}\",pid={MainProcessOf(unit + ".service")?.Pid ?? 800 + port % 97},fd=4))" : "")}\n");
+                said.Append($"LISTEN 0      {(unit == "sshd" ? 128 : 511),-6} {(unit == "sshd" ? "0.0.0.0" : "*"),18}:{port,-6}{(unit == "sshd" ? "0.0.0.0:*" : "*:*"),15}{(process ? $"    users:((\"{name}\",pid={MainProcessOf(unit + ".service")?.Pid ?? 800 + port % 97},fd=4))" : "")}\n");
         }
         foreach (var (unit, web) in machine.FolderServers())
             said.Append($"LISTEN 0      {5,-6} {web.Address,18}:{web.Port,-6}{"0.0.0.0:*",15}{(process ? $"    users:((\"python3\",pid={machine.Procs().FirstOrDefault(p => p.Unit == unit)?.Pid},fd=3))" : "")}\n");

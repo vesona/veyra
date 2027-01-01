@@ -141,12 +141,18 @@ public sealed partial class SimCommands
         if (machine.Lookup(host) is not { } found) return Fail($"ping: {host}: Name or service not known", 2);
         var address = found.Address;
         var local = address.StartsWith("127.", StringComparison.Ordinal) || address == "::1" || machine.OwnAddresses().Contains(address);
-        if (!local && machine.SourceTo(address) is null) return Fail("ping: connect: Network is unreachable", 2);
+        var source = local ? null : machine.SourceTo(address);
+        if (!local && source is null && !machine.HasDefaultRoute(address.Contains(':'))) return Fail("ping: connect: Network is unreachable", 2);
         var answers = local || address == "172.25.250.254" || machine.PeerAt(address) is not null;
-        var said = new StringBuilder($"PING {host} ({address}) 56(84) bytes of data.\n");
-        for (var seq = 1; seq <= count && answers; seq++) said.Append($"64 bytes from {found.Name} ({address}): icmp_seq={seq} ttl=64 time=0.{3 + seq % 3}41 ms\n");
-        if (!answers) said.Append($"From {machine.SourceTo(address)} icmp_seq=1 Destination Host Unreachable\n");
-        said.Append($"\n--- {host} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count > 1 ? $"{count - 1}004" : "0")}ms\n");
+        // A name is printed as the machine's full name. An address that was typed stays an address.
+        var literal = System.Net.IPAddress.TryParse(host, out _);
+        var target = literal ? host : found.Name;
+        var from = literal ? address : $"{found.Name} ({address})";
+        var said = new StringBuilder(address.Contains(':') ? $"PING {target} ({address}) 56 data bytes\n" : $"PING {target} ({address}) 56(84) bytes of data.\n");
+        for (var seq = 1; seq <= count && answers; seq++) said.Append($"64 bytes from {from}: icmp_seq={seq} ttl=64 time=0.{3 + seq % 3}41 ms\n");
+        // Only a neighbour on the same network can be reported as missing. Past a gateway there is no word at all.
+        if (!answers && source is not null) said.Append($"From {source} icmp_seq=1 Destination Host Unreachable\n");
+        said.Append($"\n--- {target} ping statistics ---\n{count} packets transmitted, {(answers ? count : 0)} received, {(answers ? 0 : 100)}% packet loss, time {(count > 1 ? $"{count - 1}004" : "0")}ms\n");
         if (!counted) said.Append("^C (stopped after three; give -c to choose the number)\n");
         return new Result(said.ToString(), answers ? 0 : 1);
     }

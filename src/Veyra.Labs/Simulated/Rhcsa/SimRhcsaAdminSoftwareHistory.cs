@@ -39,8 +39,12 @@ public sealed partial class SimCommands
                     + string.Concat(listed.Reverse().Select(p => $"{p.Id,6} | {(p.Line.Length > 24 ? p.Line[..24] : p.Line),-24} | {p.When,-16} | {(p.Action.Length > 14 ? "I, U" : p.Action),-14} | {Math.Max(p.Steps.Count, p.Id == 1 ? machine.InstalledPackages().Count : 0),4}\n")));
             case "info":
                 if (Find(args.ElementAtOrDefault(1)) is not { } shown) return NoSuch();
-                return new Result($"Transaction ID : {shown.Id}\nBegin time     : {shown.When}\nUser           : root <root>\nReturn-Code    : Success\nReleasever     : 10\nCommand Line   : {shown.Line}\nComment        : \nPackages Altered:\n"
-                    + string.Concat(shown.Steps.Select(s => $"    {(s.Act == Act.Remove ? "Removed" : s.Act.ToString()),-9} {Nvra(s),-45} @{s.Repo}\n")));
+                // As dnf writes it: the epoch in front of the version, and the columns as wide as their longest entry.
+                var altered = shown.Steps.Select(s => (Verb: s.Act == Act.Remove ? "Removed" : s.Act.ToString(), Package: $"{s.Name}-{s.Evr}.{s.Arch}", s.Repo)).ToList();
+                var verbWidth = altered.Max(a => a.Verb.Length);
+                var packageWidth = altered.Max(a => a.Package.Length);
+                return new Result($"Transaction ID : {shown.Id}\nBegin time     : {shown.When}\nUser           : Super User <root>\nReturn-Code    : Success\nReleasever     : 10\nCommand Line   : {shown.Line}\nPersistence    : Persist\nComment        : \nPackages Altered:\n"
+                    + string.Concat(altered.Select(a => $"    {a.Verb.PadRight(verbWidth)} {a.Package.PadRight(packageWidth)} @{a.Repo}\n")));
             case "userinstalled":
                 return new Result("Packages installed by user\n" + string.Concat(machine.InstalledPackages().Where(p => p.Reason is "user" or "base" && p.Name != "gpg-pubkey").Select(p => p.Nvra + "\n")));
             case "undo" or "redo":

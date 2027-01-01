@@ -523,7 +523,7 @@ public sealed partial class SimCommands
             "pv_count" => new("#PV", r => $"{r.G.Pvs.Count}", true),
             "lv_count" => new("#LV", r => $"{r.G.Lvs.Count}", true),
             "snap_count" => new("#SN", _ => "0", true),
-            "vg_attr" or "attr" => new("Attr", _ => "wz--n-"),
+            "vg_attr" or "attr" => new("Attr", _ => "wz--n--"),
             "vg_size" or "size" => new("VSize", r => Bytes(r.G, disks.VgExtents(r.G)), true),
             "vg_free" or "free" => new("VFree", r => Bytes(r.G, disks.VgFree(r.G)), true),
             "vg_extent_size" or "extent_size" => new("Ext", r => Bytes(r.G, 1), true),

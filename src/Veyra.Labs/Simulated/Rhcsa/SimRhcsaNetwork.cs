@@ -284,6 +284,10 @@ public sealed partial class SimMachine
         ? Wire.To(address) is { Way: Bench.Way.Open, From: var from } ? from : null
         : Interfaces.SelectMany(AddressesOn).FirstOrDefault(own => SameSubnet(address, own))?.Split('/')[0];
 
+    /// <summary>Whether a gateway takes what is not on one of this machine's own networks.</summary>
+    internal bool HasDefaultRoute(bool six) => Wire is null
+        && Interfaces.Any(device => ActiveOn(device)?.GetValueOrDefault(six ? "ipv6.gateway" : "ipv4.gateway") is { Length: > 0 });
+
     /// <summary>The other machine at an address, when it can be reached from here.</summary>
     internal SimMachine? PeerAt(string address) => Wire is not null
         ? Wire.To(address) is { Machine: { } there } && there != this ? there : null

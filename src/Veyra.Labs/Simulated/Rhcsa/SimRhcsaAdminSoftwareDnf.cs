@@ -288,7 +288,7 @@ public sealed partial class SimCommands
 
     // The packages that hold a file, or that answer to a capability written like one.
     private static IEnumerable<SimMachine.Package> Holding(string pattern) => SimMachine.Catalog.Values
-        .Where(p => p.Files.Concat(SimMachine.ConfigFilesOf(p.Name)).Any(f => Glob(pattern, f) || Glob(pattern, f.Replace("/usr/sbin/", "/usr/bin/", StringComparison.Ordinal))
+        .Where(p => p.Files.Concat(SimMachine.ConfigFilesOf(p.Name)).Any(f => Glob(pattern, f)
             || (pattern.StartsWith("/bin/", StringComparison.Ordinal) && f == "/usr" + pattern) || (pattern.StartsWith("/sbin/", StringComparison.Ordinal) && f == "/usr" + pattern)));
 
     // ---- the cache --------------------------------------------------------------------------

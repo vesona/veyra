@@ -39,7 +39,7 @@ public sealed class SimRhcsaByHandTests
             .Should().Contain("serverb:/shares/forms ro,").And.Contain("% /mnt/forms").And.Contain("readme").And.NotContain("does not exist");
         AsRoot(lab, "umount /mnt/forms", "findmnt /mnt/forms", "echo 'serverb:/shares/forms /mnt/forms nfs defaults 0 0' >> /etc/fstab", "mount /mnt/forms", "umount /mnt/forms").Should().BeEmpty();
         AsRoot(lab, "mount -a", "mount").Should().Contain("serverb:/shares/forms on /mnt/forms type nfs4 (rw,");
-        AsRoot(lab, "echo 'serverb:/shares/none /mnt/forms nfs defaults 0 0' > /tmp/t", "umount /mnt/forms", "mount -a -T /tmp/t").Should().Contain("No such file or directory");
+        AsRoot(lab, "echo 'serverb:/shares/none /mnt/forms nfs defaults 0 0' > /tmp/t", "umount /mnt/forms", "mount -a -T /tmp/t").Should().Contain("access denied by server");
     }
 
     [Fact]

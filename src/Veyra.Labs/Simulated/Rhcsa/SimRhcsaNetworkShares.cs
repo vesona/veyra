@@ -78,7 +78,7 @@ public sealed partial class SimMachine
         var shared = server.ExportOf(path);
         var remote = server.Files.GetValueOrDefault(path) ?? (above.Count > 0 ? new SimFile { IsDirectory = true, Mode = Octal("755") } : null);
         if (shared is null && above.Count == 0 || remote is not { IsDirectory: true })
-            return $"mount.nfs: mounting {source} failed, reason given by server: No such file or directory";
+            return $"mount.nfs: access denied by server while mounting {source}";
         // The server's files are shown under the mount point. What was in the folder is hidden until the share goes.
         var hidden = Files.Keys.Where(p => p.StartsWith(target + "/", StringComparison.Ordinal)).ToList();
         foreach (var file in hidden)

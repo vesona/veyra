@@ -198,7 +198,9 @@ public sealed partial class SimMachine
     private void NoteProblem(string unit, string command, (string Status, string First, string Step, string Reason) problem)
     {
         var program = command.TrimStart('-', '@', '+', '!').Split(' ')[0];
-        var label = $"({program[(program.LastIndexOf('/') + 1)..]})[{NextPid()}]";
+        // systemd names the process that could not start with the last eight characters of the program's name.
+        var file = program[(program.LastIndexOf('/') + 1)..];
+        var label = $"({file[^Math.Min(file.Length, 8)..]})[{NextPid()}]";
         Note(label, $"{unit}: {problem.First}", 3, unit);
         Note(label, $"{unit}: Failed at step {problem.Step} spawning {program}: {problem.Reason}", 3, unit);
         NoteExit(unit, problem.Status);
