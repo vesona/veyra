@@ -54,7 +54,7 @@ public sealed partial class SimCommands(SimMachine start)
     /// <summary>Whether what a command prints lands on a terminal, as it does for a learner, and not in a check's capture.</summary>
     public bool Interactive { get; init; } = true;
 
-    /// <summary>The terminal's width, for the app's own messages. The terminal keeps it up to date.</summary>
+    /// <summary>The terminal's width, for lists and the app's own messages. The terminal keeps it up to date.</summary>
     public int ScreenColumns { get; set; } = 80;
 
     // Whether the command running now writes to the terminal, and not into a pipe or a file.

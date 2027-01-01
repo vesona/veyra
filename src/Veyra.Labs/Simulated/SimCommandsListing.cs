@@ -164,7 +164,7 @@ public sealed partial class SimCommands
 
     private string Describe(List<(string Name, string Path)> entries, Func<char, bool> has, bool total)
     {
-        // On a terminal ls fills columns down an 80-character screen; into a pipe or a file it writes one name a line.
+        // On a terminal ls fills columns down the screen, as wide as it is; into a pipe or a file it writes one name a line.
         // -F marks what each name is: a folder, a link or a program.
         // ls -i, which only the practice server has so far, puts the inode number first.
         string Number((string Name, string Path) e) => has('i') && machine.IsRhcsa ? $"{machine.InodeOf(machine.Files[e.Path])} " : "";
@@ -180,7 +180,7 @@ public sealed partial class SimCommands
         {
             var contexts = labels ? entries.Select(e => machine.ContextOf(e.Path).Length).DefaultIfEmpty(0).Max() : 0;
             var shownNames = entries.Select(e => Number(e) + (labels ? $"{machine.ContextOf(e.Path).PadLeft(contexts)} " : "") + Marked(e)).ToList();
-            return shownNames.Count == 0 ? "" : has('1') || !_toTerminal ? Join(shownNames) : Columns(shownNames, 80);
+            return shownNames.Count == 0 ? "" : has('1') || !_toTerminal ? Join(shownNames) : Columns(shownNames, ScreenColumns);
         }
         var text = new StringBuilder();
         var rows = entries.Select(e => (e.Name, e.Path, File: machine.Files[e.Path])).ToList();

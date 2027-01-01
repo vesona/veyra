@@ -402,9 +402,9 @@ public sealed partial class SimCommands
                 .Select(v => right.Contains(v.c) ? v.Text.PadLeft(v.width) : v.c == widths.Count - 1 ? v.Text : v.Text.PadRight(v.width))))) };
         }
         if (lines.Count == 0) return source with { Output = "" };
-        // Without -t the lines fill an 80 column screen downwards, padded with tabs.
+        // Without -t the lines fill the screen downwards, or 80 columns in a file, padded with tabs.
         var width = (lines.Max(l => l.Length) / 8 + 1) * 8;
-        var across = Math.Max(1, 80 / width);
+        var across = Math.Max(1, (_toTerminal ? ScreenColumns : 80) / width);
         var down = (lines.Count + across - 1) / across;
         return source with
         {

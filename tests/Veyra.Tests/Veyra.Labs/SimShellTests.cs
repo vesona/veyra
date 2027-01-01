@@ -76,6 +76,21 @@ public sealed class SimShellTests
     }
 
     [Fact]
+    public void Ls_fills_the_terminal_and_never_runs_past_its_edge()
+    {
+        SimCommands shell = Shell(interactive: true);
+        string[] Rows(int width)
+        {
+            shell.ScreenColumns = width;
+            return shell.Run("ls /etc").Output.TrimEnd().Split('\n');
+        }
+
+        Rows(68).Should().OnlyContain(row => row.Length <= 68);
+        Rows(40).Should().OnlyContain(row => row.Length <= 40);
+        Rows(40).Length.Should().BeGreaterThan(Rows(120).Length);
+    }
+
+    [Fact]
     public void Ls_hides_dot_files_and_writes_one_name_a_line_into_a_pipe()
     {
         Shell().Run("ls d").Output.Should().Be("a.txt\nb.txt\nsub\n");
