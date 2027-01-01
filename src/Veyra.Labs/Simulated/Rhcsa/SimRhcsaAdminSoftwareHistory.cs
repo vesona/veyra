@@ -40,7 +40,7 @@ public sealed partial class SimCommands
             case "info":
                 if (Find(args.ElementAtOrDefault(1)) is not { } shown) return NoSuch();
                 // As dnf writes it: the epoch in front of the version, and the columns as wide as their longest entry.
-                var altered = shown.Steps.Select(s => (Verb: s.Act == Act.Remove ? "Removed" : s.Act.ToString(), Package: $"{s.Name}-{s.Evr}.{s.Arch}", s.Repo)).ToList();
+                var altered = shown.Steps.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => (Verb: s.Act == Act.Remove ? "Removed" : s.Act.ToString(), Package: $"{s.Name}-{s.Evr}.{s.Arch}", Repo: s.Act == Act.Remove ? "@System" : s.Repo)).ToList();
                 var verbWidth = altered.Max(a => a.Verb.Length);
                 var packageWidth = altered.Max(a => a.Package.Length);
                 return new Result($"Transaction ID : {shown.Id}\nBegin time     : {shown.When}\nUser           : Super User <root>\nReturn-Code    : Success\nReleasever     : 10\nCommand Line   : {shown.Line}\nPersistence    : Persist\nComment        : \nPackages Altered:\n"
