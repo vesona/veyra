@@ -57,7 +57,8 @@ public sealed partial class SimBench
         if (_lines.Count > MostLines) _lines.RemoveRange(0, _lines.Count - MostLines);
     }
 
-    private DateTime Now => (_clock ?? TimeProvider.System).GetLocalNow().DateTime;
+    // UTC, like the machines' own clocks, so that a line here can be found in their logs.
+    private DateTime Now => (_clock ?? TimeProvider.System).GetUtcNow().DateTime;
 
     /// <summary>Puts one more thing in the rack. Null when there is no room for another of its kind.</summary>
     public BenchNode? Add(string kind)

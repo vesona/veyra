@@ -24,13 +24,14 @@ public sealed class SimBenchHabitsTests
 
     public SimBenchHabitsTests()
     {
-        foreach (string kind in (string[])[BenchKind.Switch, BenchKind.Ubuntu, BenchKind.Rocky])
+        foreach (string kind in (string[])[BenchKind.Switch, BenchKind.Router, BenchKind.Ubuntu, BenchKind.Rocky])
         {
             _bench.Add(kind).Should().NotBeNull();
         }
 
         _bench.Plug(new("web01", 1), new("switch1", 1)).Should().NotBeNull();
         _bench.Plug(new("files01", 1), new("switch1", 2)).Should().NotBeNull();
+        _bench.Plug(new("router1", 1), new("switch1", 3)).Should().NotBeNull();
     }
 
     private string Run(string machine, string command)
@@ -54,6 +55,9 @@ public sealed class SimBenchHabitsTests
     {
         Run("files01", "date +%z").Trim().Should().Be("+0000");
         Run("web01", "date +%H").Should().Be(Run("files01", "date +%H"));
+
+        Run("web01", "ping -c 1 files01");
+        _bench.Lines()[^1].At.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
     }
 
     [Fact]
