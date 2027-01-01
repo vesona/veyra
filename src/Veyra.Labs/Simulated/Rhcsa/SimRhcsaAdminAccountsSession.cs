@@ -147,7 +147,14 @@ public sealed partial class SimCommands
             child.Cwd = login && homeThere ? home : Cwd;
             child.KeepMask(account.Name, mask);
             // What is piped in reaches a single command, as in "echo COMMAND | sudo -iu nora at 02:15".
+            var before = machine.Procs().Select(p => p.Pid).ToHashSet();
             var result = stdin.Length > 0 && !run.Any("|&;<>()$`*?\n".Contains) ? child.Execute([.. Tokenize(run).Select(t => t.Text)], stdin, account.Name) : child.RunScript(run, account.Name);
+            // What that shell left running is not a job of the shell that called it.
+            foreach (var left in machine.Procs().Where(p => p.Job > 0 && !before.Contains(p.Pid)))
+            {
+                left.Job = 0;
+                machine.Keep(left);
+            }
             // A question asked inside is answered at this terminal.
             Pending = child.Pending;
             return new Result(said + result.Output, result.Code, warning + result.Error);
@@ -504,7 +511,8 @@ public sealed partial class SimCommands
         var path = given is null ? SimMachine.SudoersPath : Full(given);
         var check = options.Any(o => o.Option == 'c');
         PendingEdit = null;
-        if (user != "root") return Fail($"visudo: {path}: Permission denied");
+        // Checking needs no more than reading the file; changing it needs root.
+        if (user != "root" && (!check || machine.Files.ContainsKey(path) && Read(path, user).Content is null)) return Fail($"visudo: {path}: Permission denied");
         if (check)
         {
             // The main file brings the ones it includes with it.

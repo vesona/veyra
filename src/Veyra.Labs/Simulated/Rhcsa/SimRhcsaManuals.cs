@@ -151,7 +151,8 @@ public sealed partial class SimCommands
         "md5sum", "mkdir", "mv", "nproc", "pwd", "readlink", "rm", "rmdir", "sort", "stat", "tail", "tee", "touch", "tr", "uname", "uniq", "wc", "whoami",
     };
 
-    // info, for one program. The words under its heading are the manual page's: the practice server has no info files.
+    // info, for one program. The practice server has no info files: a core utility's node is its manual page set out as info
+    // sets it out, and for another program info shows the manual page, as the real one does.
     private Result InfoPage(List<string> args, string user)
     {
         // "-o FILE" writes the page into a file.
@@ -173,12 +174,44 @@ public sealed partial class SimCommands
         var found = Pages(name, null);
         if (found.Count == 0) return Fail($"info: No menu item '{name}' in node '(dir)Top'", 1);
         var head = Coreutils.Contains(name) ? $"File: coreutils.info,  Node: {name} invocation,  Up: Top" : $"File: *manpages*,  Node: {name},  Up: (dir)";
-        var text = $"{head}\n\n{RhcsaManualPages.Entry("man/" + found[0].Page)}";
+        var page = RhcsaManualPages.Entry("man/" + found[0].Page) ?? "";
+        var text = $"{head}\n\n{(Coreutils.Contains(name) ? AsInfo(name, Plain(page)) : page)}";
         // Into a file with -o goes this one node. What its menu leads to comes along only with --subnodes, or with ">".
         if (into is not null && name == "ls" && !args.Contains("--subnodes"))
             text = $"{head}\n\nThe 'ls' program lists information about files (of any type, including directories).\n\n* Menu:\n\n* Which files are listed::\n* What information is listed::\n* Sorting the output::\n* Formatting the file names::\n";
         if (into is not null) return Write(Full(into), Plain(text), user) is { } why ? Fail($"info: {into}: {why}") : new Result("");
         return Read(text, $"/usr/share/info/{(Coreutils.Contains(name) ? "coreutils" : name)}.info.gz", $"info {name}");
+    }
+
+    // A manual page set out as an info node: a heading with a line under it, and each option quoted on a line of its own
+    // above what it does.
+    private static string AsInfo(string name, string page)
+    {
+        // Info neither splits a word at the end of a line nor pads a line to fill it.
+        var lines = Regex.Replace(page, "\u2010\n +", "").Split('\n');
+        static string Tight(string words) => Regex.Replace(words.Trim(), " {2,}", " ");
+        var title = lines.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(name + " - ", StringComparison.Ordinal));
+        var heading = $"'{name}': {(title is null ? name : title[(name.Length + 3)..])}";
+        var text = new StringBuilder().Append(heading).Append('\n').Append('=', heading.Length).Append("\n\n");
+        var at = Array.FindIndex(lines, l => l == "SYNOPSIS");
+        if (at < 0) return page;
+        var section = "SYNOPSIS";
+        // The last line of a manual page is its footer.
+        foreach (var line in lines[(at + 1)..].Reverse().SkipWhile(l => l.Length == 0).Skip(1).Reverse())
+        {
+            if (line.Length > 0 && !char.IsWhiteSpace(line[0])) section = line;
+            else if (section == "SYNOPSIS" && line.Length > 0) text.Append("Synopsis:  ").Append(line.Trim()).Append('\n');
+            else if (line.StartsWith("       -", StringComparison.Ordinal))
+            {
+                var option = line.Trim();
+                var gap = option.IndexOf("  ", StringComparison.Ordinal);
+                foreach (var spelled in (gap < 0 ? option : option[..gap]).Split(", ")) text.Append('\'').Append(spelled).Append("'\n");
+                if (gap >= 0) text.Append("     ").Append(Tight(option[gap..])).Append('\n');
+            }
+            else if (line.StartsWith("              ", StringComparison.Ordinal)) text.Append("     ").Append(Tight(line)).Append('\n');
+            else text.Append(Tight(line)).Append('\n');
+        }
+        return text.ToString();
     }
 
     private static bool IsSection(string word) => word.Length is 1 or 2 && char.IsAsciiDigit(word[0]);

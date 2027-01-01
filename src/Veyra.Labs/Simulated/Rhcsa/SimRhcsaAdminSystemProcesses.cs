@@ -8,6 +8,8 @@ namespace Veyra.Labs.Simulated;
 internal sealed class Proc
 {
     public int Pid, Parent = 1, Nice, Job;
+    /// <summary>A signal that reached it while it was paused. It takes effect when the process continues.</summary>
+    public int Pending;
     /// <summary>The scheduling policy, and its priority from 1 to 99 when it is a real-time one.</summary>
     public string Policy = "OTHER";
     public int RealTime;
@@ -37,7 +39,7 @@ public sealed partial class SimMachine
             var process = new Proc
             {
                 Pid = Number("pid"), Parent = Number("parent"), Nice = Number("nice"), Policy = Get("policy"), RealTime = Number("realtime"), Job = Number("job"), User = Get("user"), Comm = Get("comm"),
-                Args = Get("args"), Tty = Get("tty"), Unit = Get("unit"), State = Get("state"), Script = Get("script"), Kib = Number("kib"),
+                Pending = Number("pending"), Args = Get("args"), Tty = Get("tty"), Unit = Get("unit"), State = Get("state"), Script = Get("script"), Kib = Number("kib"),
                 Cpu = double.Parse(Get("cpu"), CultureInfo.InvariantCulture), Started = When("started", now), Ends = When("ends", DateTime.MaxValue),
             };
             if (process.Ends > now) { found.Add(process); continue; }
@@ -49,7 +51,7 @@ public sealed partial class SimMachine
 
     // One line for each value, so a command typed over several lines is written on one.
     internal void Keep(Proc p) => Put(ProcFolder + p.Pid, string.Create(CultureInfo.InvariantCulture,
-        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\npolicy={p.Policy}\nrealtime={p.RealTime}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
+        $"pid={p.Pid}\nparent={p.Parent}\nnice={p.Nice}\npolicy={p.Policy}\nrealtime={p.RealTime}\njob={p.Job}\nuser={p.User}\ncomm={p.Comm}\nargs={p.Args.Replace('\n', ' ')}\ntty={p.Tty}\nunit={p.Unit}\nstate={p.State}\npending={p.Pending}\nscript={p.Script}\nkib={p.Kib}\ncpu={p.Cpu}\nstarted={p.Started:s}\nends={p.Ends:s}\n"));
 
     private int NextPid()
     {
@@ -279,8 +281,17 @@ public sealed partial class SimCommands
         if (process.Pid == SimMachine.LoginShell) return signal == 9 ? "the simulated server keeps your own shell open; type exit to leave" : null;
         if (process.Unit == "sshd.service") return "the simulated server keeps sshd running, so that you are not locked out";
         if (signal is 19 or 20) { process.State = "T"; machine.Keep(process); return null; }
-        if (signal == 18) { if (process.State == "T") { process.State = process.Cpu > 0 ? "R" : "S"; machine.Keep(process); } return null; }
+        if (signal == 18)
+        {
+            if (process.State != "T") return null;
+            var waiting = process.Pending;
+            (process.State, process.Pending) = (process.Cpu > 0 ? "R" : "S", 0);
+            machine.Keep(process);
+            return waiting > 0 ? Deliver(process, waiting, "root", notices) : null;
+        }
         var ends = signal is not (21 or 22 or 23);
+        // A paused process gets no other signal than KILL until it continues.
+        if (ends && signal != 9 && process.State == "T") { process.Pending = signal; machine.Keep(process); return null; }
         // A script says for itself what a signal does to it. KILL cannot be caught.
         if (signal != 9 && process.Script.Length > 0 && Trap(machine.Text(process.Script), signal) is { } handler)
         {
@@ -366,7 +377,12 @@ public sealed partial class SimCommands
             else if (FindJob(target) is { } job) chosen = [job];
             else { Say($"{target}: no such job"); continue; }
             foreach (var process in chosen)
+            {
+                // Bash also continues a paused job that it is told to end, but not a process named by its number.
+                var wake = target.StartsWith('%') && signal is 1 or 15 && process.State == "T";
                 if (Deliver(process, signal, user, notices) is { } why) Say(program ? $"sending signal to {process.Pid} failed: {why}" : $"({process.Pid}) - {why}");
+                else if (wake) Deliver(process, 18, user, notices);
+            }
         }
         return new Result(notices.ToString(), errors.Length > 0 ? 1 : 0, errors.ToString());
     }
