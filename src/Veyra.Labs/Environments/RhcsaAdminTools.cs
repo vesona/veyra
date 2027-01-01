@@ -234,8 +234,9 @@ public static partial class RhcsaCatalog
             ReportSafe => """
                 f=/etc/reports/db.conf; may() { setpriv --reuid=65534 --regid=$1 --clear-groups cat $f >/dev/null 2>&1; }; test "$(stat -c %U $f)" = root && may reporter && ! may 65534 && ! may root && test $(( 0$(stat -c %a $f) & 022 )) = 0 && ! runuser -u reporter -- test -w /etc/reports && ! find /opt/reports /etc/reports /var/lib/reports -perm -o+w | grep -q .
                 """,
+            // The order of the settings does not matter to the program.
             DocConfig => """
-                test "$(grep -v "^#" /etc/veyra-backup.conf | tr -d " " | sed "/^$/d")" = "$(printf "%s\n" SOURCE=/srv TARGET=/var/backups KEEP_DAYS=14)"
+                test "$(grep -v "^#" /etc/veyra-backup.conf | tr -d " " | sed "/^$/d" | sort)" = "$(printf "%s\n" KEEP_DAYS=14 SOURCE=/srv TARGET=/var/backups)"
                 """,
             DocAnswer => """
                 grep -qxE " *namei(\(1\))? *" /root/answer.txt && test "$(grep -c . /root/answer.txt)" = 1
