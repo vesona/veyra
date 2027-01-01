@@ -110,6 +110,19 @@ public sealed partial class SimTerminal : ITerminalSession
         }
     }
 
+    /// <summary>What the shell prints when it waits for a command. Empty while a program or an open quote waits for more.</summary>
+    public string ShellPrompt
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_remote is { } remote) return remote.ShellPrompt;
+                return _commands.Pending is null && _commands.ProgramPrompt is null && _atLines is null && _more is null ? Prompt() : "";
+            }
+        }
+    }
+
     private string ShortCwd()
     {
         var home = _commands.Home;
