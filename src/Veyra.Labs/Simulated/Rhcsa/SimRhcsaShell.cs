@@ -109,13 +109,14 @@ public sealed partial class SimCommands
     private Result Restart(string command, string user, List<string> args)
     {
         // Somebody at the console may restart it without being root, which is how a lost root password is dealt with.
-        if (user != "root" && !machine.Files.ContainsKey(SimMachine.RootLockedFile)) return Fail($"Failed to {command}: Interactive authentication required.");
+        if (user != "root" && !machine.AtConsole && !machine.Files.ContainsKey(SimMachine.RootLockedFile)) return Fail($"Failed to {command}: Interactive authentication required.");
         if (args.Count(a => !a.StartsWith('-')) > (command == "reboot" ? 1 : 0) && command != "shutdown") return Fail("Too many arguments.");
         var host = machine.Name;
         machine.Reboot();
         LeaveAll();
         EndWait();
-        if (machine.AtConsole && machine.BootStage.Length == 0) machine.SetBootStage("grub");
+        // At the screen the menu comes first, also before a start that will stop in emergency mode.
+        if (machine.AtConsole && machine.BootStage is "" or "emergency") machine.SetBootStage("grub");
         var said = new StringBuilder(machine.AtConsole ? "" : $"Connection to {host} closed by remote host.\n");
         if (command != "reboot") said.Append("A practice server cannot stay off, so it has started again.\n");
         said.Append($"... {host} is starting ...\n");
