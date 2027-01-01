@@ -229,6 +229,7 @@ public sealed partial class SimMachine
             Note("systemd[1]", $"{name}: {refused}", 3, name);
             return $"Failed to start {name}: Unit {name} {BadSettingEnding}\nSee system logs and 'systemctl status {name}' for details.";
         }
+        if (StartingNeeded(name) is { } lacking) return lacking;
         var oneshot = UnitSettingsOf(name).GetValueOrDefault("Type") == "oneshot";
         Files.Remove(EndedUnits + name);
         var (mount, swap) = (name.EndsWith(".mount", StringComparison.Ordinal), IsSwapUnit(name));
@@ -255,6 +256,35 @@ public sealed partial class SimMachine
         Note("systemd[1]", $"{name}: Failed with result 'exit-code'.", 4, name);
         Note("systemd[1]", $"Failed to start {NamedUnit(name)}.", 3, name);
         return error;
+    }
+
+    // The units on the way up, so that two that want each other do not go round for ever.
+    private readonly HashSet<string> _starting = new(StringComparer.Ordinal);
+
+    // Starts what a unit somebody wrote Wants= and Requires=. A wanted unit may fail or be missing. A required one that
+    // cannot be loaded stops the start, and so does one that fails when After= makes this unit wait for it.
+    private string? StartingNeeded(string name)
+    {
+        if (!Files.ContainsKey(UnitFolder + name) || !_starting.Add(name)) return null;
+        try
+        {
+            var lines = UnitLinesOf(name, "[Unit]").ToList();
+            IEnumerable<string> Named(string key) => lines.Where(l => l.Key == key).SelectMany(l => l.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            foreach (var (key, needed) in new[] { ("Requires", true), ("Wants", false) })
+                foreach (var other in Named(key).Where(u => !u.EndsWith(".target", StringComparison.Ordinal) && !_starting.Contains(u) && !IsUnitActive(u)))
+                {
+                    var error = StartUnit(other);
+                    if (!needed || error is null && !IsUnitFailed(other)) continue;
+                    if (IsUnitMasked(other) || UnitFileOf(other) is null)
+                        return $"Failed to start {name}: Unit {other} {(IsUnitMasked(other) ? "is masked" : "not found")}.";
+                    if (!Named("After").Contains(other)) continue;
+                    Note("systemd[1]", $"Dependency failed for {NamedUnit(name)}.", 4, name);
+                    Note("systemd[1]", $"{name}: Job {name}/start failed with result 'dependency'.", 4, name);
+                    return $"A dependency job for {name} failed. See 'journalctl -xe' for details.";
+                }
+            return null;
+        }
+        finally { _starting.Remove(name); }
     }
 
     // Units that say when they are ready are announced before and after.

@@ -22,6 +22,9 @@ public sealed partial class SimMachine
     public readonly Dictionary<string, SimUnit> Units = new(StringComparer.Ordinal);
     public readonly HashSet<string> NamedGroups = new(StringComparer.Ordinal);
 
+    /// <summary>Journal lines a service printed itself, with its unit: the program's name alone does not say which.</summary>
+    internal readonly Dictionary<string, string> PrintedBy = new(StringComparer.Ordinal);
+
     // The units the exercises install are modelled on their own.
     public static bool IsOwnUnitName(string name) => (name.EndsWith(".service", StringComparison.Ordinal) || name.EndsWith(".timer", StringComparison.Ordinal))
         && !name.StartsWith(LabService.Unit, StringComparison.Ordinal) && !name.StartsWith(BackupJob.Name, StringComparison.Ordinal);
@@ -76,7 +79,7 @@ public sealed partial class SimMachine
     public static string? Setting(SimUnit unit, string key) => Values(unit, key).LastOrDefault();
 
     /// <summary>Every value a key is given, in order. As systemd does, a key under the wrong heading is passed over.</summary>
-    private static IEnumerable<string> Values(SimUnit unit, string key)
+    internal static IEnumerable<string> Values(SimUnit unit, string key)
     {
         var (section, home) = ("", HomeOf(key));
         foreach (var line in unit.Text.Split('\n').Select(l => l.Trim()))
@@ -92,6 +95,7 @@ public sealed partial class SimMachine
     private static string? HomeOf(string key) => key switch
     {
         "ExecStart" or "ExecStartPre" or "User" or "Group" or "Type" or "Restart" or "RestartSec" or "WorkingDirectory" => "Service",
+        "Wants" or "Requires" or "After" => "Unit",
         "WantedBy" => "Install",
         "OnCalendar" or "OnBootSec" or "OnStartupSec" or "OnActiveSec" or "OnUnitActiveSec" or "OnUnitInactiveSec" => "Timer",
         _ => null,

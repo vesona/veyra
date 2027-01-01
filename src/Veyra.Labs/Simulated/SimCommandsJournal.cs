@@ -18,7 +18,7 @@ public sealed partial class SimCommands
         if (label == LabService.Unit)
             return machine.Journal.Where(l => MentionsUnit(l, label) || By(l, "python3") || By(l, "(python3)"));
         if (label == BackupJob.Name) return machine.Journal.Where(l => MentionsUnit(l, label));
-        return machine.Journal.Where(l => MentionsUnit(l, name) || By(l, label)
+        return machine.Journal.Where(l => MentionsUnit(l, name) || By(l, label) || machine.PrintedBy.GetValueOrDefault(l) == name
             || (label == "ssh" && By(l, "sshd")) // Ubuntu's unit is ssh, and its program is sshd
             || (name == Collector.ExportUnit && By(l, "cp") && l.Contains(Collector.Folder, StringComparison.Ordinal))
             || (name == Sessions.Unit && By(l, "touch") && l.Contains(Sessions.Folder, StringComparison.Ordinal)));

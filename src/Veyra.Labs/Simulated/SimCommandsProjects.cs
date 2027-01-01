@@ -376,6 +376,7 @@ public sealed partial class SimCommands
             case "start" or "restart":
                 return verb == "start" && unit.Active ? new Result("")
                     : StartUnit(name) ? new Result("")
+                    : _needed is { } lacking ? Fail(lacking)
                     : BadSetting(unit, name) ? Fail($"Failed to {verb} {name}: Unit {name} has a bad unit file setting.\nSee system logs and 'systemctl status {name}' for details.")
                     : Fail($"Job for {name} failed. See: journalctl -u {name}");
             case "stop":
@@ -392,7 +393,7 @@ public sealed partial class SimCommands
                 if (flags.Contains("--now"))
                 {
                     if (!enable) machine.Units[name] = machine.Units[name] with { Active = false, Failed = false };
-                    else if (!StartUnit(name)) return Fail($"Job for {name} failed. See: journalctl -u {name}");
+                    else if (!StartUnit(name)) return Fail(_needed ?? $"Job for {name} failed. See: journalctl -u {name}");
                 }
                 return new Result(enable ? $"Created symlink /etc/systemd/system/{SimMachine.Setting(unit, "WantedBy")}.wants/{name} → {path}.\n"
                     : $"Removed \"/etc/systemd/system/{SimMachine.Setting(unit, "WantedBy")}.wants/{name}\".\n");
@@ -482,9 +483,49 @@ public sealed partial class SimCommands
     private static bool BadSetting(SimUnit unit, string name) => name.EndsWith(".service", StringComparison.Ordinal)
         && SimMachine.Setting(unit, "Type") != "oneshot" && SimMachine.ExecStarts(unit).Count > 1;
 
+    // What "systemctl start" says when a unit this one requires kept it from starting.
+    private string? _needed;
+
+    /// <summary>
+    /// Starts what the unit Wants= and Requires=. A wanted unit may fail or be missing. A required one that is missing
+    /// stops the start, and so does one that fails when After= makes this unit wait for it.
+    /// </summary>
+    private bool StartNeeded(string name, SimUnit unit, HashSet<string> starting)
+    {
+        var after = Named("After").ToHashSet(StringComparer.Ordinal);
+        foreach (var (key, needed) in new[] { ("Requires", true), ("Wants", false) })
+            foreach (var other in Named(key).Where(SimMachine.IsOwnUnitName))
+            {
+                machine.LoadNewUnit(other);
+                if (!machine.Units.TryGetValue(other, out var found))
+                {
+                    if (!needed) continue;
+                    _needed = $"Failed to start {name}: Unit {other} not found.";
+                    return false;
+                }
+                if (found.Active || StartUnit(other, starting) || !needed || !after.Contains(other)) continue;
+                machine.Log("systemd[1]", $"Dependency failed for {name} - {SimMachine.Setting(unit, "Description") ?? name}.");
+                machine.Log("systemd[1]", $"{name}: Job {name}/start failed with result 'dependency'.");
+                _needed = $"A dependency job for {name} failed. See 'journalctl -xe' for details.";
+                return false;
+            }
+        return true;
+
+        IEnumerable<string> Named(string key) => SimMachine.Values(unit, key).SelectMany(v => v.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
     /// <summary>Starts a loaded unit, and records in the journal why it could not.</summary>
     private bool StartUnit(string name)
     {
+        _needed = null;
+        return StartUnit(name, new HashSet<string>(StringComparer.Ordinal));
+    }
+
+    // "starting" holds the units already on the way, so that two that want each other do not go round for ever.
+    private bool StartUnit(string name, HashSet<string> starting)
+    {
+        if (!starting.Add(name)) return true;
+        if (!StartNeeded(name, machine.Units[name], starting)) return false;
         var unit = machine.Units[name];
         var oneShot = SimMachine.Setting(unit, "Type") == "oneshot";
         // A new collector process opens a new file, and the deleted one is gone with the old process.
@@ -495,7 +536,7 @@ public sealed partial class SimCommands
             machine.Log("systemd[1]", $"{name}: Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.");
             return false;
         }
-        var fault = name == Collector.Unit ? null : name.EndsWith(".timer") ? TimerFault(name, unit) : ServiceFault(unit, oneShot);
+        var fault = name == Collector.Unit ? null : name.EndsWith(".timer") ? TimerFault(name, unit) : ServiceFault(name, unit, oneShot);
         machine.Units[name] = unit with { Active = fault is null && !oneShot, Failed = fault is not null and not AssertFailed };
         var label = name.Split('.')[0];
         if (fault is null) machine.Log("systemd[1]", $"{(oneShot ? "Finished" : "Started")} {name}.");
@@ -523,15 +564,15 @@ public sealed partial class SimCommands
         return machine.Units.ContainsKey(service) ? null : $"{name}: Refusing to start, unit {service} to trigger not loaded.";
     }
 
-    private string? ServiceFault(SimUnit unit, bool oneShot)
+    private string? ServiceFault(string name, SimUnit unit, bool oneShot)
     {
         // Group= and SupplementaryGroups= give the running service those groups, and only while it runs.
         var user = SimMachine.RunsAs(unit);
         var extra = $"{SimMachine.Setting(unit, "Group")} {SimMachine.Setting(unit, "SupplementaryGroups")}".Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (extra.Length == 0 || user == "root") return ServiceRunFault(unit, oneShot, user);
+        if (extra.Length == 0 || user == "root") return ServiceRunFault(name, unit, oneShot, user);
         var before = machine.Groups.GetValueOrDefault(user);
         machine.Groups[user] = [.. before ?? [], .. extra];
-        try { return ServiceRunFault(unit, oneShot, user); }
+        try { return ServiceRunFault(name, unit, oneShot, user); }
         finally
         {
             if (before is null) machine.Groups.Remove(user);
@@ -539,7 +580,7 @@ public sealed partial class SimCommands
         }
     }
 
-    private string? ServiceRunFault(SimUnit unit, bool oneShot, string user)
+    private string? ServiceRunFault(string name, SimUnit unit, bool oneShot, string user)
     {
         if (!machine.UserExists(user) && user != "nobody") return $"Failed at step USER: no user named {user}";
         var commands = SimMachine.ExecStarts(unit);
@@ -563,7 +604,7 @@ public sealed partial class SimCommands
         }
 
         var failure = RunProtected(unit, commands, user, printed);
-        KeepOutput(unit, printed.ToString());
+        KeepOutput(name, unit, printed.ToString());
         return failure;
     }
 
@@ -611,13 +652,27 @@ public sealed partial class SimCommands
             .Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => root + p.TrimStart('-', '+').TrimEnd('/'));
     }
 
-    // StandardOutput= can send what a service prints to a file, which systemd opens as root.
-    private void KeepOutput(SimUnit unit, string printed)
+    // What a service prints goes to the journal, unless StandardOutput= sends it to a file, which systemd opens as root.
+    private void KeepOutput(string name, SimUnit unit, string printed)
     {
-        if (SimMachine.Setting(unit, "StandardOutput")?.Split(':', 2) is not ["append" or "truncate" or "file", var path]) return;
+        var sink = SimMachine.Setting(unit, "StandardOutput");
+        if (sink is null or "journal" or "journal+console") { Journaled(name, unit, printed); return; }
+        if (sink.Split(':', 2) is not ["append" or "truncate" or "file", var path]) return;
         var before = SimMachine.Setting(unit, "StandardOutput")!.StartsWith("append", StringComparison.Ordinal) ? machine.Files.GetValueOrDefault(path)?.Content ?? "" : "";
         if (machine.Files.TryGetValue(path, out var file)) file.Content = before + printed;
         else if (machine.Files.TryGetValue(path[..Math.Max(1, path.LastIndexOf('/'))], out var folder) && folder.IsDirectory) machine.Put(path, printed);
+    }
+
+    // The journal names the program that printed a line, and keeps the unit it ran in.
+    private void Journaled(string name, SimUnit unit, string printed)
+    {
+        var program = SimMachine.ExecStarts(unit)[0].Split(' ')[0].TrimStart('-', '@', '+', '!');
+        var pid = 2200 + name.Aggregate(0, (hash, c) => (hash * 31 + c) % 400);
+        foreach (var said in printed.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(20))
+        {
+            machine.Log($"{program[(program.LastIndexOf('/') + 1)..]}[{pid}]", said);
+            machine.PrintedBy[machine.Journal[^1]] = name;
+        }
     }
 
     // systemd starts a program itself, so >, | and && are words like any other to it.

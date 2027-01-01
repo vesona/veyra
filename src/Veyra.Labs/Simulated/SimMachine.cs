@@ -51,6 +51,7 @@ public sealed record SimState(Dictionary<string, SimFileState> Files, string[] J
 {
     /// <summary>The other machines on the practice network.</summary>
     public Dictionary<string, SimState>? Peers { get; init; }
+    public Dictionary<string, string>? PrintedBy { get; init; }
     public string? MachineName { get; init; }
     /// <summary>Primary groups that usermod -g has changed. Everyone else has the group named after them.</summary>
     public Dictionary<string, string>? PrimaryGroups { get; init; }
@@ -176,6 +177,7 @@ public sealed partial class SimMachine
         MachineName = IsRhcsa ? Name : null,
         PrimaryGroups = PrimaryGroups.Count == 0 ? null : new(PrimaryGroups),
         LoadedTimer = LoadedTimer,
+        PrintedBy = PrintedBy.Count == 0 ? null : new(PrintedBy),
     };
 
     public void Import(SimState state)
@@ -213,6 +215,8 @@ public sealed partial class SimMachine
         PrimaryGroups.Clear();
         foreach (var (u, g) in state.PrimaryGroups ?? []) PrimaryGroups[u] = g;
         LoadedTimer = state.LoadedTimer;
+        PrintedBy.Clear();
+        foreach (var (line, unit) in state.PrintedBy ?? []) PrintedBy[line] = unit;
         NamedGroups.Clear();
         NamedGroups.UnionWith(state.NamedGroups ?? []);
         LockedUsers.Clear();
