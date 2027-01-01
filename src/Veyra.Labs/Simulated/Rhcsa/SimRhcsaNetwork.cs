@@ -316,11 +316,14 @@ public sealed partial class SimMachine
     internal IEnumerable<string> AddressesInHosts(string name) => ConfigWords("/etc/hosts")
         .Where(w => w.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)).Select(w => w[0]).Distinct();
 
-    internal (string Address, string Name)? Lookup(string name)
+    private void AddDnsName(string name, string address)
     {
-        if (IPAddress.TryParse(name, out _)) return (name, name);
-        foreach (var words in ConfigWords("/etc/hosts"))
-            if (words.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)) return (words[0], words[1]);
+        if (Files.TryGetValue(LabDns, out var records) && ConfigWords(LabDns).All(w => w[0] != name)) records.Content += $"{name} {address}\n";
+    }
+
+    /// <summary>What DNS alone says of a name, as "host" and "dig" ask it: /etc/hosts has no part in it.</summary>
+    internal (string Address, string Name)? FromNameServer(string name)
+    {
         var resolv = ConfigWords("/etc/resolv.conf").ToList();
         if (Wire?.NameServer(name) is { } known) return (known, name);
         // The lab has one DNS server, which answers only when the machine can reach it.
@@ -334,6 +337,15 @@ public sealed partial class SimMachine
                 if (full.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase) && TimeServerAnswers(full)) return ("172.25.250.254", full);
             }
         }
+        return null;
+    }
+
+    internal (string Address, string Name)? Lookup(string name)
+    {
+        if (IPAddress.TryParse(name, out _)) return (name, name);
+        foreach (var words in ConfigWords("/etc/hosts"))
+            if (words.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase)) return (words[0], words[1]);
+        if (FromNameServer(name) is { } answer) return answer;
         var own = Files.GetValueOrDefault("/etc/hostname")?.Content.Trim() ?? Name;
         return name == own || name == Name ? (OwnAddresses().FirstOrDefault() ?? "127.0.0.2", own) : null;
     }

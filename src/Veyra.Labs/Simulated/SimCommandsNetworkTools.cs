@@ -330,6 +330,8 @@ public sealed partial class SimCommands
     private List<string> Addresses(string name)
     {
         name = name.TrimEnd('.');
+        // Rocky's host, dig and nslookup ask the DNS server only. Ubuntu's local resolver also reads /etc/hosts.
+        if (machine.IsRhcsa && name != "localhost") return machine.FromNameServer(name) is { } answer ? [answer.Address] : [];
         var found = (machine.Files.GetValueOrDefault("/etc/hosts")?.Content.Split('\n') ?? [])
             .Select(l => l.Split('#')[0].Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
             .Where(p => p.Length > 1 && !p[0].Contains(':') && p.Skip(1).Contains(name, StringComparer.OrdinalIgnoreCase))

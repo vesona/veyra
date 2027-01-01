@@ -276,8 +276,11 @@ public sealed partial class SimCommands
             if (loginShell)
             {
                 var account = machine.FindUser(target)!;
-                machine.NoteSudo(user, target, account.Home, rest.Count == 0 ? [account.Shell] : [account.Shell, "-c", string.Join(' ', rest)]);
-                return Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"), input);
+                machine.NoteSudo(user, target, account.Home, rest.Count == 0 ? [account.Shell] : [account.Shell, "-c", string.Join(' ', rest)], login: true);
+                var became = Become(account, true, rest.Count == 0 ? null : string.Join(' ', rest), null, "", Umask(user) | SimMachine.Octal("022"), input);
+                // A shell left open at the prompt has not ended yet.
+                if (rest.Count > 0) machine.NoteSudoEnded(target, login: true);
+                return became;
             }
             machine.NoteSudo(user, target, Cwd, rest.Count == 0 ? ["/bin/bash"] : rest.Skip(1).Prepend(path));
             if (shellOnly && rest.Count == 0)
@@ -297,6 +300,7 @@ public sealed partial class SimCommands
             try
             {
                 var ran = Execute(AsProgram(rest), input, target);
+                machine.NoteSudoEnded(target);
                 // sudo itself says that it cannot find a program, also one that may not be run, and ends with 1.
                 var missing = ran.Code is 126 or 127 && ran.Error.TrimEnd('\n') is var why
                     && (why.EndsWith($"{command}: command not found", StringComparison.Ordinal) || why == $"bash: {command}: Permission denied");

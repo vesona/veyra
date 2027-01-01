@@ -39,6 +39,8 @@ public sealed partial class SimMachine
 
     private void AddHostName(string address, string name)
     {
+        // The lab's DNS server knows the name too, as an exam network's does.
+        AddDnsName($"{name}.lab.example.com", address);
         var hosts = Files.GetValueOrDefault("/etc/hosts")?.Content ?? "127.0.0.1 localhost\n";
         if (hosts.Split('\n').Any(l => l.Split((char[])[' ', '\t'], StringSplitOptions.RemoveEmptyEntries).Contains(name) && !l.StartsWith("127.", StringComparison.Ordinal))) return;
         Put("/etc/hosts", hosts.TrimEnd('\n') + $"\n{address} {name}.lab.example.com {name}\n");

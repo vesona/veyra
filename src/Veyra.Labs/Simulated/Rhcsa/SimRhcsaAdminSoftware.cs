@@ -126,6 +126,42 @@ public sealed partial class SimMachine
 
     internal static bool IsProgramPath(string path) => path.Contains("/bin/", StringComparison.Ordinal) || path.Contains("/sbin/", StringComparison.Ordinal);
 
+    // A server nobody has touched, to tell what a file was like when it arrived.
+    private static readonly Lazy<SimMachine> Untouched = new(() =>
+    {
+        var machine = new SimMachine();
+        machine.Apply(new StepSpec { Op = RhcsaCatalog.Server });
+        return machine;
+    });
+
+    /// <summary>A package's file as it was shipped, or null when the practice server never had it.</summary>
+    internal static (string Content, int Mode, string Owner, string Group)? Shipped(Package package, string path)
+    {
+        if (Untouched.Value.Files.TryGetValue(path, out var file))
+            return file.IsDirectory || file.Link is not null ? null : (file.Content, file.Mode, file.Owner, file.Group);
+        return package.Base || IsFolderIn(path, package.Files) || path.StartsWith("/etc/yum", StringComparison.Ordinal) || path.StartsWith("/etc/pki/", StringComparison.Ordinal)
+            ? null : (PackagedText(package.Name, path), Octal(IsProgramPath(path) ? "755" : "644"), "root", "root");
+    }
+
+    /// <summary>
+    /// What "dnf reinstall" puts right: every file gets its mode and owner back, a missing one returns, and one that is
+    /// not a setting gets its content back. An edited setting keeps what was written in it.
+    /// </summary>
+    internal void RestoreFiles(Package package)
+    {
+        var settings = ConfigFilesOf(package.Name);
+        foreach (var path in package.Files.Concat(settings).Distinct().Where(f => !f.StartsWith("/usr/share/", StringComparison.Ordinal)))
+        {
+            if (Shipped(package, path) is not { } shipped) continue;
+            if (!Files.TryGetValue(path, out var file)) Put(path, shipped.Content, shipped.Owner, shipped.Group, Convert.ToString(shipped.Mode, 8));
+            else if (!file.IsDirectory && file.Link is null)
+            {
+                (file.Mode, file.Owner, file.Group) = (shipped.Mode, shipped.Owner, shipped.Group);
+                if (!settings.Contains(path)) file.Content = shipped.Content;
+            }
+        }
+    }
+
     /// <summary>Puts a package's files where they belong. A file that is already there is left as it is.</summary>
     internal void UnpackFiles(Package package)
     {

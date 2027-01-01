@@ -81,9 +81,11 @@ public sealed partial class SimMachine
     }
 
     /// <summary>What sudo writes about each command, also one that it refuses. A search in /var/log/secure can find its own line.</summary>
-    internal void NoteSudo(string user, string target, string folder, IEnumerable<string> command, string refusal = "")
+    internal void NoteSudo(string user, string target, string folder, IEnumerable<string> command, string refusal = "", bool login = false)
     {
-        Log($"sudo[{NextPid()}]", $"{user,8} : {refusal}TTY=pts/0 ; PWD={folder} ; USER={target} ; COMMAND={string.Join(' ', command.Select(Quoted))}");
+        var label = $"sudo[{NextPid()}]";
+        Log(label, $"{user,8} : {refusal}TTY=pts/0 ; PWD={folder} ; USER={target} ; COMMAND={string.Join(' ', command.Select(Quoted))}");
+        if (refusal.Length == 0) Log(label, $"pam_unix({(login ? "sudo-i" : "sudo")}:session): session opened for user {target}(uid={FindUser(target)?.Uid ?? 0}) by {user}(uid={FindUser(user)?.Uid ?? 0})");
         Syslog();
 
         static string Quoted(string word)
@@ -91,6 +93,16 @@ public sealed partial class SimMachine
             var safe = word.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal);
             return word.Any(char.IsWhiteSpace) ? $"'{safe}'" : safe;
         }
+    }
+
+    /// <summary>The line sudo writes when the command it ran has ended.</summary>
+    internal void NoteSudoEnded(string target, bool login = false)
+    {
+        var opened = Journal.LastOrDefault(l => l.Contains($"session opened for user {target}(uid=", StringComparison.Ordinal) && l.Contains(" sudo[", StringComparison.Ordinal));
+        if (opened is null) return;
+        var from = opened.IndexOf(" sudo[", StringComparison.Ordinal) + 1;
+        Log(opened[from..opened.IndexOf(':', from)], $"pam_unix({(login ? "sudo-i" : "sudo")}:session): session closed for user {target}");
+        Syslog();
     }
 
     /// <summary>Puts older lines in front of what the journal holds.</summary>

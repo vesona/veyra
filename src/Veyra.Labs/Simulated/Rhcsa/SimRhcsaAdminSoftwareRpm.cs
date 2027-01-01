@@ -110,26 +110,40 @@ public sealed partial class SimCommands
         }
     }
 
-    // The lines of rpm -V: what is different from the package. The letters stand for size, mode, digest and time.
+    // The lines of rpm -V: what is different from the package. The letters stand for size, mode, digest, user, group and time.
     private string Changed(SimMachine.Package package)
     {
-        // The files of a fresh server are its setup's own, not the package's.
-        if (package.Base) return "";
         var report = new StringBuilder();
         var settings = SimMachine.ConfigFilesOf(package.Name);
-        foreach (var path in package.Files.Where(f => !f.StartsWith("/usr/share/", StringComparison.Ordinal)))
+        foreach (var path in package.Files.Concat(settings).Distinct()
+            .Where(f => !f.StartsWith("/usr/share/", StringComparison.Ordinal) && !f.StartsWith("/usr/lib/sysimage/", StringComparison.Ordinal)))
         {
+            // A fresh server's programs are in the database without all of their files, so only what it came with counts.
+            if (SimMachine.Shipped(package, path) is not { } shipped) continue;
             var kind = settings.Contains(path) ? 'c' : ' ';
             if (!machine.Files.TryGetValue(path, out var file)) { report.Append($"missing    {kind} {path}\n"); continue; }
-            if (file.IsDirectory) continue;
-            var text = SimMachine.PackagedText(package.Name, path);
-            var size = file.Content.Length == text.Length ? '.' : 'S';
-            var mode = file.Mode == SimMachine.Octal(SimMachine.IsProgramPath(path) ? "755" : "644") ? '.' : 'M';
-            var (digest, time) = file.Content == text ? ('.', '.') : ('5', 'T');
-            var letters = $"{size}{mode}{digest}....{time}.";
+            if (file.IsDirectory || file.Link is not null) continue;
+            var size = file.Content.Length == shipped.Content.Length ? '.' : 'S';
+            var mode = file.Mode == shipped.Mode ? '.' : 'M';
+            var (digest, time) = file.Content == shipped.Content ? ('.', '.') : ('5', 'T');
+            var user = file.Owner == shipped.Owner ? '.' : 'U';
+            var group = file.Group == shipped.Group ? '.' : 'G';
+            var letters = $"{size}{mode}{digest}..{user}{group}{time}.";
             if (letters.Any(l => l != '.')) report.Append($"{letters}  {kind} {path}\n");
         }
         return report.ToString();
+    }
+
+    // What "rpm -qR" lists: the packages it needs, and what rpm itself asks of the file.
+    private static IEnumerable<string> RequiresOf(string name, string evr, SimMachine.Package? package)
+    {
+        if (package is null) return [];
+        var needs = package.Requires.Where(r => r[0] != '?').ToList();
+        if (SimMachine.ConfigFilesOf(name).Length > 0) needs.Add($"config({name}) = {evr}");
+        if (package.Files.Any(SimMachine.IsProgramPath)) needs.AddRange(["libc.so.6()(64bit)", "rtld(GNU_HASH)"]);
+        needs.AddRange(["rpmlib(CompressedFileNames) <= 3.0.4-1", "rpmlib(FileDigests) <= 4.6.0-1",
+            "rpmlib(PayloadFilesHavePrefix) <= 4.0-1", "rpmlib(PayloadIsZstd) <= 5.4.18-1"]);
+        return needs;
     }
 
     private Offer? RpmAt(string name, string user) =>
@@ -232,7 +246,7 @@ public sealed partial class SimCommands
             if (flags.Contains('l')) output.Append(files.Length > 0 ? Lines(files) : "(contains no files)\n");
             if (flags.Contains('c')) output.Append(Lines(SimMachine.ConfigFilesOf(name)));
             if (flags.Contains('d')) output.Append(Lines(files.Where(f => f.StartsWith("/usr/share/man/", StringComparison.Ordinal) || f.StartsWith("/usr/share/doc/", StringComparison.Ordinal))));
-            if (flags.Contains('R')) output.Append(Lines((package?.Requires ?? []).Where(r => r[0] != '?')));
+            if (flags.Contains('R')) output.Append(Lines(RequiresOf(name, evr, package)));
             if (longs.Contains("--scripts")) errors.Append("rpm: the simulated server does not keep package scripts\n");
             if (flags.IndexOfAny(['i', 'l', 'c', 'd', 'R']) >= 0) continue;
             if (format is not null)

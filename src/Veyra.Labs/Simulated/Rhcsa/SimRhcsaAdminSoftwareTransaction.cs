@@ -268,6 +268,7 @@ public sealed partial class SimCommands
             }
             if (s.Name != "kernel" || s.Act != Act.Upgrade) installed.RemoveAll(p => p.Name == s.Name);
             installed.Add(new(s.Name, s.Evr, s.Arch, s.Repo, reason, machine.Now));
+            if (package is not null && s.Act == Act.Reinstall) machine.RestoreFiles(package);
             if (package is not null) machine.UnpackFiles(package);
         }
         machine.SavePackages(installed);

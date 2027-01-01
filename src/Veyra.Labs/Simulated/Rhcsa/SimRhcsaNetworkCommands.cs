@@ -11,7 +11,7 @@ public sealed partial class SimCommands
     internal static readonly string[] RhcsaNetworkNames =
     [
         "nmcli", "ip", "ping", "hostnamectl", "hostname", "getent", "firewall-cmd", "curl", "ss",
-        "mount", "umount", "findmnt", "showmount", "automount", "firewall-offline-cmd", "nmtui", "nc", "ncat",
+        "mount", "umount", "findmnt", "showmount", "automount", "nfsstat", "firewall-offline-cmd", "nmtui", "nc", "ncat",
     ];
 
     private Result? RhcsaNetwork(string command, List<string> args, string stdin, string user)
@@ -32,6 +32,8 @@ public sealed partial class SimCommands
             "curl" => CurlCommand(args),
             "ss" or "netstat" => Sockets(args, user),
             "showmount" => ShowExports(args),
+            "nfsstat" when machine.IsInstalled("nfs-utils") => NfsStatistics(args),
+            "automount" when machine.IsInstalled("autofs") && args is ["-m" or "--dumpmaps"] => DumpMaps(),
             "nc" or "ncat" => TryPort(args),
             _ => null,
         };
