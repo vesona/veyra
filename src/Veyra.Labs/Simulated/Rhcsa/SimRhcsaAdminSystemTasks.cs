@@ -172,7 +172,9 @@ public sealed partial class SimMachine
         var target = TimerTarget(timer);
         var service = UnitSettingsOf(target);
         if (!service.GetValueOrDefault("ExecStart", "").Contains(path, StringComparison.Ordinal)) return false;
-        if (user == "root" && service.GetValueOrDefault("User", "root") is not ("root" or "")) return false;
+        // A service that names no account runs as root.
+        var runsAs = service.GetValueOrDefault("User", "") is { Length: > 0 } named ? named : "root";
+        if (user.Length > 0 && runsAs != user) return false;
         var (calendar, monotonic, _) = Triggers(timer);
         var every = TimeSpan.FromMinutes(minutes);
         // Counted from the last run, it needs something to set it off the first time.
