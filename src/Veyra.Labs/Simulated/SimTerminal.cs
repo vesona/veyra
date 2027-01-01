@@ -129,7 +129,7 @@ public sealed partial class SimTerminal : ITerminalSession
         return _commands.NamedCwd is var at && at.StartsWith(home) ? "~" + at[home.Length..] : at;
     }
 
-    private int PromptWidth() => _more is not null ? 2 : _commands.Pending is { } asking ? asking.Prompt.Length : _commands.ProgramPrompt is { } waiting ? waiting.Length
+    private int PromptWidth() => _more is not null ? 2 : _commands.Pending is { } asking ? asking.Prompt.Length - (asking.Prompt.LastIndexOf('\n') + 1) : _commands.ProgramPrompt is { } waiting ? waiting.Length
         : _commands.Machine.IsRhcsa ? RhcsaPrompt().Length : $"{SimMachine.Learner}@{_machine.Name}:{ShortCwd()}$ ".Length;
 
     // "[root@servera ~]# ", with only the last folder's name, as Rocky shows it.
@@ -149,7 +149,8 @@ public sealed partial class SimTerminal : ITerminalSession
 
     private string Prompt()
     {
-        if (_commands.Pending is { } asking) return asking.Prompt;
+        // A question may be several lines long, and a terminal needs the return before each new one.
+        if (_commands.Pending is { } asking) return asking.Prompt.Replace("\n", "\r\n", StringComparison.Ordinal);
         if (_atLines is not null) return _typedFor is null ? "at> " : "";
         if (_more is not null) return "> ";
         if (_commands.ProgramPrompt is { } waiting) return waiting;
@@ -250,7 +251,9 @@ public sealed partial class SimTerminal : ITerminalSession
         var up = _rowsDrawn > 0 ? $"\x1b[{_rowsDrawn}A" : "";
         var line = _line.ToString();
         _rowsDrawn = line.Count(c => c == '\n');
-        _output(up + "\r" + Prompt() + line.Replace("\n", "\r\n") + "\x1b[J" + (back > 0 ? $"\x1b[{back}D" : Ghost()));
+        // The earlier lines of a question stay where they are: only the row being typed on is drawn again.
+        var prompt = Prompt();
+        _output(up + "\r" + prompt[(prompt.LastIndexOf('\n') + 1)..] + line.Replace("\n", "\r\n") + "\x1b[J" + (back > 0 ? $"\x1b[{back}D" : Ghost()));
     }
 
     private void Recall(int index)
