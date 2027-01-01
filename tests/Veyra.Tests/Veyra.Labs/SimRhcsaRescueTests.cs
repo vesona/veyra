@@ -27,7 +27,7 @@ public sealed class SimRhcsaRescueTests
         using SimTerminal terminal = new(AtTheConsole(), 100, 30, t => screen.Append(t), () => closed = true);
         terminal.Write("sudo systemctl reboot\r");
         Assert.Contains("GRUB version", screen.ToString());
-        terminal.Write("e\rsystemd.unit=rescue.target\rboot\r");
+        terminal.Write("e\x1b[B\x1b[B\x1b[B\x05 systemd.unit=rescue.target\x18");
         Assert.Contains("Give root password for maintenance", screen.ToString());
         terminal.Write("wrong\r");
         Assert.Contains("Login incorrect", screen.ToString());

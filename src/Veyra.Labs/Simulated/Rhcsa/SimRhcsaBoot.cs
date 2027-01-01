@@ -7,8 +7,8 @@ namespace Veyra.Labs.Simulated;
 
 /// <summary>
 /// Starting the practice server: the boot loader's settings, and getting back in when the root password is lost. The
-/// screens follow what a real Rocky Linux 10.3 shows. The terminal cannot move a cursor in the boot menu's editor, so
-/// the words to add to the kernel line are typed on a line of their own.
+/// screens follow what a real Rocky Linux 10.3 shows. The boot menu and its editor are drawn by SimTerminalBootMenu.cs;
+/// here their steps are lines, which is how checks and tests go through a start.
 /// </summary>
 public sealed partial class SimMachine
 {
@@ -155,14 +155,29 @@ public sealed partial class SimCommands
     internal bool InRecovery => machine.IsRhcsa && machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" or "rd-locked" or "rd-ask" or "rd" or "init" or "rescue-ask";
 
     /// <summary>What the server's screen shows where the start stopped. Empty when it is up.</summary>
-    internal string BootMessage() => !machine.IsRhcsa ? "" : machine.BootStage == "grub" ? GrubMenu()
+    internal string BootMessage() => !machine.IsRhcsa ? "" : machine.BootStage.Split(' ')[0] is "grub" or "grub-edit" ? GrubMenu()
         : machine.BootStage.StartsWith("rescue-ask ", StringComparison.Ordinal) ? Welcome(machine.BootStage.Split(' ')[1]) : "";
 
     private const string RescueEntry = "@rescue";
 
-    private static string GrubMenu(bool rescue = false) =>
-        "\n                           GRUB version 2.12\n\n"
-        + $" {(rescue ? ' ' : '*')}Rocky Linux ({SimMachine.Kernel}) 10.3 (Red Quartz)\n {(rescue ? '*' : ' ')}Rocky Linux (0-rescue) 10.3 (Red Quartz)\n\n"
+    /// <summary>A terminal draws the boot menu and reads its keys itself. Without one, the menu is text and its keys are typed as lines.</summary>
+    internal bool DrawsBootMenu { get; init; }
+
+    internal static readonly string[] BootTitles = [$"Rocky Linux ({SimMachine.Kernel}) 10.3 (Red Quartz)", "Rocky Linux (0-rescue) 10.3 (Red Quartz)"];
+
+    /// <summary>Whether the second entry of the boot menu is the highlighted one.</summary>
+    internal bool RescueHighlighted => machine.BootStage.Split(' ').Contains(RescueEntry);
+
+    /// <summary>What the menu's editor shows for an entry.</summary>
+    internal static string[] BootLines(SimMachine machine, bool rescue)
+    {
+        var kernel = rescue ? "0-rescue" : SimMachine.Kernel;
+        return ["load_video", "set gfxpayload=keep", "insmod gzio", $"linux ($root)/vmlinuz-{kernel} {machine.KernelArgs()}", $"initrd ($root)/initramfs-{kernel}.img"];
+    }
+
+    private string GrubMenu(bool rescue = false) => DrawsBootMenu ? "\n"
+        : "\n                           GRUB version 2.12\n\n"
+        + $" {(rescue ? ' ' : '*')}{BootTitles[0]}\n {(rescue ? '*' : ' ')}{BootTitles[1]}\n\n"
         + " Press enter to boot the selected OS, 'e' to edit the commands before\n booting or 'c' for a command-line. (Here, type down or up to move.)\n";
 
     private Result? RhcsaBoot(string command, List<string> args, string stdin, string user)
@@ -302,11 +317,10 @@ public sealed partial class SimCommands
                 if (typed is "down" or "up") return To(typed == "down" ? $"grub {RescueEntry}" : "grub", GrubMenu(typed == "down"));
                 if (typed == "e")
                 {
-                    var kernel = Has(RescueEntry) ? "0-rescue" : SimMachine.Kernel;
-                    return To(Has(RescueEntry) ? $"grub-edit {RescueEntry}" : "grub-edit", "\nload_video\nset gfxpayload=keep\ninsmod gzio\n"
-                        + $"linux ($root)/vmlinuz-{kernel} {machine.KernelArgs()}\ninitrd ($root)/initramfs-{kernel}.img\n\n"
-                        + "(This terminal cannot move a cursor in the editor. Type the words to add to the END of the linux\n"
-                        + "line and press Enter. Then type boot, which on a real machine is Ctrl+X. esc discards.)\n");
+                    return To(Has(RescueEntry) ? $"grub-edit {RescueEntry}" : "grub-edit",
+                        $"\n{string.Join('\n', BootLines(machine, Has(RescueEntry)))}\n\n"
+                        + "(Type the words to add to the END of the linux line and press Enter. Then type boot, which\n"
+                        + "on a real machine is Ctrl+X. esc discards.)\n");
                 }
                 return new Result("Press e to edit the highlighted entry, or Enter to start it.\n");
             case "grub-edit":

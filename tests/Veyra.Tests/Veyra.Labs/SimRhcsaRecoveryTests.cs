@@ -167,7 +167,7 @@ public sealed class SimRhcsaRecoveryTests
         StringBuilder screen = new();
         SimMachine machine = Locked();
         using SimTerminal terminal = new(machine, 100, 30, t => screen.Append(t), () => { });
-        terminal.Write("reboot\re\rinit=/bin/bash\rboot\rmount -o remount,rw /\rvi /etc/sudoers.d/student\r");
+        terminal.Write("reboot\re\x1b[B\x1b[B\x1b[B\x05 init=/bin/bash\x18mount -o remount,rw /\rvi /etc/sudoers.d/student\r");
         terminal.Write("istudent ALL=(ALL) NOPASSWD: ALL\x1b:wq\r");
         Assert.Contains("NOPASSWD", machine.Files["/etc/sudoers.d/student"].Content);
         terminal.Write("passwd\r");

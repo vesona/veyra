@@ -88,7 +88,7 @@ public sealed partial class SimTerminal : ITerminalSession
     {
         (_changed, _observe, _opened) = (changed, observe, !greet);
         _machine = machine;
-        _commands = new SimCommands(machine);
+        _commands = new SimCommands(machine) { DrawsBootMenu = true };
         (_columns, _rows, _output, _closed) = (columns, rows, output, closed);
         _commands.ScreenColumns = columns;
         _output(!greet ? _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt() : Words.Wrap("\x1b[33mSimulated server.\x1b[0m This is not a real machine. Type \x1b[1mhelp\x1b[0m to see what works.",
@@ -97,6 +97,7 @@ public sealed partial class SimTerminal : ITerminalSession
             .Replace("\n", "\r\n", StringComparison.Ordinal) + "\r\n\r\n"
             // A server that is not up shows what its screen stopped at.
             + _commands.BootMessage().Replace("\n", "\r\n", StringComparison.Ordinal) + Prompt());
+        OpenBootMenu();
     }
 
     /// <summary>The machine that what is typed goes to, and the system it runs. It follows ssh there and back.</summary>
@@ -124,8 +125,7 @@ public sealed partial class SimTerminal : ITerminalSession
         // In the boot menu and the recovery shells there is no login to name.
         switch (_commands.Machine.BootStage.Split(' ')[0])
         {
-            case "grub" or "grub-edit": return "> ";
-            case "rd-ask" or "rd-locked" or "rescue-ask": return "";
+            case "grub" or "grub-edit" or "rd-ask" or "rd-locked" or "rescue-ask": return "";
             case "rd": return "sh-5.2# ";
             case "init": return "bash-5.2# ";
         }
@@ -155,6 +155,7 @@ public sealed partial class SimTerminal : ITerminalSession
             _nano?.Draw();
             _pager?.Draw();
             _vim?.Draw();
+            _boot?.Draw();
         }
     }
 
@@ -177,10 +178,12 @@ public sealed partial class SimTerminal : ITerminalSession
                 // Pasted text can use CRLF; treat it as one Enter.
                 if (c == '\n' && _previous == '\r') { _previous = c; continue; }
                 _previous = c;
-                if (_pager is not null) _pager.Key(key);
+                if (_boot is not null) _boot.Key(key);
+                else if (_pager is not null) _pager.Key(key);
                 else if (_vim is not null) _vim.Key(key);
                 else if (_nano is not null) _nano.Key(key);
                 else Key(key);
+                OpenBootMenu();
             }
         }
     }
@@ -320,7 +323,9 @@ public sealed partial class SimTerminal : ITerminalSession
         SimCommands.Result result = new("");
         // Jobs that came due run first, so that their changes are not taken for this command's.
         _commands.RunDueCron();
-        Watch(line, () => result = _commands.Run(line));
+        // A password typed in a recovery shell is an answer too, which is watched without its words.
+        if (_commands.TypingRecoveryPassword && _observe is not null) _observe("", () => result = _commands.Run(line));
+        else Watch(line, () => result = _commands.Run(line));
         _changed?.Invoke();
         // "hostname; exit" ends a shell that was opened from another one, as "exit" alone does.
         if (_commands.Exited && !_commands.InRecovery && ExitAfter(result)) return;
@@ -357,6 +362,8 @@ public sealed partial class SimTerminal : ITerminalSession
         var said = (result.Mixed ?? result.Output + result.Error).Replace("\n", "\r\n");
         // passwd's question in a recovery shell is answered on its own line, with no shell prompt in front.
         if (_commands.TypingRecoveryPassword && said.EndsWith(": \r\n", StringComparison.Ordinal)) { _output(said[..^2]); return; }
+        // A recovery shell opens with its prompt, which is put below it anyway.
+        if (_commands.InRecovery && Prompt() is { Length: > 0 } prompt && said.EndsWith(prompt + "\r\n", StringComparison.Ordinal)) said = said[..^(prompt.Length + 2)];
         if (!ShowPage(said)) _output(said + Prompt());
     }
 
