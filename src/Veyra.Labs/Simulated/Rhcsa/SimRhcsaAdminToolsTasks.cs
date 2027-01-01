@@ -256,7 +256,7 @@ public sealed partial class SimMachine
             case RhcsaCatalog.SentReports:
                 if (!Peers.TryGetValue("serverb", out var far)) return false;
                 return FilesUnder("/srv/reports").All(f => far.Files.TryGetValue($"/home/{Learner}/reports/{f.Key["/srv/reports/".Length..]}", out var c)
-                    && c.Content == f.Value.Content && Math.Abs((c.Modified - f.Value.Modified).TotalMinutes) < 1);
+                    && c.Content == f.Value.Content && Math.Abs((far.ReadOn(this, c.Modified) - f.Value.Modified).TotalMinutes) < 1);
             case RhcsaCatalog.Fetched:
                 return Peers.TryGetValue("serverb", out var from) && Plain(home + "/incoming/inventory.txt") is { } got
                     && from.Plain("/srv/stock/inventory.txt") is { } stock && got.Content == stock.Content;

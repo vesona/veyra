@@ -85,7 +85,7 @@ public sealed partial class SimMachine
                 var here = Listing(this, A("here"));
                 var there = Listing(far, A("there"));
                 return here.Count > 0 && here.Count == there.Count && here.All(f => there.TryGetValue(f.Key, out var other) && other.Content == f.Value.Content
-                    && (Or("times") != "yes" || Math.Abs((other.Modified - f.Value.Modified).TotalSeconds) < 2));
+                    && (Or("times") != "yes" || Math.Abs((far.ReadOn(this, other.Modified) - f.Value.Modified).TotalSeconds) < 2));
             }
             case "rhcsa_mock_mount_option":
                 var inUse = NetworkMounts().Any(m => m.Target == A("folder"));

@@ -14,6 +14,8 @@ public sealed partial class SimCommands
 
         // A path on this side: a relative one starts in the shell's folder, which on the far side is the home folder.
         public string Path(string name) => name.Length == 0 ? Shell.Cwd : Shell.Follow(Shell.Full(name));
+        /// <summary>The time of a file on this side, as the other side reads it.</summary>
+        public DateTime TimeFor(End other, SimFile file) => Machine.ReadOn(other.Machine, file.Modified);
         public SimFile? File(string path) => Shell.Reachable(path, User) ? Machine.Files.GetValueOrDefault(path) : null;
     }
 
@@ -50,7 +52,7 @@ public sealed partial class SimCommands
                     to.Machine.Files[target] = new SimFile
                     {
                         IsDirectory = true, Owner = to.User, Group = setgid ? above.Group : to.User,
-                        Mode = (how.Preserve ? file.Mode : file.Mode & 0b111_101_101) | (setgid ? SimMachine.SetGroupId : 0), Modified = how.Preserve ? file.Modified : to.Machine.Now,
+                        Mode = (how.Preserve ? file.Mode : file.Mode & 0b111_101_101) | (setgid ? SimMachine.SetGroupId : 0), Modified = how.Preserve ? from.TimeFor(to, file) : to.Machine.Now,
                     };
                 }
                 how.Sent.Add(shown.TrimEnd('/') + "/");
@@ -73,7 +75,7 @@ public sealed partial class SimCommands
         if (why is not null) { how.Errors.Append($"{tool}: {(tool == "scp" ? $"open local \"{source}\"" : $"send_files failed to open \"{source}\"")}: {why}\n"); return; }
         how.Bytes += SizeOf(file);
         var there = to.Machine.Files.GetValueOrDefault(target);
-        if (there is { IsDirectory: false } && there.Content == content && how.Preserve && there.Modified == file.Modified) return;
+        if (there is { IsDirectory: false } && there.Content == content && how.Preserve && there.Modified == from.TimeFor(to, file)) return;
         if (to.Shell.CannotWrite(target, to.User) is { } refused)
         {
             how.Errors.Append(tool == "scp" ? $"scp: dest open \"{target}\": {refused}\nscp: failed to upload file {shown} to {Parent(target)}/\n" : $"rsync: [receiver] mkstemp \"{target}\" failed: {refused} (13)\n");
@@ -86,7 +88,7 @@ public sealed partial class SimCommands
         var made = to.Machine.Files[target];
         // The length of a file made by dd or fallocate, whose bytes are not kept.
         made.Size = file.Size;
-        if (how.Preserve) (made.Mode, made.Modified) = (file.Mode, file.Modified);
+        if (how.Preserve) (made.Mode, made.Modified) = (file.Mode, from.TimeFor(to, file));
         else if (there is null) made.Mode = file.Mode & 0b111_101_101;
         if (how.Owners && to.User == "root") (made.Owner, made.Group) = (file.Owner, file.Group);
     }

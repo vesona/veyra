@@ -37,6 +37,9 @@ public sealed partial class SimMachine
     private TimeSpan SetByHand() => Files.TryGetValue(ClockMoved, out var moved) && !IsUnitActive("chronyd.service")
         && long.TryParse(moved.Content, CultureInfo.InvariantCulture, out var seconds) ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
 
+    /// <summary>A file time of this machine as another one reads it: the same moment, in that machine's own time.</summary>
+    internal DateTime ReadOn(SimMachine other, DateTime time) => time - AheadOfUtc + other.AheadOfUtc;
+
     /// <summary>Sets the clock to a time read in the machine's own zone.</summary>
     internal void SetClock(DateTime wanted)
     {
