@@ -401,7 +401,7 @@ public sealed partial class SimTerminal : ITerminalSession
         _editor.Draw();
     }
 
-    /// <summary>A minimal full-screen editor: arrows move, ^O saves, ^X leaves.</summary>
+    /// <summary>A minimal full-screen editor: arrows move, ^O saves, ^X leaves, ^W finds, ^K cuts a line and ^U pastes.</summary>
     private sealed class Editor
     {
         private readonly SimTerminal _terminal;
@@ -413,6 +413,11 @@ public sealed partial class SimTerminal : ITerminalSession
         // nano asks for the file name after ^O. It is saved already, so the Enter that answers adds no line.
         private bool _naming;
         private string _status = "";
+        // What has been typed after ^W, while the search is being asked for.
+        private StringBuilder? _search;
+        // The lines ^K took out. Cuts made one after another are pasted together.
+        private readonly List<string> _cut = [];
+        private bool _cutting;
 
         // Where saving writes, when it is not simply the file.
         private readonly Func<string, string?>? _save;
@@ -434,6 +439,9 @@ public sealed partial class SimTerminal : ITerminalSession
                 Draw();
                 return;
             }
+            if (_search is not null) { Searching(key); return; }
+            var cutting = _cutting;
+            _cutting = false;
             var naming = _naming;
             _naming = false;
             if (naming && key is "\r" or "\n") { Draw(); return; }
@@ -443,6 +451,9 @@ public sealed partial class SimTerminal : ITerminalSession
                 case "\x18": if (!_dirty) { Leave(); return; } _confirmExit = true; break;
                 case "\x0f": _naming = Save(); break;
                 case "\x13": Save(); break;
+                case "\x17": _search = new StringBuilder(); _status = "Search: "; break;
+                case "\x0b": Cut(cutting); break;
+                case "\x15": Paste(); break;
                 case "\x1b[A": _row = Math.Max(0, _row - 1); break;
                 case "\x1b[B": _row = Math.Min(_lines.Count - 1, _row + 1); break;
                 case "\x1b[D":
@@ -481,6 +492,60 @@ public sealed partial class SimTerminal : ITerminalSession
             Draw();
         }
 
+        private void Searching(string key)
+        {
+            if (key is "\r" or "\n")
+            {
+                var wanted = _search!.ToString();
+                _search = null;
+                _status = Find(wanted) ? "" : $"[ \"{wanted}\" not found ]";
+            }
+            else if (key == "\x03") { _search = null; _status = "[ Cancelled ]"; }
+            else
+            {
+                if (key is "\x7f" or "\b") { if (_search!.Length > 0) _search.Length--; }
+                else if (!key.Any(char.IsControl)) _search!.Append(key);
+                _status = $"Search: {_search}";
+            }
+            Draw();
+        }
+
+        /// <summary>Puts the cursor on the next place with the word, going back to the top after the last line.</summary>
+        private bool Find(string wanted)
+        {
+            if (wanted.Length == 0) return false;
+            for (var step = 0; step <= _lines.Count; step++)
+            {
+                var row = (_row + step) % _lines.Count;
+                var from = step == 0 ? Math.Min(_column + 1, _lines[row].Length) : 0;
+                var at = _lines[row].ToString().IndexOf(wanted, from, StringComparison.OrdinalIgnoreCase);
+                if (at < 0) continue;
+                (_row, _column) = (row, at);
+                return true;
+            }
+            return false;
+        }
+
+        private void Cut(bool another)
+        {
+            if (!another) _cut.Clear();
+            _cut.Add(_lines[_row].ToString());
+            _lines.RemoveAt(_row);
+            if (_lines.Count == 0) _lines.Add(new StringBuilder());
+            _row = Math.Min(_row, _lines.Count - 1);
+            _column = 0;
+            _cutting = _dirty = true;
+        }
+
+        private void Paste()
+        {
+            if (_cut.Count == 0) return;
+            _lines.InsertRange(_row, _cut.Select(text => new StringBuilder(text)));
+            _row = Math.Min(_row + _cut.Count, _lines.Count - 1);
+            _column = 0;
+            _dirty = true;
+        }
+
         private bool Save()
         {
             string? error = null;
@@ -514,7 +579,7 @@ public sealed partial class SimTerminal : ITerminalSession
                 screen.Append("\r\n");
             }
             screen.Append($"\x1b[{height + 2};1H{(_confirmExit ? "Save modified buffer? (y/n, ^C cancels)" : _status)}");
-            screen.Append($"\x1b[{height + 3};1H\x1b[7m^O\x1b[0m Save   \x1b[7m^X\x1b[0m Exit");
+            screen.Append($"\x1b[{height + 3};1H\x1b[7m^O\x1b[0m Save   \x1b[7m^X\x1b[0m Exit   \x1b[7m^W\x1b[0m Find   \x1b[7m^K\x1b[0m Cut   \x1b[7m^U\x1b[0m Paste");
             screen.Append($"\x1b[{_row - _top + 2};{_column - left + 1}H");
             _terminal._output(screen.ToString());
         }

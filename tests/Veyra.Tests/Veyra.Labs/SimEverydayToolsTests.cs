@@ -88,6 +88,27 @@ public sealed class SimEverydayToolsTests
     }
 
     [Fact]
+    public void Nano_finds_a_word_cuts_its_line_and_pastes_it_elsewhere()
+    {
+        SimMachine machine = new();
+        SimTerminal terminal = new(machine, 120, 30, _ => { }, () => { });
+
+        terminal.Write("nano list.txt\r");
+        terminal.Write("one\rtwo\rthree");
+        terminal.Write("\x1b[A\x1b[A\x1b[H");
+        terminal.Write("\x17");
+        foreach (char key in "thr\r")
+        {
+            terminal.Write(key.ToString());
+        }
+
+        terminal.Write("\x0b\x1b[A\x1b[A\x15");
+        terminal.Write("\x0f\r\x18");
+
+        machine.Files["/home/student/list.txt"].Content.Should().Be("three\none\ntwo\n");
+    }
+
+    [Fact]
     public void Crontab_e_saves_what_was_typed_in_the_editor()
     {
         SimMachine machine = new();
