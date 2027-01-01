@@ -14,7 +14,9 @@ public sealed partial class SimCommands
         foreach (var (target, source, _, options) in machine.NetworkMounts())
         {
             var server = machine.Lookup(source.Split(':')[0])?.Address ?? source.Split(':')[0];
-            text.Append($"{target} from {source}\n Flags:\t{options},vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,proto=tcp,timeo=600,retrans=2,sec=sys,local_lock=none,addr={server}\n\n");
+            var access = options.Split(',').Contains("ro") ? "ro" : "rw";
+            var client = machine.SourceTo(server) ?? "";
+            text.Append($"{target} from {source}\n Flags:\t{access},relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr={client},local_lock=none,addr={server}\n\n");
         }
 
         return new Result(text.ToString());
@@ -22,7 +24,7 @@ public sealed partial class SimCommands
 
     private Result DumpMaps()
     {
-        var text = new StringBuilder("\nautofs dump map information\n===========================\n\nglobal options: none configured\n\n");
+        var text = new StringBuilder("autofs dump map information\n===========================\n\nglobal options: none configured\n\n");
         foreach (var (folder, map) in machine.AutofsPoints())
         {
             text.Append($"Mount point: {folder}\n\nsource(s):\n\n  instance type(s): files\n  map: {map}\n\n");

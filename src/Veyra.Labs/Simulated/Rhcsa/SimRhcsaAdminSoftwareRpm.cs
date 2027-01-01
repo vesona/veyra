@@ -121,7 +121,7 @@ public sealed partial class SimCommands
             // A fresh server's programs are in the database without all of their files, so only what it came with counts.
             if (SimMachine.Shipped(package, path) is not { } shipped) continue;
             var kind = settings.Contains(path) ? 'c' : ' ';
-            if (!machine.Files.TryGetValue(path, out var file)) { report.Append($"missing    {kind} {path}\n"); continue; }
+            if (!machine.Files.TryGetValue(path, out var file)) { report.Append($"missing   {kind} {path}\n"); continue; }
             if (file.IsDirectory || file.Link is not null) continue;
             var size = file.Content.Length == shipped.Content.Length ? '.' : 'S';
             var mode = file.Mode == shipped.Mode ? '.' : 'M';
@@ -245,7 +245,8 @@ public sealed partial class SimCommands
             }
             if (flags.Contains('l')) output.Append(files.Length > 0 ? Lines(files) : "(contains no files)\n");
             if (flags.Contains('c')) output.Append(Lines(SimMachine.ConfigFilesOf(name)));
-            if (flags.Contains('d')) output.Append(Lines(files.Where(f => f.StartsWith("/usr/share/man/", StringComparison.Ordinal) || f.StartsWith("/usr/share/doc/", StringComparison.Ordinal))));
+            if (flags.Contains('d')) output.Append(Lines(files.Where(f => (f.StartsWith("/usr/share/man/", StringComparison.Ordinal) || f.StartsWith("/usr/share/doc/", StringComparison.Ordinal))
+                && !SimMachine.IsFolderIn(f, files))));
             if (flags.Contains('R')) output.Append(Lines(RequiresOf(name, evr, package)));
             if (longs.Contains("--scripts")) errors.Append("rpm: the simulated server does not keep package scripts\n");
             if (flags.IndexOfAny(['i', 'l', 'c', 'd', 'R']) >= 0) continue;

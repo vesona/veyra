@@ -25,7 +25,7 @@ public sealed class SimRockyDifferenceTests
         shell.Run("rm /usr/sbin/chronyd", "root");
         string found = shell.Run("rpm -V chrony", "root").Output;
         Assert.Contains(".M.......  c /etc/chrony.conf", found);
-        Assert.Contains("missing      /usr/sbin/chronyd", found);
+        Assert.Contains("missing     /usr/sbin/chronyd", found);
 
         shell.Run("dnf reinstall -y chrony", "root");
         Assert.Equal("", shell.Run("rpm -V chrony", "root").Output);

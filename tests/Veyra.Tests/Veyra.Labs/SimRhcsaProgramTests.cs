@@ -60,7 +60,7 @@ public sealed class SimRhcsaProgramTests
         shell.Run("echo '# mine' >> /etc/auto.master; chmod 600 /etc/autofs.conf; rm -f /etc/auto.misc; sed -i 's/Listen 80/Listen 81/' /etc/httpd/conf/httpd.conf");
         shell.Run("rpm -Va").Output.Should().Be(
             "S.5....T.  c /etc/auto.master\n"
-            + "missing    c /etc/auto.misc\n"
+            + "missing   c /etc/auto.misc\n"
             + ".M.......  c /etc/autofs.conf\n"
             + "..5....T.  c /etc/httpd/conf/httpd.conf\n");
     }
