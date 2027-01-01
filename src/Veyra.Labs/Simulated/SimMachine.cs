@@ -14,7 +14,7 @@ public sealed class SimFile
     /// <summary>For a symbolic link, the path it points to, as it was written.</summary>
     public string? Link;
     /// <summary>When the content last changed, as ls -l and find -mmin see it.</summary>
-    public DateTime Modified = DateTime.Now;
+    public DateTime Modified = DateTime.UtcNow;
     /// <summary>Its number as ls -i shows it, given out when first asked for. Names that share it are hard links.</summary>
     internal int Inode;
     /// <summary>The SELinux type, when it is not the one the file's place gives it.</summary>
@@ -119,7 +119,10 @@ public sealed partial class SimMachine
     /// </summary>
     public string? CutOffFrom { get; set; }
 
-    /// <summary>Where the machine's time comes from. The real clock unless a test or a scenario gives another.</summary>
+    /// <summary>
+    /// Where the machine's time comes from. The real clock unless a test or a scenario gives another. Its zone is UTC
+    /// whatever the computer's is, as on a freshly installed server, and timedatectl changes it from there.
+    /// </summary>
     public TimeProvider Clock { get; }
 
     /// <summary>The time on the machine, as its own zone reads it.</summary>
@@ -129,9 +132,19 @@ public sealed partial class SimMachine
     internal TimeSpan Ahead { get; set; }
     internal bool SleepMovesClock { get; init; }
 
+    // The same moments as the clock it is given, read in UTC.
+    private sealed class InUtc(TimeProvider real) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override DateTimeOffset GetUtcNow() => real.GetUtcNow();
+        public override long TimestampFrequency => real.TimestampFrequency;
+        public override long GetTimestamp() => real.GetTimestamp();
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => real.CreateTimer(callback, state, dueTime, period);
+    }
+
     public SimMachine(TimeProvider? clock = null)
     {
-        Clock = clock ?? TimeProvider.System;
+        Clock = clock as InUtc ?? new InUtc(clock ?? TimeProvider.System);
         CronRanTo = Now;
         foreach (var dir in new[] { "/", "/etc", "/etc/systemd", "/etc/systemd/system", "/opt", "/home", "/var", "/var/log", "/var/backups", "/srv", "/usr", "/usr/local", "/usr/local/bin", "/tmp", "/var/tmp", "/root" })
             Files[dir] = new SimFile { IsDirectory = true, Mode = Octal("755"), Modified = Now };

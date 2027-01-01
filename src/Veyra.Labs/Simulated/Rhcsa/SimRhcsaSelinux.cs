@@ -312,7 +312,7 @@ public sealed partial class SimMachine
     internal bool Refused(string process, string permission, string what, string source, string target, string kind)
     {
         if (SelinuxDisabled) return false;
-        var record = $"type=AVC msg=audit({new DateTimeOffset(Now).ToUnixTimeSeconds()}.{Now.Millisecond:000}:{200 + AuditCount()}): avc:  denied  {{ {permission} }} for  "
+        var record = $"type=AVC msg=audit({new DateTimeOffset(DateTime.SpecifyKind(Now, DateTimeKind.Unspecified), LocalZone.GetUtcOffset(Now)).ToUnixTimeSeconds()}.{Now.Millisecond:000}:{200 + AuditCount()}): avc:  denied  {{ {permission} }} for  "
             + $"pid={(process == "httpd" ? 1530 : 1210)} comm=\"{process}\" {what} scontext=system_u:system_r:{source}:s0 tcontext={target} tclass={kind} permissive={(SelinuxEnforcing ? 0 : 1)}\n";
         if (!Files.TryGetValue(AuditLog, out var log)) Put(AuditLog, record, "root", "root", "600");
         else log.Content += record;

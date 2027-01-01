@@ -77,7 +77,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
     /// <summary>Runs the script here, on the calling thread, until it ends or is stopped.</summary>
     public SimScriptRun Run(string source)
     {
-        var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), new DateTimeOffset(_machine.Now));
+        var options = new EvaluationOptions(0, new ShellPath(_commands.Cwd), InMachineZone(_machine.Now));
         // PreferFairness, here and in OnMachine: this thread is about to wait, and work it kept to itself would wait with it.
         var running = Task.Factory.StartNew(() =>
         {
@@ -626,7 +626,7 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         var bits = new[] { 4, 2, 1 }.Where(bit => _machine.Allows(file, _user, bit)).Sum();
         var kind = file.IsDirectory ? FilePathKind.Directory : FilePathKind.File;
         var result = FilePathResolutionResult.Success(new FilePathInfo(kind,
-            Metadata(file.IsDirectory ? 4096 : Math.Max(file.Size, Encoding.UTF8.GetByteCount(file.Content)), file.Modified, bits)));
+            Metadata(file.IsDirectory ? 4096 : Math.Max(file.Size, Encoding.UTF8.GetByteCount(file.Content)), InMachineZone(file.Modified), bits)));
         if (!capture) return result;
         var (content, why) = _commands.Read(path, _user);
         return result with
@@ -637,13 +637,16 @@ internal sealed partial class SimScriptHost : IBashHost, IReadablePipeHost, IShe
         };
     }
 
-    private static FileMetadata Metadata(long size, DateTime modified, int bits)
+    // The machine's times are read in its own zone, never the computer's.
+    private DateTimeOffset InMachineZone(DateTime local) => new(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), _machine.LocalZone.GetUtcOffset(local));
+
+    private static FileMetadata Metadata(long size, DateTimeOffset modified, int bits)
     {
         var access = default(FileAccessRights);
         if ((bits & 4) != 0) access |= FileAccessRights.Read;
         if ((bits & 2) != 0) access |= FileAccessRights.Write;
         if ((bits & 1) != 0) access |= FileAccessRights.Execute;
-        return new FileMetadata(size, new DateTimeOffset(modified), access, null, null, null, null, null);
+        return new FileMetadata(size, modified, access, null, null, null, null, null);
     }
 
     public Task<IReadOnlyList<DirectoryListingResult>> ListDirectoriesAsync(

@@ -32,7 +32,7 @@ public sealed partial class SimCommands
             var size = file.Link is null && file.IsDirectory ? LengthOf(path, file) : SizeOf(file);
             return new Result($"  File: {args[0]}\n  Size: {size,-10}\tBlocks: {(file.IsDirectory && size < 4096 ? 0 : (size + 4095) / 4096 * 8),-10} IO Block: 4096   {KindOf(file)}\n"
                 + $"Access: ({octal.PadLeft(4, '0')}/{Symbolic(file)})  Uid: ({Id(file.Owner),5}/{file.Owner,8})   Gid: ({Id(file.Group),5}/{file.Group,8})\n"
-                + $"Modify: {file.Modified.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fffffff}00 +0000\n");
+                + $"Modify: {Instant(file.Modified).UtcDateTime:yyyy-MM-dd HH:mm:ss.fffffff}00 +0000\n");
         }
         // One pass, so that a "%s" inside a file's name stays as it is.
         return new Result(StatField().Replace(format, m => m.Value[1] switch
@@ -47,7 +47,7 @@ public sealed partial class SimCommands
             's' => (file.Link is null && file.IsDirectory ? LengthOf(path, file) : SizeOf(file)).ToString(CultureInfo.InvariantCulture),
             'F' => KindOf(file),
             'h' => LinksTo(file).ToString(CultureInfo.InvariantCulture),
-            'y' => file.Modified.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffffff'00' +0000", CultureInfo.InvariantCulture),
+            'y' => Instant(file.Modified).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff'00' +0000", CultureInfo.InvariantCulture),
             _ => m.Value,
         }) + "\n");
     }

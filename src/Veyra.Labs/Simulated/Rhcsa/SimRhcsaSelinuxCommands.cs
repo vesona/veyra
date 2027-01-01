@@ -365,8 +365,8 @@ public sealed partial class SimCommands
                 var when = args[++i];
                 since = when switch
                 {
-                    "recent" => new DateTimeOffset(machine.Now).AddMinutes(-10),
-                    "today" => new DateTimeOffset(machine.Now.Date),
+                    "recent" => Instant(machine.Now).AddMinutes(-10),
+                    "today" => Instant(machine.Now.Date),
                     "boot" or "this-week" or "this-month" or "this-year" or "week-ago" => DateTimeOffset.MinValue,
                     _ => DateTimeOffset.MinValue,
                 };
@@ -378,7 +378,7 @@ public sealed partial class SimCommands
         {
             var stamp = Regex.Match(line, @"msg=audit\((\d+)\.");
             if (!stamp.Success) continue;
-            var at = DateTimeOffset.FromUnixTimeSeconds(long.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture)).ToLocalTime();
+            var at = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeSeconds(long.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture)), machine.LocalZone);
             if (at < since || (comm is not null && !line.Contains($"comm=\"{comm}\"", StringComparison.Ordinal))) continue;
             var time = at.ToString("ddd MMM d HH:mm:ss yyyy", CultureInfo.InvariantCulture);
             found.Append($"----\ntime->{time}\n{(interpret ? line.Replace("\"", "", StringComparison.Ordinal) : line)}\n");

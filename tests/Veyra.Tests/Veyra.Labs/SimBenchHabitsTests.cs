@@ -50,9 +50,9 @@ public sealed class SimBenchHabitsTests
     }
 
     [Fact]
-    public void Every_machine_of_the_rack_shows_the_computers_own_time()
+    public void Every_machine_of_the_rack_starts_in_UTC_whatever_the_computer_uses()
     {
-        Run("files01", "date +%z").Trim().Should().Be("+0200");
+        Run("files01", "date +%z").Trim().Should().Be("+0000");
         Run("web01", "date +%H").Should().Be(Run("files01", "date +%H"));
     }
 

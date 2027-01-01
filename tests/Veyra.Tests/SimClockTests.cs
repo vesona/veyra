@@ -29,7 +29,7 @@ public sealed class SimClockTests
     [Fact]
     public void Without_one_the_real_clock_is_used()
     {
-        new SimMachine().Clock.Should().BeSameAs(TimeProvider.System);
-        Run(new SimCommands(new SimMachine()), "date +%Y").Should().Be($"{DateTime.Now.Year}\n");
+        new SimMachine().Clock.GetUtcNow().Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+        Run(new SimCommands(new SimMachine()), "date +%Y").Should().Be($"{DateTime.UtcNow.Year}\n");
     }
 }
