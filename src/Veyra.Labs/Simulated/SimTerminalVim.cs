@@ -36,8 +36,8 @@ public sealed partial class SimTerminal
     {
         if (nano)
         {
-            _editor = new Editor(this, path, user, content ?? "", save);
-            _editor.Draw();
+            _nano = new Nano(this, path, user, content ?? "", save);
+            _nano.Draw();
             return;
         }
         _vim = new Vim(this, path, path, user, content, isNew: false, save);

@@ -77,7 +77,7 @@ public sealed partial class SimTerminal : ITerminalSession
     private int _historyAt;
     private int _columns;
     private int _rows;
-    private Editor? _editor;
+    private Nano? _nano;
     private bool _done;
     private char _previous;
     // Opened from another terminal, by ssh.
@@ -152,7 +152,7 @@ public sealed partial class SimTerminal : ITerminalSession
             (_columns, _rows) = (columns, rows);
             _commands.ScreenColumns = columns;
             _remote?.Resize(columns, rows);
-            _editor?.Draw();
+            _nano?.Draw();
             _pager?.Draw();
             _vim?.Draw();
         }
@@ -179,7 +179,7 @@ public sealed partial class SimTerminal : ITerminalSession
                 _previous = c;
                 if (_pager is not null) _pager.Key(key);
                 else if (_vim is not null) _vim.Key(key);
-                else if (_editor is not null) _editor.Key(key);
+                else if (_nano is not null) _nano.Key(key);
                 else Key(key);
             }
         }
@@ -300,8 +300,8 @@ public sealed partial class SimTerminal : ITerminalSession
             var path = _commands.Full(file);
             var (content, error) = _commands.Read(path, user);
             if (error is not null and not "No such file or directory") { _output($"nano: {file}: {error}\r\n{Prompt()}"); return; }
-            _editor = new Editor(this, path, user, content ?? "");
-            _editor.Draw();
+            _nano = new Nano(this, file, user, content);
+            _nano.Draw();
             return;
         }
         switch (_commands.InRecovery || line is "exit" or "logout" && _commands.AtRescueShell ? "" : line)
@@ -396,192 +396,8 @@ public sealed partial class SimTerminal : ITerminalSession
     private void EditCrontab(string user)
     {
         var (content, _) = _commands.Read("/var/spool/cron/crontabs/" + user, "root");
-        _editor = new Editor(this, "/tmp/crontab", user, content ?? "# minute hour day month weekday command\n# The simulated server keeps this table but does not run its jobs.\n",
+        _nano = new Nano(this, "/tmp/crontab", user, content ?? "# minute hour day month weekday command\n# The simulated server keeps this table but does not run its jobs.\n",
             table => _commands.SaveCrontab(table, user));
-        _editor.Draw();
-    }
-
-    /// <summary>A minimal full-screen editor: arrows move, ^O saves, ^X leaves, ^W finds, ^K cuts a line and ^U pastes.</summary>
-    private sealed class Editor
-    {
-        private readonly SimTerminal _terminal;
-        private readonly string _path;
-        private readonly string _user;
-        private readonly List<StringBuilder> _lines;
-        private int _row, _column, _top;
-        private bool _dirty, _confirmExit;
-        // nano asks for the file name after ^O. It is saved already, so the Enter that answers adds no line.
-        private bool _naming;
-        private string _status = "";
-        // What has been typed after ^W, while the search is being asked for.
-        private StringBuilder? _search;
-        // The lines ^K took out. Cuts made one after another are pasted together.
-        private readonly List<string> _cut = [];
-        private bool _cutting;
-
-        // Where saving writes, when it is not simply the file.
-        private readonly Func<string, string?>? _save;
-
-        public Editor(SimTerminal terminal, string path, string user, string content, Func<string, string?>? save = null)
-        {
-            (_terminal, _path, _user, _save) = (terminal, path, user, save);
-            _lines = content.TrimEnd('\n').Split('\n').Select(l => new StringBuilder(l)).ToList();
-        }
-
-        public void Key(string key)
-        {
-            var line = _lines[_row];
-            if (_confirmExit)
-            {
-                if (key is "y" or "Y") { if (Save()) { Leave(); return; } _confirmExit = false; }
-                else if (key is "n" or "N") { Leave(); return; }
-                else if (key == "\x03") _confirmExit = false;
-                Draw();
-                return;
-            }
-            if (_search is not null) { Searching(key); return; }
-            var cutting = _cutting;
-            _cutting = false;
-            var naming = _naming;
-            _naming = false;
-            if (naming && key is "\r" or "\n") { Draw(); return; }
-            _status = "";
-            switch (key)
-            {
-                case "\x18": if (!_dirty) { Leave(); return; } _confirmExit = true; break;
-                case "\x0f": _naming = Save(); break;
-                case "\x13": Save(); break;
-                case "\x17": _search = new StringBuilder(); _status = "Search: "; break;
-                case "\x0b": Cut(cutting); break;
-                case "\x15": Paste(); break;
-                case "\x1b[A": _row = Math.Max(0, _row - 1); break;
-                case "\x1b[B": _row = Math.Min(_lines.Count - 1, _row + 1); break;
-                case "\x1b[D":
-                    if (_column > 0) _column--;
-                    else if (_row > 0) { _row--; _column = _lines[_row].Length; }
-                    break;
-                case "\x1b[C":
-                    if (_column < line.Length) _column++;
-                    else if (_row < _lines.Count - 1) { _row++; _column = 0; }
-                    break;
-                case "\x1b[H" or "\x01": _column = 0; break;
-                case "\x1b[F" or "\x05": _column = line.Length; break;
-                case "\r" or "\n":
-                    _lines.Insert(_row + 1, new StringBuilder(line.ToString(_column, line.Length - _column)));
-                    line.Length = _column;
-                    _row++; _column = 0; _dirty = true;
-                    break;
-                case "\x7f" or "\b":
-                    if (_column > 0) { line.Remove(--_column, 1); _dirty = true; }
-                    else if (_row > 0)
-                    {
-                        _column = _lines[_row - 1].Length;
-                        _lines[_row - 1].Append(line);
-                        _lines.RemoveAt(_row--);
-                        _dirty = true;
-                    }
-                    break;
-                case "\x1b[3~":
-                    if (_column < line.Length) { line.Remove(_column, 1); _dirty = true; }
-                    break;
-                default:
-                    if (key == "\t" || (key.Length == 1 && !char.IsControl(key[0]))) { line.Insert(_column++, key == "\t" ? " " : key); _dirty = true; }
-                    break;
-            }
-            _column = Math.Min(_column, _lines[_row].Length);
-            Draw();
-        }
-
-        private void Searching(string key)
-        {
-            if (key is "\r" or "\n")
-            {
-                var wanted = _search!.ToString();
-                _search = null;
-                _status = Find(wanted) ? "" : $"[ \"{wanted}\" not found ]";
-            }
-            else if (key == "\x03") { _search = null; _status = "[ Cancelled ]"; }
-            else
-            {
-                if (key is "\x7f" or "\b") { if (_search!.Length > 0) _search.Length--; }
-                else if (!key.Any(char.IsControl)) _search!.Append(key);
-                _status = $"Search: {_search}";
-            }
-            Draw();
-        }
-
-        /// <summary>Puts the cursor on the next place with the word, going back to the top after the last line.</summary>
-        private bool Find(string wanted)
-        {
-            if (wanted.Length == 0) return false;
-            for (var step = 0; step <= _lines.Count; step++)
-            {
-                var row = (_row + step) % _lines.Count;
-                var from = step == 0 ? Math.Min(_column + 1, _lines[row].Length) : 0;
-                var at = _lines[row].ToString().IndexOf(wanted, from, StringComparison.OrdinalIgnoreCase);
-                if (at < 0) continue;
-                (_row, _column) = (row, at);
-                return true;
-            }
-            return false;
-        }
-
-        private void Cut(bool another)
-        {
-            if (!another) _cut.Clear();
-            _cut.Add(_lines[_row].ToString());
-            _lines.RemoveAt(_row);
-            if (_lines.Count == 0) _lines.Add(new StringBuilder());
-            _row = Math.Min(_row, _lines.Count - 1);
-            _column = 0;
-            _cutting = _dirty = true;
-        }
-
-        private void Paste()
-        {
-            if (_cut.Count == 0) return;
-            _lines.InsertRange(_row, _cut.Select(text => new StringBuilder(text)));
-            _row = Math.Min(_row + _cut.Count, _lines.Count - 1);
-            _column = 0;
-            _dirty = true;
-        }
-
-        private bool Save()
-        {
-            string? error = null;
-            var text = string.Join('\n', _lines) + "\n";
-            _terminal.Watch($"nano {_path}", () => error = _save is null ? _terminal._commands.Write(_path, text, _user) : _save(text));
-            _status = error is null ? $"[ Wrote {_lines.Count} lines ]" : $"[ Error writing {_path}: {error} ]";
-            if (error is null) _dirty = false;
-            _terminal._changed?.Invoke();
-            return error is null;
-        }
-
-        private void Leave()
-        {
-            _terminal._editor = null;
-            _terminal._output("\x1b[?1049l" + _terminal.Prompt());
-        }
-
-        public void Draw()
-        {
-            var height = Math.Max(3, _terminal._rows - 3);
-            var width = Math.Max(20, _terminal._columns);
-            if (_row < _top) _top = _row;
-            if (_row >= _top + height) _top = _row - height + 1;
-            var left = Math.Max(0, _column - width + 1);
-            var screen = new StringBuilder("\x1b[?1049h\x1b[2J\x1b[H");
-            screen.Append($"\x1b[7m nano  {_path}{(_dirty ? "  (modified)" : "")} \x1b[0m\r\n");
-            foreach (var line in _lines.Skip(_top).Take(height))
-            {
-                var text = line.ToString();
-                if (text.Length > left) screen.Append(text.AsSpan(left, Math.Min(width, text.Length - left)));
-                screen.Append("\r\n");
-            }
-            screen.Append($"\x1b[{height + 2};1H{(_confirmExit ? "Save modified buffer? (y/n, ^C cancels)" : _status)}");
-            screen.Append($"\x1b[{height + 3};1H\x1b[7m^O\x1b[0m Save   \x1b[7m^X\x1b[0m Exit   \x1b[7m^W\x1b[0m Find   \x1b[7m^K\x1b[0m Cut   \x1b[7m^U\x1b[0m Paste");
-            screen.Append($"\x1b[{_row - _top + 2};{_column - left + 1}H");
-            _terminal._output(screen.ToString());
-        }
+        _nano.Draw();
     }
 }

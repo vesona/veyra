@@ -109,6 +109,42 @@ public sealed class SimEverydayToolsTests
     }
 
     [Fact]
+    public void Nano_keeps_an_empty_line_after_the_text_for_the_next_one()
+    {
+        SimMachine machine = new();
+        SimTerminal terminal = new(machine, 120, 30, _ => { }, () => { });
+        terminal.Write("printf 'a\\nb\\nc\\n' > letters.txt\r");
+
+        // The last line is cut and typed anew, then one is added below it. Real nano 7.2 writes the same.
+        terminal.Write("nano letters.txt\r\u0006c\r\x0bX\x1b[B\x1b[B\x1b[BY\x0f\r\x18");
+
+        machine.Files["/home/student/letters.txt"].Content.Should().Be("a\nb\nX\nY\n");
+    }
+
+    [Fact]
+    public void Nano_asks_before_it_drops_changes_and_for_the_name_to_write()
+    {
+        SimMachine machine = new();
+        StringBuilder screen = new();
+        SimTerminal terminal = new(machine, 120, 30, text => screen.Append(text), () => { });
+
+        terminal.Write("nano plan.txt\r");
+        screen.ToString().Should().Contain("[ New File ]");
+        terminal.Write("one\x18");
+        screen.ToString().Should().Contain("Save modified buffer?");
+        terminal.Write("n");
+        machine.Files.Should().NotContainKey("/home/student/plan.txt");
+
+        terminal.Write("nano plan.txt\rone\x18y");
+        screen.ToString().Should().Contain("File Name to Write: plan.txt");
+        terminal.Write("\r");
+        machine.Files["/home/student/plan.txt"].Content.Should().Be("one\n");
+
+        terminal.Write("nano plan.txt\r");
+        screen.ToString().Should().Contain("[ Read 1 line ]");
+    }
+
+    [Fact]
     public void Crontab_e_saves_what_was_typed_in_the_editor()
     {
         SimMachine machine = new();
