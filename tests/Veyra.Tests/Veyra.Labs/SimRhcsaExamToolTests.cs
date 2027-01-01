@@ -46,6 +46,26 @@ public sealed class SimRhcsaExamToolTests
     }
 
     [Fact]
+    public void A_copy_keeps_its_moment_on_a_server_in_another_zone()
+    {
+        SimCommands shell = Server();
+        Type(shell, "sudo timedatectl set-timezone Asia/Tokyo", "touch -d '2026-03-01 12:00' note", "scp -p note serverb:note", "yes", "student");
+
+        Type(shell, "ssh serverb date -r note +%H:%M", "student").Should().Contain("03:00");
+    }
+
+    [Theory]
+    [InlineData("gzip -z", "gz")]
+    [InlineData("xz --compress", "xz")]
+    public void Compressing_can_be_asked_for_by_name(string command, string ending)
+    {
+        SimCommands shell = Server();
+        Type(shell, "echo kept > note", command + " note");
+
+        shell.Run("ls note." + ending).Code.Should().Be(0);
+    }
+
+    [Fact]
     public void The_second_server_sees_the_first_one_as_it_is_now()
     {
         SimCommands shell = Server(("rhcsa_network_web", new() { ["port"] = "8008", ["page"] = "seen-from-here" }));

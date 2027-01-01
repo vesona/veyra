@@ -212,6 +212,7 @@ public sealed partial class SimCommands
         {
             if (a is "--keep") keep = true;
             else if (a is "--decompress" or "--uncompress") open = true;
+            else if (a is "--compress") open = false;
             else if (a is "--stdout" or "--to-stdout") print = true;
             else if (a is "--force") force = true;
             else if (a is "--verbose") verbose = true;
@@ -222,6 +223,7 @@ public sealed partial class SimCommands
                 {
                     if (letter == 'k') keep = true;
                     else if (letter == 'd') open = true;
+                    else if (letter == 'z') open = false;
                     else if (letter == 'c') print = true;
                     else if (letter == 'f') force = true;
                     else if (letter == 'v') verbose = true;
